@@ -621,7 +621,9 @@ fn start_remote_bridges(
 ) -> Result<(), String> {
     start_wechat_bridge(shared, app, shutdown, wechat_credentials, locale.clone())?;
     start_feishu_bridge(shared, shutdown, feishu_credentials, locale.clone())?;
-    if let Err(error) = start_telegram_bridge(shared, shutdown, telegram_credentials, locale.clone()) {
+    if let Err(error) =
+        start_telegram_bridge(shared, shutdown, telegram_credentials, locale.clone())
+    {
         shutdown.store(true, Ordering::Release);
         feishu_link::stop(shared);
         telegram_link::stop(shared);

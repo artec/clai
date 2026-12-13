@@ -336,8 +336,8 @@ impl TrustedProjectApplication {
         &self,
     ) -> Result<crate::im::atlink::AtlinkStatusSnapshot, ApplicationError> {
         let state_dir = self.atlink_state_dir();
-        let identity = crate::im::atlink::load_identity_summary(&state_dir)
-            .map_err(ApplicationError::new)?;
+        let identity =
+            crate::im::atlink::load_identity_summary(&state_dir).map_err(ApplicationError::new)?;
         let policy = self
             .control
             .atlink_policy()
@@ -383,7 +383,9 @@ impl TrustedProjectApplication {
             .map_err(|error| ApplicationError::new(error.to_string()))
     }
 
-    pub(crate) fn atlink_policy(&self) -> Result<crate::im::atlink::AtlinkPolicy, ApplicationError> {
+    pub(crate) fn atlink_policy(
+        &self,
+    ) -> Result<crate::im::atlink::AtlinkPolicy, ApplicationError> {
         self.control
             .atlink_policy()
             .map_err(|error| ApplicationError::new(error.to_string()))

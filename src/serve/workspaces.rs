@@ -211,28 +211,88 @@ impl WorkspaceHost {
             .ok_or_else(|| RpcError::not_found("workspace is not mounted"))
     }
 
-    /// 列出全部已挂载工作区的 `(route_id, root)`，供 ATLink 注册跨平台虚拟项目路径。
-    pub(crate) fn mounted_project_roots(&self) -> Vec<(String, std::path::PathBuf)> {
+    /// 列出全部已显式信任且目录存在的工作区 `(project_id, root, display_name)`，绝不暴露未授权目录。
+    pub(crate) fn trusted_workspace_entries(&self) -> Vec<(String, std::path::PathBuf, String)> {
         let projects = self.projects.lock().expect("host projects");
+        let mut entries = Vec::new();
+        let mut seen_roots = std::collections::HashSet::new();
+        let mut used_ids = std::collections::HashSet::new();
+
+        if let Some(default) = projects.routes.get("default") {
+            let (root, title) = route_root_and_title(default);
+            let canon = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+            seen_roots.insert(canon);
+            used_ids.insert("default".to_owned());
+            entries.push(("default".to_owned(), root, title));
+        }
+
+        for (id, shared) in &projects.routes {
+            if id == "default" {
+                continue;
+            }
+            let (root, title) = route_root_and_title(shared);
+            let canon = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+            if seen_roots.insert(canon) {
+                let pid = unique_virtual_project_id(&title, Some(id), &mut used_ids);
+                entries.push((pid, root, title));
+            }
+        }
+
+        for item in projects.application.workspace_directory() {
+            let root = std::path::PathBuf::from(&item.root);
+            if !root.is_dir()
+                || !projects
+                    .application
+                    .is_project_trusted(&Project::new(&root))
+            {
+                continue;
+            }
+            let canon = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+            if seen_roots.insert(canon) {
+                let title = if item.title.trim().is_empty() {
+                    path_display_name(&root)
+                } else {
+                    item.title.clone()
+                };
+                let pid =
+                    unique_virtual_project_id(&title, item.project_id.as_deref(), &mut used_ids);
+                entries.push((pid, root, title));
+            }
+        }
+        entries
+    }
+
+    /// 按宿主机目录匹配或按需懒挂载已显式信任的工作区（严格 `trust: false`，拒绝未授权目录）。
+    pub(crate) fn open_trusted_root(
+        self: &Arc<Self>,
+        target: &Path,
+    ) -> Result<Arc<ServeShared>, String> {
+        if let Some(existing) = self.route_for_root(target) {
+            return Ok(existing);
+        }
+        let Some(root_str) = target.to_str() else {
+            return Err("workspace path is not valid UTF-8".to_owned());
+        };
+        let mut projects = self.projects.lock().expect("host projects");
+        let params = json!({ "root": root_str, "trust": false });
+        let opened = self
+            .open(&mut projects, params.as_object().expect("json object"))
+            .map_err(|error| error.message)?;
+        let id = opened
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "opened workspace missing id".to_owned())?;
         projects
             .routes
-            .iter()
-            .map(|(id, shared)| {
-                let root = shared
-                    .app
-                    .lock()
-                    .expect("application lock")
-                    .project()
-                    .root()
-                    .to_path_buf();
-                (id.clone(), root)
-            })
-            .collect()
+            .get(id)
+            .cloned()
+            .ok_or_else(|| "opened workspace route missing".to_owned())
     }
 
     /// 按宿主机目录精确匹配已挂载工作区（拒绝任何未授权越界路径）。
     pub(crate) fn route_for_root(&self, target: &Path) -> Option<Arc<ServeShared>> {
-        let canonical_target = std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+        let canonical_target =
+            std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
         let projects = self.projects.lock().expect("host projects");
         for shared in projects.routes.values() {
             let root = shared
@@ -614,5 +674,65 @@ impl WorkspaceHost {
             .application
             .close()
             .map_err(|error| error.to_string())
+    }
+}
+
+fn route_root_and_title(shared: &Arc<ServeShared>) -> (std::path::PathBuf, String) {
+    let app = shared.app.lock().expect("application lock");
+    let root = app.project().root().to_path_buf();
+    let entry = app.workspace_directory_entry();
+    let title = if entry.title.trim().is_empty() {
+        path_display_name(&root)
+    } else {
+        entry.title
+    };
+    (root, title)
+}
+
+fn path_display_name(root: &Path) -> String {
+    root.file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("workspace")
+        .to_owned()
+}
+
+fn unique_virtual_project_id(
+    title: &str,
+    fallback_id: Option<&str>,
+    used: &mut std::collections::HashSet<String>,
+) -> String {
+    let mut slug: String = title
+        .chars()
+        .filter_map(|ch| {
+            if ch.is_ascii_alphanumeric() {
+                Some(ch.to_ascii_lowercase())
+            } else if matches!(ch, '-' | '_' | ' ') {
+                Some('-')
+            } else {
+                None
+            }
+        })
+        .collect();
+    slug = slug.trim_matches('-').to_owned();
+    let base = if !slug.is_empty() && atlink_core::validate_project_id(&slug).is_ok() {
+        slug
+    } else if let Some(fb) = fallback_id
+        && atlink_core::validate_project_id(fb).is_ok()
+    {
+        fb.to_owned()
+    } else {
+        format!("proj-{}", used.len() + 1)
+    };
+    if used.insert(base.clone()) {
+        return base;
+    }
+    let mut suffix = 2usize;
+    loop {
+        let candidate = format!("{base}-{suffix}");
+        if used.insert(candidate.clone()) {
+            return candidate;
+        }
+        suffix += 1;
     }
 }

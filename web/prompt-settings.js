@@ -12,7 +12,8 @@ function installPromptSettings() {
     b.type = 'button'; b.dataset.promptAction = key; b.onclick = click;
     return b;
   };
-  const scopes = el('div', 'prompt-scopes');
+  const scopes = el('fieldset', 'segmented');
+  CLATI18n.attribute(scopes, 'aria-label', () => t('scope'));
   const notice = el('p', 'prompt-notice');
   notice.setAttribute('role', 'status');
   const body = el('div', 'prompt-body');
@@ -21,8 +22,12 @@ function installPromptSettings() {
   panel.append(toolbar, notice, body);
   let epoch = 0, scope = 'project', view = null, draft = null, saving = false;
   for (const key of ['user', 'project']) {
-    const b = button(key, () => { if (key !== scope) { leave(); scope = key; load(); } });
-    b.dataset.scope = key; scopes.append(b);
+    const label = el('label'), radio = el('input');
+    label.dataset.promptAction = key;
+    radio.type = 'radio'; radio.name = 'promptScope'; radio.value = key;
+    radio.checked = key === scope;
+    radio.onchange = () => { leave(); scope = key; load(); };
+    label.append(radio, text('span', key)); scopes.append(label);
   }
   function status(message, error = false) {
     notice.classList.toggle('error', error);
@@ -36,7 +41,6 @@ function installPromptSettings() {
     if (!active() || saving || (action && !view)) return;
     const request = ++epoch;
     const valid = () => request === epoch && active();
-    for (const b of scopes.children) b.setAttribute('aria-pressed', String(b.dataset.scope === scope));
     saving = Boolean(action); body.inert = true;
     status(() => t(action ? 'saving' : 'loading'));
     try {

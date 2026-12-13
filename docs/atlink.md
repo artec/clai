@@ -27,9 +27,8 @@ During `clat link bind`, confirm the 8-character connection code on the Hub page
 Open **Settings → Integrations → Remote → ATLink**:
 
 1. Click **Bind ATLink**, review the Hub URL and device label, and click **Generate bind code**.
-2. Scan the QR code (or open the verification URL and enter the 8-character connection code).
-3. Verify that the 8-character security code matches on both screens and click **Confirm match**.
-4. Toggle **Start receiving** on. The choice is saved in `~/.clat/im.json` so `clat host start` and CLAT Desktop reconnect automatically on future launches.
+2. Scan the QR code with your phone, or click the verification link (which opens your browser with the 8-character connection code pre-filled) and confirm on the Hub page.
+3. Once confirmed in your browser, CLAT automatically completes the Hub-hosted (`aal1_hub_hosted`) binding, enables receiving in `~/.clat/im.json`, and connects immediately so `clat host start` and CLAT Desktop stay online across launches. (If a Hub ever claims a mismatched trust level, CLAT pauses and requires manual 8-character `short_sas` verification before saving.)
 
 ## Shared sessions and dual-surface permissions
 

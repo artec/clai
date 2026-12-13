@@ -534,14 +534,8 @@ function renderRemoteChannelTab({ tab, status, counts }, selected, snapshot) {
   counts.dataset.chats = String(snapshot?.mapped_chats ?? 0);
   CLATI18n.bind(status, 'textContent', () => CLATI18n.msg(snapshot?.error
     ? 'web.unavailable_short' : snapshot ? (snapshot.bound ? 'web.bound_short' : 'web.not_bound') : 'web.checking'));
-  const isAtlink = tab.dataset.channel === 'atlink';
   CLATI18n.bind(counts, 'textContent', () => {
     if (!snapshot || snapshot.error) return '';
-    if (isAtlink) {
-      return snapshot.bound
-        ? CLATI18n.msg('web.atlink_tab_keys', { keys: snapshot.owner_key_count || 0 })
-        : '';
-    }
     return CLATI18n.msg('web.dynamic_value_paired_value_chats', { value1: snapshot.paired_users || 0, value2: snapshot.mapped_chats || 0 });
   });
 }
@@ -887,6 +881,17 @@ function openRemoteCredentialForm(view, get, channel) {
   return false;
 }
 
+function buildAtlinkVerifyUrl(baseUri, userCode) {
+  const fallback = 'https://my.at.cn/device';
+  try {
+    const parsed = new URL(baseUri || fallback);
+    if (userCode) parsed.searchParams.set('code', userCode);
+    return parsed.toString();
+  } catch {
+    return fallback;
+  }
+}
+
 function installRemoteAtlinkBinding(view, get, bindingIsBound, perform, message, closeForm, refresh, render) {
   const qr = get('atlink-qr'), image = get('atlink-qr-image'), stateEl = get('atlink-qr-state');
   const codeBox = get('atlink-code-box'), userCodeEl = get('atlink-user-code'), verifyLink = get('atlink-verify-link');
@@ -963,6 +968,12 @@ function installRemoteAtlinkBinding(view, get, bindingIsBound, perform, message,
   confirmBtn.onclick = () => void submitDecision(true);
   rejectBtn.onclick = () => void submitDecision(false);
   closeBtn.onclick = () => { clear(true); message(''); render(); view.bind.focus(); };
+  verifyLink.onclick = event => {
+    const href = verifyLink.getAttribute('href');
+    if (!href) return;
+    event.preventDefault();
+    void openMarkdownUrl(href).catch(error => message(error.message, true));
+  };
   view.atlinkForm.onsubmit = event => {
     event.preventDefault();
     if (view.atlinkStart.disabled) return;
@@ -987,8 +998,9 @@ function installRemoteAtlinkBinding(view, get, bindingIsBound, perform, message,
         image.hidden = false;
       }
       userCodeEl.textContent = value.user_code || '';
-      verifyLink.href = value.verification_uri || 'https://my.at.cn/device';
-      verifyLink.textContent = value.verification_uri || 'https://my.at.cn/device';
+      const verifyUrl = buildAtlinkVerifyUrl(value.verification_uri, value.user_code);
+      verifyLink.href = verifyUrl;
+      verifyLink.textContent = verifyUrl;
       codeBox.hidden = false;
       sasBox.hidden = true;
       CLATI18n.bind(stateEl, 'textContent', () => CLATI18n.msg('web.atlink_state_waiting'));

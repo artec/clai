@@ -134,6 +134,7 @@ pub(crate) struct ServeShared {
     pub(crate) feishu: super::im_link::Slot,
     pub(crate) telegram: super::im_link::Slot,
     pub(crate) atlink: super::im_link::Slot,
+    pub(crate) atlink_mapped_chats: AtomicUsize,
     shutting_down: Arc<AtomicBool>,
     /// settler / notice 转发（关停时统一有界 join）。
     workers: Mutex<Vec<JoinHandle<()>>>,
@@ -202,6 +203,7 @@ impl ServeShared {
             feishu: super::im_link::Slot::new("feishu"),
             telegram: super::im_link::Slot::new("telegram"),
             atlink: super::im_link::Slot::new("atlink"),
+            atlink_mapped_chats: AtomicUsize::new(0),
             shutting_down: Arc::new(AtomicBool::new(false)),
             workers: Mutex::new(Vec::new()),
             connections: Mutex::new(Vec::new()),

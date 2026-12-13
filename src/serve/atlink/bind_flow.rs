@@ -76,7 +76,11 @@ impl SharedState {
         self.phase.lock().expect("atlink bind phase lock").clone()
     }
 
-    fn wait_while(&self, timeout: Duration, mut pred: impl FnMut(&WebBindPhase) -> bool) -> WebBindPhase {
+    fn wait_while(
+        &self,
+        timeout: Duration,
+        mut pred: impl FnMut(&WebBindPhase) -> bool,
+    ) -> WebBindPhase {
         let deadline = Instant::now() + timeout;
         let mut guard = self.phase.lock().expect("atlink bind phase lock");
         while pred(&guard) {
@@ -99,6 +103,7 @@ impl SharedState {
 struct ChannelBindInteraction {
     state: Arc<SharedState>,
     cancelled: Arc<AtomicBool>,
+    auto_confirm: bool,
     confirm_rx: mpsc::Receiver<bool>,
 }
 
@@ -117,6 +122,10 @@ impl BindInteraction for ChannelBindInteraction {
         if self.cancelled.load(Ordering::Acquire) {
             return Err(ClientError::BindCancelled);
         }
+        // Web/Desktop 同机一键绑定默认自动完成 aal1_hub_hosted 确认；若云端伪造信任等级仍强制人工核对
+        if self.auto_confirm && !prompt.wire_claimed_level_mismatch {
+            return Ok(true);
+        }
         self.state.set_phase(WebBindPhase::AwaitingSasConfirm {
             short_sas: prompt.short_sas.clone(),
             locked_assurance_level: prompt.locked_assurance_level.as_str().to_owned(),
@@ -130,7 +139,9 @@ impl BindInteraction for ChannelBindInteraction {
             match self.confirm_rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(accepted) => return Ok(accepted),
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => return Err(ClientError::BindCancelled),
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(ClientError::BindCancelled);
+                }
             }
         }
     }
@@ -138,6 +149,20 @@ impl BindInteraction for ChannelBindInteraction {
     fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Acquire)
     }
+}
+
+/// 绑定完成后在后台线程立即执行的激活回调（记录绑定态并自动开启接收连接）。
+pub(crate) type BindConfirmedHook = Box<dyn FnOnce(&str) -> Result<(), String> + Send + 'static>;
+
+/// 启动非阻塞 Web/Desktop ATLink 绑定会话的配置。
+pub(crate) struct WebBindStartConfig {
+    pub(crate) state_dir: PathBuf,
+    pub(crate) hub_url: String,
+    pub(crate) machine_label: String,
+    pub(crate) allow_loopback: bool,
+    pub(crate) poll_interval_override_ms: Option<u64>,
+    pub(crate) auto_confirm: bool,
+    pub(crate) on_confirmed: Option<BindConfirmedHook>,
 }
 
 /// 进程内活跃的 Web/Desktop ATLink 设备绑定句柄。
@@ -149,49 +174,42 @@ pub(crate) struct WebBindSession {
 }
 
 impl WebBindSession {
-    pub(crate) fn start(
-        state_dir: PathBuf,
-        hub_url: String,
-        machine_label: String,
-        allow_loopback: bool,
-        poll_interval_override_ms: Option<u64>,
-    ) -> Result<(Self, WebBindPhase), String> {
+    pub(crate) fn start(cfg: WebBindStartConfig) -> Result<(Self, WebBindPhase), String> {
         let state = Arc::new(SharedState::new());
         let cancelled = Arc::new(AtomicBool::new(false));
         let (confirm_tx, confirm_rx) = mpsc::sync_channel(1);
         let opts = BindOptions {
-            hub_url: hub_url.clone(),
-            state_dir,
-            machine_label: machine_label.clone(),
+            hub_url: cfg.hub_url,
+            state_dir: cfg.state_dir,
+            machine_label: cfg.machine_label.clone(),
             software: ClientSoftwareInfo {
                 name: "clat".to_owned(),
                 version: env!("CARGO_PKG_VERSION").to_owned(),
             },
-            allow_loopback,
+            allow_loopback: cfg.allow_loopback,
             max_poll_attempts: 180,
-            poll_interval_override_ms,
+            poll_interval_override_ms: cfg.poll_interval_override_ms,
         };
         let state_bg = Arc::clone(&state);
         let cancelled_bg = Arc::clone(&cancelled);
+        let machine_label = cfg.machine_label;
+        let auto_confirm = cfg.auto_confirm;
+        let on_confirmed = cfg.on_confirmed;
         let worker = std::thread::Builder::new()
             .name("clat-atlink-bind".to_owned())
             .spawn(move || {
                 let mut ui = ChannelBindInteraction {
                     state: Arc::clone(&state_bg),
                     cancelled: Arc::clone(&cancelled_bg),
+                    auto_confirm,
                     confirm_rx,
                 };
-                match perform_device_bind(&opts, &mut ui) {
-                    Ok(identity) => state_bg.set_phase(WebBindPhase::Confirmed {
-                        agent_id: identity.agent_id,
-                        hub_url: identity.hub_url,
-                        machine_label,
-                    }),
-                    Err(ClientError::BindCancelled) => state_bg.set_phase(WebBindPhase::Cancelled),
-                    Err(error) => state_bg.set_phase(WebBindPhase::Failed {
-                        error: crate::redact::redact_secrets(&error.to_string()),
-                    }),
-                }
+                finish_bind_worker(
+                    &state_bg,
+                    perform_device_bind(&opts, &mut ui),
+                    machine_label,
+                    on_confirmed,
+                );
             })
             .map_err(|error| format!("could not spawn ATLink binding worker: {error}"))?;
 
@@ -250,5 +268,34 @@ impl WebBindSession {
 impl Drop for WebBindSession {
     fn drop(&mut self) {
         self.cancel();
+    }
+}
+
+fn finish_bind_worker(
+    state: &SharedState,
+    result: Result<atlink_client::BoundIdentity, ClientError>,
+    machine_label: String,
+    on_confirmed: Option<BindConfirmedHook>,
+) {
+    match result {
+        Ok(identity) => {
+            if let Some(hook) = on_confirmed
+                && let Err(error) = hook(&machine_label)
+            {
+                state.set_phase(WebBindPhase::Failed {
+                    error: crate::redact::redact_secrets(&error),
+                });
+                return;
+            }
+            state.set_phase(WebBindPhase::Confirmed {
+                agent_id: identity.agent_id,
+                hub_url: identity.hub_url,
+                machine_label,
+            });
+        }
+        Err(ClientError::BindCancelled) => state.set_phase(WebBindPhase::Cancelled),
+        Err(error) => state.set_phase(WebBindPhase::Failed {
+            error: crate::redact::redact_secrets(&error.to_string()),
+        }),
     }
 }

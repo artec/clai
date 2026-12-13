@@ -229,9 +229,12 @@
 #settings-dialog .remote-channel-tab .authorization-mark svg { width:20px; height:20px; }
 #settings-dialog .remote-channel-tab[data-channel=wechat] .authorization-mark { color:var(--success); }
 #settings-dialog .remote-channel-tab[data-channel=telegram] .authorization-mark { color:#38bdf8; }
+#settings-dialog .remote-channel-tab[data-channel=atlink] .authorization-mark { color:#2dd4bf; }
 html[data-theme="light"] #settings-dialog .remote-channel-tab[data-channel=telegram] .authorization-mark { color:#0284c7; }
+html[data-theme="light"] #settings-dialog .remote-channel-tab[data-channel=atlink] .authorization-mark { color:#0d9488; }
 @media (prefers-color-scheme: light) {
   html[data-theme="system"] #settings-dialog .remote-channel-tab[data-channel=telegram] .authorization-mark { color:#0284c7; }
+  html[data-theme="system"] #settings-dialog .remote-channel-tab[data-channel=atlink] .authorization-mark { color:#0d9488; }
 }
 #settings-dialog .remote-channel-tab strong { font-size:var(--text-size-ui); font-weight:600; }
 #settings-dialog .remote-channel-tab small { grid-column:2 / -1; color:var(--text-muted); font:400 11px/1.5 var(--font-ui); }
@@ -264,6 +267,10 @@ html[data-theme="light"] #settings-dialog .remote-channel-tab[data-channel=teleg
 }
 #settings-dialog .remote-pairing code { font:600 20px var(--font-mono); letter-spacing:.10em; color:var(--text); }
 #settings-dialog .remote-pairing small { grid-column:1 / -1; color:var(--text-muted); overflow-wrap:anywhere; }
+#settings-dialog #atlink-verify-link {
+  grid-column:1 / -1; margin-top:4px; color:var(--accent); text-decoration:underline;
+  text-underline-offset:3px; overflow-wrap:anywhere; cursor:pointer;
+}
 #settings-dialog .remote-users:not(:empty) { margin-block-start:12px; border-top:1px solid var(--line); }
 #settings-dialog .remote-users .project-setting-row { padding:10px 0; }
 #settings-dialog .remote-users .project-setting-row:last-child { padding-block-end:0; }
@@ -475,13 +482,10 @@ html[data-theme="light"] #settings-dialog .remote-channel-tab[data-channel=teleg
 .activation-live-status:empty { display: none; }
 
 /* System prompts */
-.prompt-toolbar, .prompt-scopes, .prompt-item-top, .prompt-item-actions, .prompt-meta, .prompt-body h4 {
+.prompt-toolbar, .prompt-item-top, .prompt-item-actions, .prompt-meta, .prompt-body h4 {
   display:flex; align-items:center; flex-wrap:wrap; gap:8px;
 }
 .prompt-toolbar, .prompt-body h4 { justify-content:space-between; }
-.prompt-scopes { padding:3px; gap:2px; border-radius:10px; background:var(--surface-input); border:1px solid var(--line); }
-#settings-dialog .prompt-scopes button { border:0; background:none; color:var(--text-muted); box-shadow:none; }
-#settings-dialog .prompt-scopes button[aria-pressed=true] { color:var(--accent); background:color-mix(in srgb,var(--accent) 13%,var(--surface-raised)); box-shadow:0 1px 3px #0002; font-weight:600; }
 .prompt-notice { font-size:12px; overflow-wrap:anywhere; }
 .prompt-notice:empty { margin:0; }
 .prompt-notice.error { position:sticky; top:0; z-index:1; background:var(--surface-raised); padding:8px 12px; border-radius:8px; }

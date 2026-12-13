@@ -1,16 +1,17 @@
 //! ATLink Host RPC 适配层（供 CLAT Web / Desktop 设置页调用，严禁返回任何密钥/令牌）。
 
-use super::bind_flow::{WebBindPhase, WebBindSession};
-use super::link;
 use super::super::protocol::{RpcError, optional_str, required_str, with_app};
 use super::super::remote::RemoteLocale;
 use super::super::state::ServeShared;
+use super::bind_flow::{WebBindPhase, WebBindSession, WebBindStartConfig};
+use super::link;
 use crate::im::atlink::{
     AtlinkPolicy, DEFAULT_ATLINK_HUB_URL, default_machine_label, detail_level_as_str,
     parse_detail_level, validate_hub_url, validate_machine_label,
 };
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 pub(crate) fn dispatch(
     method: &str,
@@ -31,13 +32,23 @@ pub(crate) fn dispatch(
 }
 
 fn binding_status(shared: &Arc<ServeShared>) -> Result<Value, RpcError> {
-    let status = with_app(shared, |app| app.atlink_status())
-        .map_err(super::super::protocol::app_error)?;
+    let status =
+        with_app(shared, |app| app.atlink_status()).map_err(super::super::protocol::app_error)?;
     let binding_active = shared
         .atlink_binding
         .lock()
         .expect("atlink binding lock")
         .is_some();
+    let paired_users = if status.bound {
+        status.owner_key_count.max(1)
+    } else {
+        0
+    };
+    let mapped_chats = if status.bound {
+        shared.atlink_mapped_chats.load(Ordering::Acquire)
+    } else {
+        0
+    };
     Ok(json!({
         "bound": status.bound,
         "bound_at": status.bound_at,
@@ -46,6 +57,8 @@ fn binding_status(shared: &Arc<ServeShared>) -> Result<Value, RpcError> {
         "machine_label": status.machine_label,
         "assurance_level": status.assurance_level,
         "owner_key_count": status.owner_key_count,
+        "paired_users": paired_users,
+        "mapped_chats": mapped_chats,
         "detail_level": detail_level_as_str(status.policy.detail_level),
         "strict_zero_hub_tcb": status.policy.strict_zero_hub_tcb,
         "receiving": status.receiving,
@@ -54,9 +67,12 @@ fn binding_status(shared: &Arc<ServeShared>) -> Result<Value, RpcError> {
     }))
 }
 
-fn binding_start(params: &Map<String, Value>, shared: &Arc<ServeShared>) -> Result<Value, RpcError> {
-    let status = with_app(shared, |app| app.atlink_status())
-        .map_err(super::super::protocol::app_error)?;
+fn binding_start(
+    params: &Map<String, Value>,
+    shared: &Arc<ServeShared>,
+) -> Result<Value, RpcError> {
+    let status =
+        with_app(shared, |app| app.atlink_status()).map_err(super::super::protocol::app_error)?;
     let replace = params
         .get("replace")
         .and_then(Value::as_bool)
@@ -66,6 +82,10 @@ fn binding_start(params: &Map<String, Value>, shared: &Arc<ServeShared>) -> Resu
             "ATLink is already bound; set replace=true to replace it",
         ));
     }
+    let auto_confirm = params
+        .get("autoConfirm")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
     let raw_hub = optional_str(params, "hubUrl")?.unwrap_or_else(|| DEFAULT_ATLINK_HUB_URL.into());
     let hub_url = validate_hub_url(&raw_hub, false).map_err(RpcError::bad_request)?;
     let raw_label = optional_str(params, "machineLabel")?.unwrap_or_else(default_machine_label);
@@ -76,8 +96,19 @@ fn binding_start(params: &Map<String, Value>, shared: &Arc<ServeShared>) -> Resu
     if slot.is_some() {
         return Err(RpcError::busy("an ATLink binding flow is already active"));
     }
-    let (session, phase) = WebBindSession::start(state_dir, hub_url, machine_label, false, None)
-        .map_err(RpcError::internal)?;
+    let shared_cb = Arc::clone(shared);
+    let (session, phase) = WebBindSession::start(WebBindStartConfig {
+        state_dir,
+        hub_url,
+        machine_label,
+        allow_loopback: false,
+        poll_interval_override_ms: None,
+        auto_confirm,
+        on_confirmed: Some(Box::new(move |label| {
+            activate_bound_connection(&shared_cb, label)
+        })),
+    })
+    .map_err(RpcError::internal)?;
     if !phase.is_terminal() {
         *slot = Some(session);
     }
@@ -115,12 +146,26 @@ fn binding_confirm(
         }
         phase
     };
-    if let WebBindPhase::Confirmed { machine_label, .. } = &phase {
-        with_app(shared, |app| app.record_atlink_bound(machine_label))
-            .map_err(super::super::protocol::app_error)?;
-        resume_if_receiving(shared)?;
-    }
     Ok(phase_to_json(&phase))
+}
+
+/// 绑定落盘后自动记录绑定状态、打开接收开关并立即拉起 ATLink 长连接。
+pub(super) fn activate_bound_connection(
+    shared: &Arc<ServeShared>,
+    machine_label: &str,
+) -> Result<(), String> {
+    with_app(shared, |app| {
+        app.record_atlink_bound(machine_label)?;
+        app.set_atlink_receiving(true)
+    })
+    .map_err(|error| error.to_string())?;
+    link::stop(shared);
+    if let Err(error) = link::start(shared, connection_locale()) {
+        let _ = with_app(shared, |app| app.set_atlink_receiving(false));
+        link::stop(shared);
+        return Err(error);
+    }
+    Ok(())
 }
 
 fn binding_cancel(shared: &Arc<ServeShared>) -> Result<Value, RpcError> {
@@ -170,8 +215,8 @@ fn connection_set(
 }
 
 fn start_connection(shared: &Arc<ServeShared>) -> Result<Value, RpcError> {
-    let status = with_app(shared, |app| app.atlink_status())
-        .map_err(super::super::protocol::app_error)?;
+    let status =
+        with_app(shared, |app| app.atlink_status()).map_err(super::super::protocol::app_error)?;
     if !status.bound {
         return Err(RpcError::bad_request("ATLink is not configured yet"));
     }
@@ -199,8 +244,8 @@ fn resume_if_receiving(shared: &Arc<ServeShared>) -> Result<(), RpcError> {
 }
 
 fn policy_set(params: &Map<String, Value>, shared: &Arc<ServeShared>) -> Result<Value, RpcError> {
-    let current = with_app(shared, |app| app.atlink_policy())
-        .map_err(super::super::protocol::app_error)?;
+    let current =
+        with_app(shared, |app| app.atlink_policy()).map_err(super::super::protocol::app_error)?;
     let detail_level = match optional_str(params, "detailLevel")? {
         Some(raw) => parse_detail_level(&raw).map_err(RpcError::bad_request)?,
         None => current.detail_level,

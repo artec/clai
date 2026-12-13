@@ -3,11 +3,11 @@
 //! 当手机/网页发起的 CLAT 回合触发需审批工具调用时，同时在：
 //! 1. 本机 `ServeShared.pending`（CLAT Web / Desktop / `clat attach` TUI 弹窗）；
 //! 2. 远端 `atlink-client`（`session/request_permission`，含宿主机签名、剥离 `allow_always`）
-//! 发起审批。任一端先作出裁决立即生效并自动撤销另一端弹窗；取消/超时/断连全部 fail-closed 拒绝。
+//!    发起审批。任一端先作出裁决立即生效并自动撤销另一端弹窗；取消/超时/断连全部 fail-closed 拒绝。
 
-use super::sink::BridgeEvent;
 use super::super::remote::RemoteLocale;
 use super::super::state::{PendingApproval, ServeShared, SseFrame};
+use super::sink::BridgeEvent;
 use crate::i18n::{UiMessage, tool_action, tool_effect};
 use crate::model::CancelToken;
 use crate::permission::{PermissionApprover, PermissionDecision, PermissionRequest};
@@ -58,7 +58,9 @@ impl AtlinkDualApprover {
         let (decision_tx, decision_rx) = mpsc::channel();
         let ctl = self
             .shared
-            .scope_interaction(super::super::shapes::approval_requested_ctl(perm_id, request));
+            .scope_interaction(super::super::shapes::approval_requested_ctl(
+                perm_id, request,
+            ));
         let data = super::super::shapes::ctl_data(&ctl);
         let mut pending = self.shared.pending.lock().expect("serve pending lock");
         pending.insert(

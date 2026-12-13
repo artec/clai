@@ -4029,6 +4029,10 @@ fn web_assets_reference_only_explicit_public_destinations() {
 const PUBLIC_WEB_DESTINATIONS: &[&str] = &[
     "https://pi.at.cn",
     "https://pi.at.cn/catalog.json",
+    // ATLink 绑定的默认 Hub 与设备管理页回退（用户可见静态目的地；
+    // 运行时实际请求由用户配置的 Hub 地址，这些字面量仅作默认值/展示）。
+    "https://link.at.cn",
+    "https://my.at.cn/device",
     "https://github.com/artec/clat/releases",
     // vendor README 的文档引证（canvas 字体查证的 WebKit 缺陷说明），
     // 非运行时目的地；离线 bundle 不发任何网络请求。
@@ -4058,6 +4062,7 @@ const PUBLIC_WEB_DESTINATIONS: &[&str] = &[
     // 许可证文本，非运行时目的地。
     "https://www.rust-lang.org/",
     "https://www.typescriptlang.org/",
+    "https://github.com/WhiteBr1ck/agy-powertools",
 ];
 
 #[test]

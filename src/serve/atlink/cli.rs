@@ -341,16 +341,14 @@ impl BindInteraction for LocalizedTerminalBindInteraction {
         let _ = writeln!(
             err,
             "{}",
-            self.locale.render(
-                &UiMessage::new("cli.link_bind_code").arg("code", info.user_code.clone())
-            )
+            self.locale
+                .render(&UiMessage::new("cli.link_bind_code").arg("code", info.user_code.clone()))
         );
         let _ = writeln!(
             err,
             "{}",
             self.locale.render(
-                &UiMessage::new("cli.link_bind_qr_url")
-                    .arg("url", info.qr_convenience_url.clone())
+                &UiMessage::new("cli.link_bind_qr_url").arg("url", info.qr_convenience_url.clone())
             )
         );
         let _ = writeln!(err, "\n{}", info.qr_terminal_art);
@@ -363,9 +361,8 @@ impl BindInteraction for LocalizedTerminalBindInteraction {
         let _ = writeln!(
             err,
             "{}",
-            self.locale.render(
-                &UiMessage::new("cli.link_sas_code").arg("sas", prompt.short_sas.clone())
-            )
+            self.locale
+                .render(&UiMessage::new("cli.link_sas_code").arg("sas", prompt.short_sas.clone()))
         );
         let _ = writeln!(
             err,
@@ -396,7 +393,10 @@ mod tests {
     #[test]
     fn parse_action_accepts_help_flags_and_bind_options() {
         let locale = LocaleContext::new(Locale::English);
-        assert!(matches!(parse_action(["--help".to_owned()], locale), Err(0)));
+        assert!(matches!(
+            parse_action(["--help".to_owned()], locale),
+            Err(0)
+        ));
         assert!(matches!(parse_action(["-h".to_owned()], locale), Err(0)));
         assert!(matches!(parse_action(["help".to_owned()], locale), Err(0)));
         assert!(matches!(parse_action(["bogus".to_owned()], locale), Err(2)));

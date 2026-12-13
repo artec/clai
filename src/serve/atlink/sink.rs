@@ -92,15 +92,16 @@ impl EventSink for AtlinkDualSink {
             } => self.emit_text_delta(delta),
             RunEvent::ToolStarted { tool, .. } => {
                 // 使用三语人类可读工具标签，绝不泄露原始 snake_case 或内部插件名。
-                let msg = UiMessage::new("remote.tool_running").arg_message("action", tool_action(tool));
+                let msg =
+                    UiMessage::new("remote.tool_running").arg_message("action", tool_action(tool));
                 let rendered = self.locale.current().render(&msg);
                 self.emit_progress_step(rendered);
             }
-            RunEvent::RunCompleted { output, .. } => {
-                // 非流式模型或测试桩可能仅在 RunCompleted 产出全文，确保终态正文完整。
-                if !self.streamed_text.load(Ordering::Acquire) && !output.is_empty() {
-                    self.emit_text_delta(output);
-                }
+            // 非流式模型或测试桩可能仅在 RunCompleted 产出全文，确保终态正文完整。
+            RunEvent::RunCompleted { output, .. }
+                if !self.streamed_text.load(Ordering::Acquire) && !output.is_empty() =>
+            {
+                self.emit_text_delta(output);
             }
             _ => {}
         }

@@ -1,10 +1,10 @@
 //! `ClatAtlinkBackend`：将 `CLAT` 共享 Host（`ServeShared` + `WorkspaceHost`）接入
 //! `atlink_client::AgentBackend`，实现电脑与手机同会话实时同步与安全取消。
 
-use super::approver::AtlinkDualApprover;
-use super::sink::{AtlinkDualSink, BridgeEvent};
 use super::super::remote::RemoteLocale;
 use super::super::state::{ServeShared, now_ms};
+use super::approver::AtlinkDualApprover;
+use super::sink::{AtlinkDualSink, BridgeEvent};
 use crate::ApplicationRunRequest;
 use crate::message::PendingMessage;
 use crate::session::id::SessionId;
@@ -12,10 +12,15 @@ use atlink_client::{
     AgentBackend, CancelHandle, ClientError, LocalPermissionCommand, PermissionRequester,
     TurnStreamEvent,
 };
-use atlink_core::wire::{CAP_DELIVERY_FINALIZED, CAP_FRAME_CHUNK, CAP_SESSION_RESUME};
+use atlink_core::SessionMetadata;
+use atlink_core::wire::{
+    CAP_DELIVERY_FINALIZED, CAP_FRAME_CHUNK, CAP_PROJECTS_LIST, CAP_SESSION_RESUME,
+    CAP_SESSIONS_LIST,
+};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -87,7 +92,7 @@ impl ClatAtlinkBackend {
             .lock()
             .expect("host link")
             .upgrade()
-            && let Some(route) = host.route_for_root(target)
+            && let Ok(route) = host.open_trusted_root(target)
         {
             return Ok(route);
         }
@@ -103,7 +108,7 @@ impl ClatAtlinkBackend {
             return Ok(Arc::clone(&self.default_shared));
         }
         Err(ClientError::Backend(
-            "requested workspace is not mounted in CLAT host".to_owned(),
+            "requested workspace is not trusted or mounted in CLAT host".to_owned(),
         ))
     }
 
@@ -118,7 +123,15 @@ impl ClatAtlinkBackend {
         &mut self,
         shared: &Arc<ServeShared>,
         requested_id: Option<&str>,
+        force_new: bool,
     ) -> Result<String, ClientError> {
+        let needs_switch = force_new || requested_id.is_some_and(|id| !id.is_empty());
+        if needs_switch && shared.has_running_work() {
+            return Err(ClientError::Backend(
+                "CLAT workspace is busy running a turn; stop or wait before switching sessions"
+                    .to_owned(),
+            ));
+        }
         let session_id = {
             let mut app = shared.app.lock().expect("application lock");
             if let Some(target_id) = requested_id.filter(|id| !id.is_empty()) {
@@ -131,8 +144,8 @@ impl ClatAtlinkBackend {
                     shared.advance_selection_generation();
                 }
                 target_id.to_owned()
-            } else if let Some(current) = app.current_session_id() {
-                // 电脑 CLAT 已有当前会话：直接承接，实现电脑 ↔ 手机同会话无缝续聊。
+            } else if !force_new && let Some(current) = app.current_session_id() {
+                // 默认首次接入：承接电脑 CLAT 当前会话，实现电脑 ↔ 手机同会话无缝续聊。
                 current.as_str().to_owned()
             } else {
                 app.new_session()
@@ -145,6 +158,9 @@ impl ClatAtlinkBackend {
         };
         self.session_routes
             .insert(session_id.clone(), Arc::clone(shared));
+        self.default_shared
+            .atlink_mapped_chats
+            .store(self.session_routes.len(), Ordering::Release);
         self.cancel_handle
             .track(session_id.clone(), Arc::clone(shared));
         Ok(session_id)
@@ -170,6 +186,8 @@ impl AgentBackend for ClatAtlinkBackend {
                     CAP_DELIVERY_FINALIZED: true,
                     CAP_FRAME_CHUNK: true,
                     CAP_SESSION_RESUME: true,
+                    CAP_PROJECTS_LIST: true,
+                    CAP_SESSIONS_LIST: true,
                 }
             }
         }))
@@ -177,8 +195,12 @@ impl AgentBackend for ClatAtlinkBackend {
 
     fn create_session(&mut self, params: Value) -> Result<Value, ClientError> {
         let cwd = params.get("cwd").and_then(Value::as_str);
+        let force_new = params
+            .pointer("/_meta/cn.at~1forceNewSession")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let shared = self.resolve_route_for_cwd(cwd)?;
-        let session_id = self.bind_or_open_session(&shared, None)?;
+        let session_id = self.bind_or_open_session(&shared, None, force_new)?;
         Ok(json!({ "sessionId": session_id }))
     }
 
@@ -190,8 +212,34 @@ impl AgentBackend for ClatAtlinkBackend {
         let cwd = params.get("cwd").and_then(Value::as_str);
         let shared = self.resolve_route_for_cwd(cwd)?;
         let requested = params.get("sessionId").and_then(Value::as_str);
-        let session_id = self.bind_or_open_session(&shared, requested)?;
+        let session_id = self.bind_or_open_session(&shared, requested, false)?;
         Ok(json!({ "sessionId": session_id }))
+    }
+
+    fn list_sessions(&mut self, cwd: &str) -> Result<Option<Vec<SessionMetadata>>, ClientError> {
+        let shared = self.resolve_route_for_cwd(Some(cwd))?;
+        let app = shared.app.lock().expect("application lock");
+        let current_id = app.current_session_id().map(|id| id.as_str().to_owned());
+        let mut sessions = app
+            .list_sessions()
+            .map_err(|error| ClientError::Backend(error.to_string()))?;
+        sessions.retain(|s| !s.archived);
+        sessions.sort_by_key(|s| std::cmp::Reverse(s.last_activity_ms));
+        sessions.truncate(30);
+        let metadata = sessions
+            .into_iter()
+            .map(|s| {
+                let sid = s.id.as_str().to_owned();
+                SessionMetadata {
+                    is_active: current_id.as_deref() == Some(sid.as_str()),
+                    session_id: sid,
+                    title: s.title,
+                    last_activity_ms: s.last_activity_ms,
+                    turns: s.turns,
+                }
+            })
+            .collect();
+        Ok(Some(metadata))
     }
 
     fn run_prompt(
@@ -234,15 +282,14 @@ impl AgentBackend for ClatAtlinkBackend {
         if let Some(real_id) = actual_session_id {
             self.session_routes
                 .insert(real_id.clone(), Arc::clone(&shared));
+            self.default_shared
+                .atlink_mapped_chats
+                .store(self.session_routes.len(), Ordering::Release);
             self.cancel_handle.track(real_id, Arc::clone(&shared));
         }
 
-        let run_result = pump_run_until_settled(
-            &bridge_rx,
-            &completion_rx,
-            emit_event,
-            request_permission,
-        );
+        let run_result =
+            pump_run_until_settled(&bridge_rx, &completion_rx, emit_event, request_permission);
         let stop_reason = classify_stop_reason(&run_result);
         shared.settle_run_result(&rpc_id, handle, run_result);
         stop_reason
@@ -369,7 +416,9 @@ fn dispatch_bridge_event(
     }
 }
 
-fn classify_stop_reason(result: &Option<crate::ApplicationRunResult>) -> Result<String, ClientError> {
+fn classify_stop_reason(
+    result: &Option<crate::ApplicationRunResult>,
+) -> Result<String, ClientError> {
     match result {
         Some(Ok(done)) if done.cancelled => Ok("cancelled".to_owned()),
         Some(Ok(_)) => Ok("end_turn".to_owned()),

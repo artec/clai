@@ -3,19 +3,18 @@
 //! 开启持久化开关 `atlink_receiving` 或传入 `--im atlink` 后，由本模块托管
 //! `atlink_client::ReverseDialRunner` 后台线程生命周期与 `4001 token_revoked` 自动收口。
 
-use super::backend::ClatAtlinkBackend;
 use super::super::im_link;
 use super::super::remote::RemoteLocale;
 use super::super::state::{ServeShared, SseFrame};
+use super::backend::ClatAtlinkBackend;
 use crate::im::atlink::AtlinkPolicy;
 use atlink_client::{ClientError, ReverseDialConfig, ReverseDialRunner};
 use atlink_core::wire::ClientSoftwareInfo;
 use atlink_core::{
-    ConflictPolicy, ErrorDisposition, HostOs, OutboundScrubber, PermissionPolicy,
-    VirtualPathMapper,
+    ConflictPolicy, ErrorDisposition, HostOs, OutboundScrubber, PermissionPolicy, VirtualPathMapper,
 };
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 
@@ -36,6 +35,7 @@ pub(crate) fn trip(shared: &ServeShared) {
 
 pub(crate) fn stop(shared: &ServeShared) {
     shared.atlink.stop();
+    shared.atlink_mapped_chats.store(0, Ordering::Release);
 }
 
 pub(crate) fn start(shared: &Arc<ServeShared>, locale: RemoteLocale) -> Result<(), String> {
@@ -56,7 +56,15 @@ pub(crate) fn start_with_options(
         (app.atlink_state_dir(), status.policy)
     };
     shared.atlink.start(|stop, online| {
-        launch(shared, state_dir, policy, allow_loopback, stop, online, locale)
+        launch(
+            shared,
+            state_dir,
+            policy,
+            allow_loopback,
+            stop,
+            online,
+            locale,
+        )
     })
 }
 
@@ -145,6 +153,7 @@ pub(super) fn handle_runner_exit(shared: &ServeShared, outcome: Result<(), Clien
         }) | Err(ClientError::MissingCredentials(_))
     );
     if revoked {
+        shared.atlink_mapped_chats.store(0, Ordering::Release);
         if let Ok(app) = shared.app.lock() {
             let _ = app.set_atlink_receiving(false);
         }
@@ -169,6 +178,17 @@ fn build_scrubber(shared: &ServeShared, policy: AtlinkPolicy) -> Result<Outbound
     };
     let mut mapper =
         VirtualPathMapper::new(host_os, home.as_deref()).map_err(|error| error.to_string())?;
+    if let Some(host) = shared.host.lock().expect("host link").upgrade() {
+        for (project_id, root, display_name) in host.trusted_workspace_entries() {
+            if let Some(root_str) = root.to_str() {
+                let _ =
+                    mapper.register_project_with_name(&project_id, root_str, Some(display_name));
+            }
+        }
+        if mapper.has_projects() {
+            return Ok(OutboundScrubber::new(policy.detail_level, mapper));
+        }
+    }
     let default_root = shared
         .app
         .lock()
@@ -177,19 +197,13 @@ fn build_scrubber(shared: &ServeShared, policy: AtlinkPolicy) -> Result<Outbound
         .root()
         .to_path_buf();
     if let Some(root_str) = default_root.to_str() {
+        let name = default_root
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(ToOwned::to_owned);
         mapper
-            .register_project("default", root_str)
+            .register_project_with_name("default", root_str, name)
             .map_err(|error| error.to_string())?;
-    }
-    if let Some(host) = shared.host.lock().expect("host link").upgrade() {
-        for (route_id, root) in host.mounted_project_roots() {
-            if route_id == "default" {
-                continue;
-            }
-            if let Some(root_str) = root.to_str() {
-                let _ = mapper.register_project(&route_id, root_str);
-            }
-        }
     }
     Ok(OutboundScrubber::new(policy.detail_level, mapper))
 }

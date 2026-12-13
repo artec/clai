@@ -5,13 +5,13 @@
 //! 4. 远端 4001 token_revoked 自动关闭接收开关并广播通知；
 //! 5. Web 非阻塞绑定状态机（QR 无 userCode、SAS 核对落盘、拒绝不落盘、秒级取消）。
 
-use super::backend::ClatAtlinkBackend;
-use super::bind_flow::{WebBindPhase, WebBindSession};
-use super::link::{AtlinkProbe, handle_runner_exit};
-use super::rpc;
 use super::super::approver;
 use super::super::remote::RemoteLocale;
 use super::super::state::ServeShared;
+use super::backend::ClatAtlinkBackend;
+use super::bind_flow::{WebBindPhase, WebBindSession, WebBindStartConfig};
+use super::link::{AtlinkProbe, handle_runner_exit};
+use super::rpc;
 use crate::i18n::{Locale, LocaleContext};
 use crate::test_support::{
     TestBehavior, TestProviderPlugin, cleanup_tree, configure_test_model, roots,
@@ -22,8 +22,7 @@ use atlink_client::{
 };
 use atlink_core::{
     AssuranceLevel, Ed25519KeyPair, ErrorDisposition, LocalDecisionSource, PermissionOptionKind,
-    RedactedSecret, TrustedKeyRing, TrustedOwnerKey,
-    crypto::sign_bind_confirm,
+    RedactedSecret, TrustedKeyRing, TrustedOwnerKey, crypto::sign_bind_confirm,
 };
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
@@ -89,16 +88,22 @@ fn shared_session_streams_live_to_local_sse_and_continues_existing_session() {
     let locale = RemoteLocale::fixed(LocaleContext::new(Locale::Simplified));
     let mut backend = ClatAtlinkBackend::new(Arc::clone(&shared), locale, local_perm_tx);
 
-    // 1. 先检查 initialize 能力声明（不含任何私密字段）
+    // 1. 先检查 initialize 能力声明（不含任何私密字段，且声明列项目与列会话能力）
     let init = backend.initialize(json!({ "protocolVersion": 1 })).unwrap();
     assert_eq!(init["agentInfo"]["name"], "clat");
     assert_eq!(init["agentCapabilities"]["loadSession"], true);
+    assert_eq!(
+        init["agentCapabilities"]["_meta"][atlink_core::wire::CAP_PROJECTS_LIST],
+        true
+    );
+    assert_eq!(
+        init["agentCapabilities"]["_meta"][atlink_core::wire::CAP_SESSIONS_LIST],
+        true
+    );
 
     // 2. 未授权的外部目录必须被拒绝（虚拟路径围栏）
     assert!(
-        backend
-            .create_session(json!({ "cwd": "/etc" }))
-            .is_err(),
+        backend.create_session(json!({ "cwd": "/etc" })).is_err(),
         "未挂载目录必须被拒绝"
     );
 
@@ -107,6 +112,7 @@ fn shared_session_streams_live_to_local_sse_and_continues_existing_session() {
         .create_session(json!({ "cwd": project_root.to_string_lossy() }))
         .unwrap();
     let session_id = created["sessionId"].as_str().unwrap().to_owned();
+    assert_eq!(shared.atlink_mapped_chats.load(Ordering::Acquire), 1);
     let (_sub_id, sse_rx, _) = shared.register_replay_subscriber();
 
     let mut remote_deltas = String::new();
@@ -158,6 +164,45 @@ fn shared_session_streams_live_to_local_sse_and_continues_existing_session() {
         .unwrap();
     assert_eq!(reused["sessionId"].as_str(), Some(current_sid.as_str()));
 
+    // 5. 显式传入 cn.at/forceNewSession=true 时必须创建全新会话，且 list_sessions 仅返回元数据并能切回旧会话
+    let forced_new = backend
+        .create_session(json!({
+            "cwd": project_root.to_string_lossy(),
+            "_meta": { atlink_core::wire::META_FORCE_NEW_SESSION: true }
+        }))
+        .unwrap();
+    let forced_sid = forced_new["sessionId"].as_str().unwrap().to_owned();
+    assert_ne!(
+        forced_sid, current_sid,
+        "显式新建必须产生不同于旧会话的 sessionId"
+    );
+
+    let sessions = backend
+        .list_sessions(&project_root.to_string_lossy())
+        .unwrap()
+        .expect("CLAT 后端必须返回会话目录");
+    assert!(
+        sessions
+            .iter()
+            .any(|s| s.session_id == current_sid && s.turns >= 1),
+        "会话目录必须包含已完成的历史会话元数据"
+    );
+    assert!(
+        backend.list_sessions("/etc").is_err(),
+        "未授权外部目录必须拒绝列举会话"
+    );
+
+    let reloaded = backend
+        .load_or_resume_session(
+            "session/load",
+            json!({
+                "cwd": project_root.to_string_lossy(),
+                "sessionId": current_sid
+            }),
+        )
+        .unwrap();
+    assert_eq!(reloaded["sessionId"].as_str(), Some(current_sid.as_str()));
+
     cleanup_tree(&storage);
     cleanup_tree(&project_root);
 }
@@ -174,6 +219,7 @@ fn dual_approver_local_workbench_wins_and_forwards_local_permission_command() {
         .create_session(json!({ "cwd": project_root.to_string_lossy() }))
         .unwrap();
     let session_id = created["sessionId"].as_str().unwrap().to_owned();
+    assert_eq!(shared.atlink_mapped_chats.load(Ordering::Acquire), 1);
     let (_sub_id, sse_rx, _) = shared.register_replay_subscriber();
 
     // 另起线程扮演电脑端 CLAT Web/Desktop：一收到 approval.requested 立即点击允许
@@ -208,7 +254,10 @@ fn dual_approver_local_workbench_wins_and_forwards_local_permission_command() {
                 .all(|opt| opt.kind != PermissionOptionKind::AllowAlways)
         );
         assert!(!req.summary_text.contains("run_command"));
-        let pid = req.perm_request_id.clone().expect("必须透传 perm_request_id");
+        let pid = req
+            .perm_request_id
+            .clone()
+            .expect("必须透传 perm_request_id");
         *observed_clone.lock().unwrap() = Some(pid.clone());
         let cmd = local_perm_rx
             .recv_timeout(Duration::from_secs(10))
@@ -259,6 +308,7 @@ fn dual_approver_remote_owner_wins_and_dismisses_local_pending_prompt() {
         .create_session(json!({ "cwd": project_root.to_string_lossy() }))
         .unwrap();
     let session_id = created["sessionId"].as_str().unwrap().to_owned();
+    assert_eq!(shared.atlink_mapped_chats.load(Ordering::Acquire), 1);
     let (_sub_id, sse_rx, _) = shared.register_replay_subscriber();
 
     let mut emit = |_ev: TurnStreamEvent| {};
@@ -309,9 +359,18 @@ fn atlink_rpc_status_policy_connection_unbind_and_revoked_exit_invariants() {
     // 未绑定状态检查：严禁返回任何 token/secret 字段，开启接收必须报错
     let initial = call_rpc(&shared, "atlink.binding.status", json!({})).unwrap();
     assert_eq!(initial["bound"], false);
+    assert_eq!(initial["paired_users"], 0);
+    assert_eq!(initial["mapped_chats"], 0);
     assert_eq!(initial["receiving"], false);
     assert_eq!(initial["online"], false);
-    assert!(call_rpc(&shared, "atlink.connection.set", json!({ "receiving": true })).is_err());
+    assert!(
+        call_rpc(
+            &shared,
+            "atlink.connection.set",
+            json!({ "receiving": true })
+        )
+        .is_err()
+    );
 
     // 写入合法隔离状态目录凭据后验证连接启动、空闲回收保护、策略持久化与 4001 收口
     let state_dir = shared.app.lock().unwrap().atlink_state_dir();
@@ -327,9 +386,16 @@ fn atlink_rpc_status_policy_connection_unbind_and_revoked_exit_invariants() {
     let status_text = serde_json::to_string(&status).unwrap();
     assert_eq!(status["bound"], true);
     assert_eq!(status["owner_key_count"], 1);
+    assert_eq!(status["paired_users"], 1);
+    assert_eq!(status["mapped_chats"], 0);
     assert!(!status_text.contains("secret_agent_token_never_leak"));
 
-    let connected = call_rpc(&shared, "atlink.connection.set", json!({ "receiving": true })).unwrap();
+    let connected = call_rpc(
+        &shared,
+        "atlink.connection.set",
+        json!({ "receiving": true }),
+    )
+    .unwrap();
     assert_eq!(connected["receiving"], true);
     assert_eq!(connected["online"], true);
     assert_eq!(probe.started.load(Ordering::SeqCst), 1);
@@ -359,7 +425,7 @@ fn atlink_rpc_status_policy_connection_unbind_and_revoked_exit_invariants() {
             disposition: ErrorDisposition::FailClosedRevoked,
         }),
     );
-    assert_eq!(shared.app.lock().unwrap().atlink_receiving().unwrap(), false);
+    assert!(!shared.app.lock().unwrap().atlink_receiving().unwrap());
     let mut saw_revoked = false;
     while let Ok(frame) = sse_rx.try_recv() {
         if frame.event == "notice" && frame.data.contains("atlink_revoked") {
@@ -369,9 +435,20 @@ fn atlink_rpc_status_policy_connection_unbind_and_revoked_exit_invariants() {
     assert!(saw_revoked);
 
     // 显式解绑要求精确 confirm，并彻底清理 identity.json 与 ledger
-    assert!(call_rpc(&shared, "atlink.binding.unbind", json!({ "confirm": "wrong" })).is_err());
-    let unbound =
-        call_rpc(&shared, "atlink.binding.unbind", json!({ "confirm": "unbind-atlink" })).unwrap();
+    assert!(
+        call_rpc(
+            &shared,
+            "atlink.binding.unbind",
+            json!({ "confirm": "wrong" })
+        )
+        .is_err()
+    );
+    let unbound = call_rpc(
+        &shared,
+        "atlink.binding.unbind",
+        json!({ "confirm": "unbind-atlink" }),
+    )
+    .unwrap();
     assert_eq!(unbound["bound"], false);
     assert!(!state_dir.join(atlink_client::IDENTITY_FILE_NAME).exists());
 
@@ -386,6 +463,7 @@ fn web_bind_session_enforces_qr_isolation_sas_confirm_and_fast_cancel() {
     let (_, owner_kp) = Ed25519KeyPair::generate().unwrap();
     let owner_pub = owner_kp.public_key();
     let confirmed_flag = Arc::new(AtomicBool::new(false));
+    let spoof_aal2 = Arc::new(AtomicBool::new(false));
     let stop_server = Arc::new(AtomicBool::new(false));
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -395,6 +473,7 @@ fn web_bind_session_enforces_qr_isolation_sas_confirm_and_fast_cancel() {
 
     let hub_url_bg = hub_url.clone();
     let confirmed_bg = Arc::clone(&confirmed_flag);
+    let spoof_bg = Arc::clone(&spoof_aal2);
     let stop_bg = Arc::clone(&stop_server);
     let host_pub_slot: Arc<Mutex<Option<atlink_core::Ed25519PublicKey>>> =
         Arc::new(Mutex::new(None));
@@ -427,8 +506,12 @@ fn web_bind_session_enforces_qr_isolation_sas_confirm_and_fast_cancel() {
                 })
             } else if confirmed_bg.load(Ordering::Acquire) {
                 let host_pub = host_pub_bg.lock().unwrap().unwrap();
-                let sig =
-                    sign_bind_confirm(&owner_kp, &host_pub, AssuranceLevel::Aal1HubHosted);
+                let sig = sign_bind_confirm(&owner_kp, &host_pub, AssuranceLevel::Aal1HubHosted);
+                let claimed = if spoof_bg.load(Ordering::Acquire) {
+                    Value::String("aal2_independent".into())
+                } else {
+                    Value::Null
+                };
                 json!({
                     "status": "confirmed",
                     "agentId": "ag_web_bound",
@@ -436,7 +519,7 @@ fn web_bind_session_enforces_qr_isolation_sas_confirm_and_fast_cancel() {
                     "discoveryUrl": format!("{hub_url_bg}/link/v0/endpoint"),
                     "ownerApprovalPubKey": owner_pub.to_hex_lower(),
                     "bindConfirmSigBase64": sig.to_base64(),
-                    "claimedAssuranceLevel": "aal2_independent"
+                    "claimedAssuranceLevel": claimed
                 })
             } else {
                 json!({ "status": "pending" })
@@ -453,13 +536,15 @@ fn web_bind_session_enforces_qr_isolation_sas_confirm_and_fast_cancel() {
 
     // 1. 取消路径：核验 QR 链接不含 userCode 且 cancel 在 1 秒内秒退
     let dir_cancel = storage.join("cancel-dir");
-    let (mut sess_cancel, phase) = WebBindSession::start(
-        dir_cancel.clone(),
-        hub_url.clone(),
-        "CLAT-Cancel".into(),
-        true,
-        Some(5_000),
-    )
+    let (mut sess_cancel, phase) = WebBindSession::start(WebBindStartConfig {
+        state_dir: dir_cancel.clone(),
+        hub_url: hub_url.clone(),
+        machine_label: "CLAT-Cancel".into(),
+        allow_loopback: true,
+        poll_interval_override_ms: Some(5_000),
+        auto_confirm: true,
+        on_confirmed: None,
+    })
     .unwrap();
     match phase {
         WebBindPhase::WaitingMobile {
@@ -480,15 +565,62 @@ fn web_bind_session_enforces_qr_isolation_sas_confirm_and_fast_cancel() {
     assert!(t0.elapsed() < Duration::from_secs(2));
     assert!(!dir_cancel.join(atlink_client::IDENTITY_FILE_NAME).exists());
 
-    // 2. 完整确认路径（含伪造 aal2_independent 声明被强制锁定为 aal1_hub_hosted 且提醒不符）
+    // 2. 正常托管流自动确认 + 自动开启接收：零二次点击即落盘并激活长连接
+    let (auto_storage, auto_project, auto_shared) =
+        build_test_shared("atlink-auto-activate", TestBehavior::Success);
+    let probe = Arc::new(AtlinkProbe {
+        started: AtomicUsize::new(0),
+    });
+    auto_shared.install_atlink_probe(Arc::clone(&probe));
+    let auto_dir = auto_shared.app.lock().unwrap().atlink_state_dir();
+    let auto_cb = Arc::clone(&auto_shared);
+    let (sess_auto, _) = WebBindSession::start(WebBindStartConfig {
+        state_dir: auto_dir.clone(),
+        hub_url: hub_url.clone(),
+        machine_label: "CLAT-Auto".into(),
+        allow_loopback: true,
+        poll_interval_override_ms: Some(50),
+        auto_confirm: true,
+        on_confirmed: Some(Box::new(move |label| {
+            rpc::activate_bound_connection(&auto_cb, label)
+        })),
+    })
+    .unwrap();
+    confirmed_flag.store(true, Ordering::Release);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match sess_auto.poll() {
+            WebBindPhase::Confirmed { .. } => break,
+            WebBindPhase::WaitingMobile { .. } if Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(30));
+            }
+            other => panic!("自动确认路径异常：{other:?}"),
+        }
+    }
+    let auto_status = call_rpc(&auto_shared, "atlink.binding.status", json!({})).unwrap();
+    assert_eq!(auto_status["bound"], true);
+    assert_eq!(auto_status["receiving"], true);
+    assert_eq!(auto_status["online"], true);
+    assert_eq!(auto_status["paired_users"], 1);
+    assert_eq!(probe.started.load(Ordering::SeqCst), 1);
+    assert!(auto_dir.join(atlink_client::IDENTITY_FILE_NAME).exists());
+    super::link::stop(&auto_shared);
+    cleanup_tree(&auto_storage);
+    cleanup_tree(&auto_project);
+
+    // 3. 安全底线：云端伪造 aal2_independent 声明时，即便 auto_confirm=true 也必须停下要求人工核对
+    confirmed_flag.store(false, Ordering::Release);
+    spoof_aal2.store(true, Ordering::Release);
     let dir_ok = storage.join("ok-dir");
-    let (mut sess_ok, _) = WebBindSession::start(
-        dir_ok.clone(),
+    let (mut sess_ok, _) = WebBindSession::start(WebBindStartConfig {
+        state_dir: dir_ok.clone(),
         hub_url,
-        "CLAT-OK".into(),
-        true,
-        Some(50),
-    )
+        machine_label: "CLAT-OK".into(),
+        allow_loopback: true,
+        poll_interval_override_ms: Some(50),
+        auto_confirm: true,
+        on_confirmed: None,
+    })
     .unwrap();
     confirmed_flag.store(true, Ordering::Release);
     let deadline = Instant::now() + Duration::from_secs(5);
