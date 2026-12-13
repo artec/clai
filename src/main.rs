@@ -112,6 +112,7 @@ where
         Some("wechat") => run_wechat_command(args, locale),
         Some("feishu") => run_feishu_command(args, locale),
         Some("telegram") => run_telegram_command(args, locale),
+        Some("link") => run_link_command(args, locale),
         Some("plugin") => run_plugin_command(args, locale),
         Some("licenses") => print_licenses(args, locale),
         Some("upgrade") => run_upgrade(args.next().as_deref() == Some("--check"), locale),
@@ -257,6 +258,26 @@ where
         }
     };
     ExitCode::from(clat::serve::run_wechat_command_with_locale(
+        project, args, locale,
+    ))
+}
+
+fn run_link_command<I>(args: I, locale: LocaleContext) -> ExitCode
+where
+    I: Iterator<Item = String>,
+{
+    let project = match Project::current() {
+        Ok(project) => project,
+        Err(error) => {
+            eprintln!(
+                "{}",
+                locale
+                    .render(&UiMessage::new("cli.project_error").arg("detail", error.to_string()))
+            );
+            return ExitCode::FAILURE;
+        }
+    };
+    ExitCode::from(clat::serve::run_link_command_with_locale(
         project, args, locale,
     ))
 }

@@ -51,6 +51,8 @@ pub(crate) struct ImFile {
     feishu: FeishuState,
     #[serde(default, skip_serializing_if = "TelegramState::is_vacant")]
     telegram: TelegramState,
+    #[serde(default, skip_serializing_if = "AtlinkState::is_vacant")]
+    atlink: AtlinkState,
     #[cfg(test)]
     #[serde(default, skip_serializing_if = "TestChannelState::is_empty")]
     test_channel: TestChannelState,
@@ -63,6 +65,7 @@ impl ImFile {
             wechat: WechatState::default(),
             feishu: FeishuState::default(),
             telegram: TelegramState::default(),
+            atlink: AtlinkState::default(),
             #[cfg(test)]
             test_channel: TestChannelState::default(),
         }
@@ -93,6 +96,30 @@ struct FeishuState {
 
 fn is_false(value: &bool) -> bool {
     !*value
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct AtlinkState {
+    #[serde(default, skip_serializing_if = "is_false")]
+    receiving: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    detail_level: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    strict_zero_hub_tcb: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    machine_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bound_at: Option<String>,
+}
+
+impl AtlinkState {
+    fn is_vacant(&self) -> bool {
+        !self.receiving
+            && self.detail_level.is_empty()
+            && !self.strict_zero_hub_tcb
+            && self.machine_label.is_none()
+            && self.bound_at.is_none()
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -787,6 +814,44 @@ pub(crate) fn set_telegram_receiving(
 
 pub(crate) fn clear_telegram_binding(file: &mut ImFile) {
     file.telegram = TelegramState::default();
+}
+
+pub(crate) fn atlink_receiving(file: &ImFile) -> bool {
+    file.atlink.receiving
+}
+
+pub(crate) fn set_atlink_receiving(file: &mut ImFile, receiving: bool) {
+    file.atlink.receiving = receiving;
+}
+
+pub(crate) fn atlink_policy(file: &ImFile) -> crate::im::atlink::AtlinkPolicy {
+    let detail_level = crate::im::atlink::parse_detail_level(&file.atlink.detail_level)
+        .unwrap_or(atlink_core::DetailLevel::Summary);
+    crate::im::atlink::AtlinkPolicy {
+        detail_level,
+        strict_zero_hub_tcb: file.atlink.strict_zero_hub_tcb,
+    }
+}
+
+pub(crate) fn set_atlink_policy(file: &mut ImFile, policy: crate::im::atlink::AtlinkPolicy) {
+    file.atlink.detail_level = crate::im::atlink::detail_level_as_str(policy.detail_level).into();
+    file.atlink.strict_zero_hub_tcb = policy.strict_zero_hub_tcb;
+}
+
+pub(crate) fn atlink_metadata(file: &ImFile) -> (Option<String>, Option<String>) {
+    (
+        file.atlink.machine_label.clone(),
+        file.atlink.bound_at.clone(),
+    )
+}
+
+pub(crate) fn record_atlink_bound(file: &mut ImFile, machine_label: &str) {
+    file.atlink.machine_label = Some(machine_label.to_owned());
+    file.atlink.bound_at = Some(super::timestamp::now_iso8601());
+}
+
+pub(crate) fn clear_atlink_state(file: &mut ImFile) {
+    file.atlink = AtlinkState::default();
 }
 
 pub(crate) fn telegram_offset(file: &ImFile, token: &str) -> Option<i64> {

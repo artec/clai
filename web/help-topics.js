@@ -43,6 +43,7 @@ const HELP_TOPICS = [
   {"id":"network","group":"settings","icon":"search","target":"settings:web","related":["models","extensions","wechat"]},
   {"id":"wechat","group":"settings","icon":"wechat","target":"settings:wechat","related":["feishu","telegram","permissions","network"]},
   {"id":"feishu","group":"settings","icon":"feishu","target":"settings:feishu","related":["wechat","telegram","permissions","network"]},
-  {"id":"telegram","group":"settings","icon":"telegram","target":"settings:telegram","related":["wechat","feishu","permissions","network"]},
+  {"id":"telegram","group":"settings","icon":"telegram","target":"settings:telegram","related":["wechat","feishu","atlink","permissions","network"]},
+  {"id":"atlink","group":"settings","icon":"atlink","target":"settings:atlink","related":["wechat","feishu","telegram","permissions","network"]},
   {"id":"about","group":"settings","icon":"info","target":"settings:desktop","related":["projects","appearance","models"]},
 ];

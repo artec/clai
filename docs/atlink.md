@@ -1,0 +1,46 @@
+# ATLink remote sync
+
+CLAT natively embeds the open ATLink v0 reverse-dial client (`atlink-core` and `atlink-client`) inside the single `clat` binary—no Node.js runtime, public IP, or port forwarding required. Once bound to an ATLink Hub (default `https://link.at.cn`, or any self-hosted Hub), the shared CLAT Host keeps a single-active WebSocket connection so your phone or browser shares live sessions and dual-surface tool approvals with your computer.
+
+## Binding and connecting
+
+### Terminal (`clat link`)
+
+```bash
+# Bind this computer (defaults to https://link.at.cn; use --hub-url for self-hosted Hubs)
+clat link bind --machine-label "My Mac"
+
+# Inspect binding status, trust level, and connection switch
+clat link status
+
+# Start the shared Host immediately with ATLink enabled (or use `clat host start` / CLAT Desktop)
+clat serve --im atlink
+
+# Unbind and remove local credentials + SQLite delivery ledger
+clat link unbind --confirm
+```
+
+During `clat link bind`, confirm the 8-character connection code on the Hub page (e.g., `https://my.at.cn/device`) and verify that the 8-character security code (`short_sas`, such as `D9WN-4VHN`) matches on both screens before answering `y`. Credentials and the deduplication ledger are written atomically with `0700`/`0600` permissions under `<storage_root>/atlink/` (default `~/.clat/atlink/`), kept separate from standalone `atlink-cli` (`~/.atlink/`).
+
+### Desktop and Web Workbench
+
+Open **Settings → Integrations → Remote → ATLink**:
+
+1. Click **Bind ATLink**, review the Hub URL and device label, and click **Generate bind code**.
+2. Scan the QR code (or open the verification URL and enter the 8-character connection code).
+3. Verify that the 8-character security code matches on both screens and click **Confirm match**.
+4. Toggle **Start receiving** on. The choice is saved in `~/.clat/im.json` so `clat host start` and CLAT Desktop reconnect automatically on future launches.
+
+## Shared sessions and dual-surface permissions
+
+- **Live co-viewing**: Every remote turn runs inside the shared CLAT Host (`ServeShared`), streaming `RunEvent` frames live to local CLAT Web, Desktop, and `clat attach` TUI clients while writing to the same DSH-compatible session journal.
+- **Session continuity**: When a workspace already has an active CLAT session, incoming ATLink `session/new` attaches to that session so follow-ups from your phone continue the exact conversation context from your computer.
+- **Dual-surface first-response-wins approval**: When a remote turn triggers a side-effecting tool approval (`InteractivePermissionPolicy`), CLAT presents the prompt simultaneously to local Web/Desktop/TUI clients and as an Ed25519-signed card on your remote device. Whichever surface answers first wins immediately and dismisses the prompt on the other surface.
+  - Remote approvals strictly strip `allow_always` (one-shot allow/deny only).
+  - All outbound text, progress summaries, and errors pass through `redact_secrets` and `OutboundScrubber`, mapping workspace roots through `/@at-project/<id>`.
+  - To require independent AAL-2 keys only (`strict_zero_hub_tcb`), anchor an independent key with `clat link trust-key --aal2 --pub-key <HEX> --sig <B64>` and enable the strict policy toggle in Settings.
+
+## Revocation and recovery
+
+- Revoking the device remotely from the Hub closes the WebSocket with `4001 token_revoked`. CLAT cancels any active remote turn, clears the local `agent_token`, switches `receiving` to off, and stops reconnecting automatically.
+- Local unbind (`clat link unbind --confirm` or the **Unbind** button) stops the connection first, then removes `<storage_root>/atlink/identity.json`, `ledger.sqlite3`, and resets the persisted switch.

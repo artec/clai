@@ -74,6 +74,9 @@ minisign-verify = "0.2.5"
 # Official iLink binding is presented by both the terminal and PWA. Only the
 # QR matrix/renderers are used; image codecs stay disabled.
 qrcode = { version = "0.14.1", default-features = false, features = ["svg"] }
+# ATLink v0 开放反向拨号客户端（零 Tokio、纯 ring，与 clat-core 基线依赖一致）。
+atlink-core = { git = "https://github.com/artec/atlink.git", tag = "v0.4.1" }
+atlink-client = { git = "https://github.com/artec/atlink.git", tag = "v0.4.1" }
 serde = { version = "1", features = ["derive"] }
 # preserve_order keeps json!-built payloads in insertion order, matching
 # DSH's JSON.stringify field order for byte-level wire compat.

@@ -482,6 +482,12 @@ const REMOTE_CHANNELS = {
     replace: 'web.telegram_replace_confirm',
     unbind: 'web.remove_the_telegram_bot_paired_users_and_chat_mappings',
   },
+  atlink: {
+    name: 'web.atlink', icon: 'atlink', bind: 'web.bind_atlink',
+    description: 'web.remote_atlink_binding_hint', pairing: '',
+    replace: 'web.atlink_replace_confirm',
+    unbind: 'web.remove_the_atlink_binding_and_ledger',
+  },
 };
 
 function installRemoteChannelTabs(node, select) {
@@ -528,9 +534,16 @@ function renderRemoteChannelTab({ tab, status, counts }, selected, snapshot) {
   counts.dataset.chats = String(snapshot?.mapped_chats ?? 0);
   CLATI18n.bind(status, 'textContent', () => CLATI18n.msg(snapshot?.error
     ? 'web.unavailable_short' : snapshot ? (snapshot.bound ? 'web.bound_short' : 'web.not_bound') : 'web.checking'));
-  CLATI18n.bind(counts, 'textContent', () => snapshot && !snapshot.error
-    ? CLATI18n.msg('web.dynamic_value_paired_value_chats', { value1: snapshot.paired_users || 0, value2: snapshot.mapped_chats || 0 })
-    : '');
+  const isAtlink = tab.dataset.channel === 'atlink';
+  CLATI18n.bind(counts, 'textContent', () => {
+    if (!snapshot || snapshot.error) return '';
+    if (isAtlink) {
+      return snapshot.bound
+        ? CLATI18n.msg('web.atlink_tab_keys', { keys: snapshot.owner_key_count || 0 })
+        : '';
+    }
+    return CLATI18n.msg('web.dynamic_value_paired_value_chats', { value1: snapshot.paired_users || 0, value2: snapshot.mapped_chats || 0 });
+  });
 }
 
 function renderRemoteAuthorizedUsers(list, users, revoke) {
@@ -636,17 +649,20 @@ function remoteSettingsView(get) {
     receive: get('remote-feishu-receive'), connection: get('remote-feishu-connection'),
     pair: get('remote-pair'), form: get('feishu-binding-form'), save: get('feishu-save'), cancel: get('feishu-binding-cancel'),
     telegramForm: get('telegram-binding-form'), telegramSave: get('telegram-save'), telegramCancel: get('telegram-binding-cancel'),
+    atlinkForm: get('atlink-binding-form'), atlinkStart: get('atlink-start'), atlinkCancel: get('atlink-binding-cancel'),
+    accessSection: get('remote-access-section'), policySection: get('atlink-policy-section'),
+    detailSelect: get('atlink-detail-level'), strictTcb: get('atlink-strict-tcb'),
     users: get('remote-users'), accessDetail: get('remote-access-detail'), accessTitle: get('remote-access-title'),
     bindingDetail: get('remote-binding-detail'), pairing: get('remote-pairing'), refresh: get('remote-refresh'),
   };
 }
 
 function remoteChannelReceives(channel) {
-  return channel === 'feishu' || channel === 'telegram';
+  return channel === 'feishu' || channel === 'telegram' || channel === 'atlink';
 }
 
 function credentialDraftOpen(view) {
-  return !view.form.hidden || !view.telegramForm.hidden;
+  return !view.form.hidden || !view.telegramForm.hidden || !view.atlinkForm.hidden;
 }
 
 function closeRemoteForms(view) {
@@ -654,6 +670,7 @@ function closeRemoteForms(view) {
   view.form.reset();
   view.telegramForm.hidden = true;
   view.telegramForm.reset();
+  view.atlinkForm.hidden = true;
 }
 
 function channelConnected(status) {
@@ -668,6 +685,12 @@ function remoteBindingDetail(channel, status, spec) {
   if (channel === 'feishu' && status?.app_id) return CLATI18n.msg('web.remote_feishu_bound_hint', { app_id: status.app_id });
   if (channel === 'telegram' && status?.bound && channelConnected(status)) return CLATI18n.msg('web.telegram_receive_on');
   if (channel === 'telegram' && status?.bound) return CLATI18n.msg('web.telegram_bound_hint');
+  if (channel === 'atlink' && status?.bound && channelConnected(status)) {
+    return CLATI18n.msg('web.atlink_receive_on', { hub: status.hub_url || 'https://link.at.cn' });
+  }
+  if (channel === 'atlink' && status?.bound) {
+    return CLATI18n.msg('web.atlink_bound_hint', { hub: status.hub_url || 'https://link.at.cn' });
+  }
   return CLATI18n.msg(spec.description);
 }
 
@@ -679,8 +702,8 @@ function renderRemoteConnection(view, channel, status, busy) {
   if (!visible) return;
   if (!connected) {
     const key = status.receiving
-      ? (channel === 'telegram' ? 'web.telegram_receive_connecting' : 'web.feishu_receive_connecting')
-      : (channel === 'telegram' ? 'web.telegram_receive_off' : 'web.feishu_receive_off');
+      ? (channel === 'atlink' ? 'web.atlink_receive_connecting' : channel === 'telegram' ? 'web.telegram_receive_connecting' : 'web.feishu_receive_connecting')
+      : (channel === 'atlink' ? 'web.atlink_receive_off' : channel === 'telegram' ? 'web.telegram_receive_off' : 'web.feishu_receive_off');
     CLATI18n.bind(view.connection, 'textContent', () => CLATI18n.msg(key));
   }
   const receiving = Boolean(status.receiving);
@@ -713,14 +736,22 @@ function renderRemoteSettings(view, channel, tabs, snapshots, busy) {
   const spec = REMOTE_CHANNELS[channel], status = snapshots.get(channel);
   const bound = Boolean(status?.bound);
   const drafting = credentialDraftOpen(view);
+  const isAtlink = channel === 'atlink';
   view.panel.setAttribute('aria-labelledby', tabs[channel].tab.id + '-name');
   view.bind.disabled = !status || Boolean(status.error) || busy || drafting;
-  view.unbind.hidden = view.pair.hidden = !bound;
+  view.unbind.hidden = !bound;
+  view.pair.hidden = !bound || isAtlink;
   view.unbind.disabled = view.pair.disabled = !bound || busy || drafting;
+  view.accessSection.hidden = isAtlink;
+  view.policySection.hidden = !isAtlink;
+  if (isAtlink && status && !status.error) {
+    view.detailSelect.value = status.detail_level || 'summary';
+    view.strictTcb.checked = Boolean(status.strict_zero_hub_tcb);
+    view.detailSelect.disabled = view.strictTcb.disabled = busy;
+  }
   view.save.disabled = busy || !status || Boolean(status.error);
-  view.telegramSave.disabled = view.save.disabled;
-  view.cancel.disabled = busy;
-  view.telegramCancel.disabled = busy;
+  view.telegramSave.disabled = view.atlinkStart.disabled = view.save.disabled;
+  view.cancel.disabled = view.telegramCancel.disabled = view.atlinkCancel.disabled = busy;
   view.bind.classList.toggle('primary', !bound);
   view.bind.classList.toggle('secondary', bound);
   setRemoteText(view.bind, CLATI18n.msg(bound ? 'web.replace_binding' : spec.bind));
@@ -743,7 +774,7 @@ function createRemoteSettingsRefresh(view, selectedChannel, snapshots, active, r
       }
       if (current()) render();
     });
-    const users = (async () => {
+    const users = selected === 'atlink' ? Promise.resolve() : (async () => {
       try {
         const data = await rpc(selected + '.users.list', {});
         if (!current()) return;
@@ -770,7 +801,7 @@ function revokeRemoteUser(userId, perform, accessMessage) {
 }
 
 function installRemoteBindingActions({
-  view, get, selectedChannel, bindingIsBound, perform, bindingMessage, closeForm, render, clearPairing, wechat,
+  view, get, selectedChannel, bindingIsBound, perform, bindingMessage, closeForm, render, clearPairing, wechat, atlink,
 }) {
   view.bind.onclick = () => {
     if (openRemoteCredentialForm(view, get, selectedChannel())) {
@@ -787,7 +818,7 @@ function installRemoteBindingActions({
     });
   };
   view.cancel.onclick = () => { closeForm(); bindingMessage(''); render(); view.bind.focus(); };
-  view.telegramCancel.onclick = view.cancel.onclick;
+  view.telegramCancel.onclick = view.atlinkCancel.onclick = view.cancel.onclick;
   view.form.onsubmit = event => {
     event.preventDefault();
     if (selectedChannel() !== 'feishu' || view.save.disabled) return;
@@ -815,6 +846,7 @@ function installRemoteBindingActions({
     if (current()) {
       clearPairing();
       wechat.clear();
+      atlink.clear(false);
     }
     return true;
   }, true);
@@ -833,18 +865,153 @@ function installRemotePairingAction(view, get, perform, accessMessage, clearPair
 
 function openRemoteCredentialForm(view, get, channel) {
   if (channel === 'feishu') {
-    view.telegramForm.hidden = true;
+    view.telegramForm.hidden = view.atlinkForm.hidden = true;
     view.form.hidden = false;
     get('feishu-app-id').focus();
     return true;
   }
   if (channel === 'telegram') {
-    view.form.hidden = true;
+    view.form.hidden = view.atlinkForm.hidden = true;
     view.telegramForm.hidden = false;
     get('telegram-token').focus();
     return true;
   }
+  if (channel === 'atlink') {
+    view.form.hidden = view.telegramForm.hidden = true;
+    view.atlinkForm.hidden = false;
+    const labelInput = get('atlink-machine-label');
+    if (!labelInput.value.trim()) labelInput.value = 'CLAT';
+    labelInput.focus();
+    return true;
+  }
   return false;
+}
+
+function installRemoteAtlinkBinding(view, get, bindingIsBound, perform, message, closeForm, refresh, render) {
+  const qr = get('atlink-qr'), image = get('atlink-qr-image'), stateEl = get('atlink-qr-state');
+  const codeBox = get('atlink-code-box'), userCodeEl = get('atlink-user-code'), verifyLink = get('atlink-verify-link');
+  const sasBox = get('atlink-sas-box'), sasCodeEl = get('atlink-sas-code'), sasDetail = get('atlink-sas-detail');
+  const confirmBtn = get('atlink-sas-confirm'), rejectBtn = get('atlink-sas-reject'), closeBtn = get('atlink-qr-close');
+  let generation = 0, url, timer, activeFlow = false;
+
+  function clear(notifyCancel = true) {
+    generation++;
+    clearTimeout(timer);
+    if (url) URL.revokeObjectURL(url);
+    url = undefined;
+    image.removeAttribute('src');
+    qr.hidden = codeBox.hidden = sasBox.hidden = true;
+    if (activeFlow && notifyCancel) void rpc('atlink.binding.cancel', {}).catch(() => {});
+    activeFlow = false;
+  }
+  function showSas(value) {
+    codeBox.hidden = true;
+    image.hidden = true;
+    sasCodeEl.textContent = value.short_sas || '';
+    const detailKey = value.wire_claimed_level_mismatch ? 'web.atlink_sas_mismatch' : 'web.atlink_sas_hint';
+    CLATI18n.bind(sasDetail, 'textContent', () => CLATI18n.msg(detailKey, { level: value.locked_assurance_level || 'aal1_hub_hosted' }));
+    sasBox.hidden = false;
+    CLATI18n.bind(stateEl, 'textContent', () => CLATI18n.msg('web.atlink_state_sas'));
+    confirmBtn.focus();
+  }
+  async function poll(request) {
+    if (request !== generation) return;
+    try {
+      const value = await rpc('atlink.binding.poll', {});
+      if (request !== generation) return;
+      if (value.state === 'waiting_mobile' || value.state === 'starting') {
+        timer = setTimeout(() => void poll(request), 900);
+        return;
+      }
+      if (value.state === 'awaiting_sas_confirm') { showSas(value); return; }
+      if (value.state === 'confirmed') {
+        clear(false);
+        message(CLATI18n.msg('web.atlink_bound_ok'));
+        refresh();
+        return;
+      }
+      clear(false);
+      message(value.error || CLATI18n.msg('web.atlink_bind_cancelled'), value.state === 'failed');
+      render();
+    } catch (error) {
+      if (request !== generation) return;
+      clear(false);
+      message(error.message, true);
+      render();
+    }
+  }
+  async function submitDecision(accept) {
+    confirmBtn.disabled = rejectBtn.disabled = true;
+    try {
+      const value = await rpc('atlink.binding.confirm', { accept });
+      clear(false);
+      if (value.state === 'confirmed') {
+        message(CLATI18n.msg('web.atlink_bound_ok'));
+        refresh();
+      } else {
+        message(value.error || CLATI18n.msg('web.atlink_bind_cancelled'), value.state === 'failed');
+        render();
+      }
+    } catch (error) {
+      clear(false);
+      message(error.message, true);
+      render();
+    } finally {
+      confirmBtn.disabled = rejectBtn.disabled = false;
+    }
+  }
+  confirmBtn.onclick = () => void submitDecision(true);
+  rejectBtn.onclick = () => void submitDecision(false);
+  closeBtn.onclick = () => { clear(true); message(''); render(); view.bind.focus(); };
+  view.atlinkForm.onsubmit = event => {
+    event.preventDefault();
+    if (view.atlinkStart.disabled) return;
+    const hubUrl = get('atlink-hub-url').value.trim() || 'https://link.at.cn';
+    const machineLabel = get('atlink-machine-label').value.trim() || 'CLAT';
+    const replace = Boolean(bindingIsBound());
+    void perform(message, async (selected, current) => {
+      if (selected !== 'atlink') return false;
+      if (replace && !await CLATDialog.confirm(CLATI18n.msg(REMOTE_CHANNELS.atlink.replace))) return false;
+      if (!current() || view.atlinkForm.hidden) return false;
+      clear(true);
+      const value = await rpc('atlink.binding.start', { hubUrl, machineLabel, replace });
+      if (!current()) return false;
+      closeForm();
+      if (value.state !== 'waiting_mobile') {
+        message(value.error || CLATI18n.msg('web.unavailable_short'), true);
+        return false;
+      }
+      if (value.qr_svg) {
+        url = URL.createObjectURL(new Blob([value.qr_svg], { type: 'image/svg+xml' }));
+        image.src = url;
+        image.hidden = false;
+      }
+      userCodeEl.textContent = value.user_code || '';
+      verifyLink.href = value.verification_uri || 'https://my.at.cn/device';
+      verifyLink.textContent = value.verification_uri || 'https://my.at.cn/device';
+      codeBox.hidden = false;
+      sasBox.hidden = true;
+      CLATI18n.bind(stateEl, 'textContent', () => CLATI18n.msg('web.atlink_state_waiting'));
+      activeFlow = true;
+      qr.hidden = false;
+      closeBtn.focus();
+      void poll(generation);
+      return false;
+    });
+  };
+  const savePolicy = () => void perform(message, async (selected, current) => {
+    if (selected !== 'atlink') return false;
+    await rpc('atlink.policy.set', {
+      detailLevel: view.detailSelect.value,
+      strictZeroHubTcb: view.strictTcb.checked,
+    });
+    if (!current()) return false;
+    message(CLATI18n.msg('web.atlink_policy_saved'));
+    return true;
+  }, true);
+  view.detailSelect.onchange = savePolicy;
+  view.strictTcb.onchange = savePolicy;
+  return { clear, scanning: () => activeFlow };
 }
 
 function installTelegramBinding(view, get, selectedChannel, bindingIsBound, perform, bindingMessage, closeForm, clearPairing) {
@@ -889,7 +1056,7 @@ function scheduleRemoteConnectionPoll(ctx) {
 }
 
 function renderRemotePage(ctx) {
-  const busy = ctx.pending.has(ctx.channel) || ctx.wechat.scanning();
+  const busy = ctx.pending.has(ctx.channel) || ctx.wechat.scanning() || ctx.atlink.scanning();
   renderRemoteSettings(ctx.view, ctx.channel, ctx.tabs, ctx.snapshots, busy);
   renderRemoteConnection(ctx.view, ctx.channel, ctx.snapshots.get(ctx.channel), busy);
   scheduleRemoteConnectionPoll(ctx);
@@ -899,6 +1066,7 @@ function clearRemoteTransient(ctx) {
   ctx.generation += 1;
   clearTimeout(ctx.connectionPoll);
   ctx.wechat.clear();
+  ctx.atlink.clear(true);
   ctx.closeForm();
   ctx.clearPairing();
   ctx.bindingMessage('');
@@ -954,13 +1122,14 @@ function installRemoteSettings() {
   ctx.refresh = createRemoteSettingsRefresh(view, () => ctx.channel, ctx.snapshots, ctx.active, ctx.render,
     userId => revokeRemoteUser(userId, ctx.perform, ctx.accessMessage));
   ctx.wechat = installRemoteWechatBinding(get, ctx.bindingMessage, ctx.refresh, ctx.render);
-  ctx.tabs = installRemoteChannelTabs(get('remote-channels'), (id, reload) => selectRemoteChannel(ctx, id, reload));
   const bound = () => Boolean(ctx.snapshots.get(ctx.channel)?.bound);
+  ctx.atlink = installRemoteAtlinkBinding(view, get, bound, ctx.perform, ctx.bindingMessage, ctx.closeForm, ctx.refresh, ctx.render);
+  ctx.tabs = installRemoteChannelTabs(get('remote-channels'), (id, reload) => selectRemoteChannel(ctx, id, reload));
   installRemoteReceive(view, ctx.snapshots, () => ctx.channel, ctx.perform, ctx.bindingMessage);
   installRemoteBindingActions({
     view, get, selectedChannel: () => ctx.channel, bindingIsBound: bound,
     perform: ctx.perform, bindingMessage: ctx.bindingMessage, closeForm: ctx.closeForm,
-    render: ctx.render, clearPairing: ctx.clearPairing, wechat: ctx.wechat,
+    render: ctx.render, clearPairing: ctx.clearPairing, wechat: ctx.wechat, atlink: ctx.atlink,
   });
   installTelegramBinding(view, get, () => ctx.channel, bound, ctx.perform, ctx.bindingMessage, ctx.closeForm, ctx.clearPairing);
   installRemotePairingAction(view, get, ctx.perform, ctx.accessMessage, ctx.clearPairing);

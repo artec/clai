@@ -1,0 +1,425 @@
+//! `ClatAtlinkBackend`：将 `CLAT` 共享 Host（`ServeShared` + `WorkspaceHost`）接入
+//! `atlink_client::AgentBackend`，实现电脑与手机同会话实时同步与安全取消。
+
+use super::approver::AtlinkDualApprover;
+use super::sink::{AtlinkDualSink, BridgeEvent};
+use super::super::remote::RemoteLocale;
+use super::super::state::{ServeShared, now_ms};
+use crate::ApplicationRunRequest;
+use crate::message::PendingMessage;
+use crate::session::id::SessionId;
+use atlink_client::{
+    AgentBackend, CancelHandle, ClientError, LocalPermissionCommand, PermissionRequester,
+    TurnStreamEvent,
+};
+use atlink_core::wire::{CAP_DELIVERY_FINALIZED, CAP_FRAME_CHUNK, CAP_SESSION_RESUME};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
+
+const PUMP_POLL_INTERVAL: Duration = Duration::from_millis(40);
+const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
+const BUSY_WAIT_LIMIT: Duration = Duration::from_secs(30);
+
+/// 跨线程取消句柄：WS 读线程收到 `session/cancel` 时直接取消对应工作区活跃回合。
+#[derive(Default)]
+pub(crate) struct ClatCancelHandle {
+    sessions: Mutex<HashMap<String, Arc<ServeShared>>>,
+}
+
+impl ClatCancelHandle {
+    fn track(&self, session_id: String, shared: Arc<ServeShared>) {
+        self.sessions
+            .lock()
+            .expect("atlink cancel handle lock")
+            .insert(session_id, shared);
+    }
+}
+
+impl CancelHandle for ClatCancelHandle {
+    fn cancel_session(&self, session_id: &str) {
+        let target = self
+            .sessions
+            .lock()
+            .expect("atlink cancel handle lock")
+            .get(session_id)
+            .cloned();
+        if let Some(shared) = target {
+            shared.cancel_active_run();
+        }
+    }
+}
+
+/// 面向 `atlink-client` 的 CLAT 原生后端实现。
+pub(crate) struct ClatAtlinkBackend {
+    default_shared: Arc<ServeShared>,
+    locale: RemoteLocale,
+    local_perm_tx: mpsc::Sender<LocalPermissionCommand>,
+    cancel_handle: Arc<ClatCancelHandle>,
+    session_routes: HashMap<String, Arc<ServeShared>>,
+}
+
+impl ClatAtlinkBackend {
+    pub(crate) fn new(
+        default_shared: Arc<ServeShared>,
+        locale: RemoteLocale,
+        local_perm_tx: mpsc::Sender<LocalPermissionCommand>,
+    ) -> Self {
+        Self {
+            default_shared,
+            locale,
+            local_perm_tx,
+            cancel_handle: Arc::new(ClatCancelHandle::default()),
+            session_routes: HashMap::new(),
+        }
+    }
+
+    fn resolve_route_for_cwd(&self, cwd: Option<&str>) -> Result<Arc<ServeShared>, ClientError> {
+        let Some(raw_cwd) = cwd.map(str::trim).filter(|value| !value.is_empty()) else {
+            return Ok(Arc::clone(&self.default_shared));
+        };
+        let target = Path::new(raw_cwd);
+        if let Some(host) = self
+            .default_shared
+            .host
+            .lock()
+            .expect("host link")
+            .upgrade()
+            && let Some(route) = host.route_for_root(target)
+        {
+            return Ok(route);
+        }
+        let default_root = self
+            .default_shared
+            .app
+            .lock()
+            .expect("application lock")
+            .project()
+            .root()
+            .to_path_buf();
+        if same_canonical_path(&default_root, target) {
+            return Ok(Arc::clone(&self.default_shared));
+        }
+        Err(ClientError::Backend(
+            "requested workspace is not mounted in CLAT host".to_owned(),
+        ))
+    }
+
+    fn resolve_route_for_session(&self, session_id: &str) -> Arc<ServeShared> {
+        self.session_routes
+            .get(session_id)
+            .cloned()
+            .unwrap_or_else(|| Arc::clone(&self.default_shared))
+    }
+
+    fn bind_or_open_session(
+        &mut self,
+        shared: &Arc<ServeShared>,
+        requested_id: Option<&str>,
+    ) -> Result<String, ClientError> {
+        let session_id = {
+            let mut app = shared.app.lock().expect("application lock");
+            if let Some(target_id) = requested_id.filter(|id| !id.is_empty()) {
+                let current_matches = app
+                    .current_session_id()
+                    .is_some_and(|cur| cur.as_str() == target_id);
+                if !current_matches {
+                    app.switch_session(SessionId::new(target_id.to_owned()))
+                        .map_err(|error| ClientError::Backend(error.to_string()))?;
+                    shared.advance_selection_generation();
+                }
+                target_id.to_owned()
+            } else if let Some(current) = app.current_session_id() {
+                // 电脑 CLAT 已有当前会话：直接承接，实现电脑 ↔ 手机同会话无缝续聊。
+                current.as_str().to_owned()
+            } else {
+                app.new_session()
+                    .map_err(|error| ClientError::Backend(error.to_string()))?;
+                shared.advance_selection_generation();
+                app.current_session_id()
+                    .map(|id| id.as_str().to_owned())
+                    .unwrap_or_else(|| format!("clat-{}", uuid::Uuid::new_v4()))
+            }
+        };
+        self.session_routes
+            .insert(session_id.clone(), Arc::clone(shared));
+        self.cancel_handle
+            .track(session_id.clone(), Arc::clone(shared));
+        Ok(session_id)
+    }
+}
+
+impl AgentBackend for ClatAtlinkBackend {
+    fn cancel_handle(&self) -> Arc<dyn CancelHandle> {
+        Arc::clone(&self.cancel_handle) as Arc<dyn CancelHandle>
+    }
+
+    fn initialize(&mut self, _params: Value) -> Result<Value, ClientError> {
+        Ok(json!({
+            "protocolVersion": 1,
+            "agentInfo": {
+                "name": "clat",
+                "version": env!("CARGO_PKG_VERSION"),
+            },
+            "agentCapabilities": {
+                "loadSession": true,
+                "mcpCapabilities": { "http": false },
+                "_meta": {
+                    CAP_DELIVERY_FINALIZED: true,
+                    CAP_FRAME_CHUNK: true,
+                    CAP_SESSION_RESUME: true,
+                }
+            }
+        }))
+    }
+
+    fn create_session(&mut self, params: Value) -> Result<Value, ClientError> {
+        let cwd = params.get("cwd").and_then(Value::as_str);
+        let shared = self.resolve_route_for_cwd(cwd)?;
+        let session_id = self.bind_or_open_session(&shared, None)?;
+        Ok(json!({ "sessionId": session_id }))
+    }
+
+    fn load_or_resume_session(
+        &mut self,
+        _method: &str,
+        params: Value,
+    ) -> Result<Value, ClientError> {
+        let cwd = params.get("cwd").and_then(Value::as_str);
+        let shared = self.resolve_route_for_cwd(cwd)?;
+        let requested = params.get("sessionId").and_then(Value::as_str);
+        let session_id = self.bind_or_open_session(&shared, requested)?;
+        Ok(json!({ "sessionId": session_id }))
+    }
+
+    fn run_prompt(
+        &mut self,
+        params: Value,
+        emit_event: &mut dyn FnMut(TurnStreamEvent),
+        request_permission: PermissionRequester<'_>,
+    ) -> Result<String, ClientError> {
+        let session_id = params
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .unwrap_or("default")
+            .to_owned();
+        let delivery_id = extract_delivery_id(&params);
+        let prompt_text = extract_prompt_text(&params)?;
+        let shared = self.resolve_route_for_session(&session_id);
+        let rpc_id = format!("atlink-{delivery_id}");
+
+        claim_run_slot_with_wait(&shared, &rpc_id, emit_event)?;
+        let (bridge_tx, bridge_rx) = mpsc::channel();
+        let (completion_tx, completion_rx) = mpsc::channel();
+
+        let started = start_clat_run(
+            &shared,
+            &session_id,
+            &delivery_id,
+            prompt_text,
+            self.locale.clone(),
+            bridge_tx,
+            self.local_perm_tx.clone(),
+            completion_tx,
+        );
+        let (handle, actual_session_id) = match started {
+            Ok(pair) => pair,
+            Err(error) => {
+                shared.release_run_claim();
+                return Err(error);
+            }
+        };
+        if let Some(real_id) = actual_session_id {
+            self.session_routes
+                .insert(real_id.clone(), Arc::clone(&shared));
+            self.cancel_handle.track(real_id, Arc::clone(&shared));
+        }
+
+        let run_result = pump_run_until_settled(
+            &bridge_rx,
+            &completion_rx,
+            emit_event,
+            request_permission,
+        );
+        let stop_reason = classify_stop_reason(&run_result);
+        shared.settle_run_result(&rpc_id, handle, run_result);
+        stop_reason
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn start_clat_run(
+    shared: &Arc<ServeShared>,
+    session_id: &str,
+    delivery_id: &str,
+    prompt_text: String,
+    locale: RemoteLocale,
+    bridge_tx: mpsc::Sender<BridgeEvent>,
+    local_perm_tx: mpsc::Sender<LocalPermissionCommand>,
+    completion: mpsc::Sender<crate::ApplicationRunResult>,
+) -> Result<(crate::RunHandle, Option<String>), ClientError> {
+    let sink = AtlinkDualSink::new(
+        Arc::clone(shared),
+        session_id.to_owned(),
+        locale.clone(),
+        bridge_tx.clone(),
+    );
+    let approver = Arc::new(AtlinkDualApprover::new(
+        Arc::clone(shared),
+        session_id.to_owned(),
+        locale,
+        bridge_tx,
+        local_perm_tx,
+    ));
+    let message = PendingMessage::from_front_end(
+        prompt_text,
+        Some(format!("atlink:{delivery_id}")),
+        Vec::new(),
+    );
+    let mut app = shared.app.lock().expect("application lock");
+    let handle = app
+        .start_run(ApplicationRunRequest {
+            message,
+            approver,
+            asker: None,
+            events: Box::new(sink),
+            completion,
+        })
+        .map_err(|error| ClientError::Backend(error.to_string()))?;
+    shared.publish_run_boundary(&handle);
+    let actual_session_id = handle.session_id().map(|id| id.as_str().to_owned());
+    Ok((handle, actual_session_id))
+}
+
+fn claim_run_slot_with_wait(
+    shared: &ServeShared,
+    rpc_id: &str,
+    emit_event: &mut dyn FnMut(TurnStreamEvent),
+) -> Result<(), ClientError> {
+    let deadline = Instant::now() + BUSY_WAIT_LIMIT;
+    let mut last_beat = Instant::now();
+    loop {
+        if shared.try_claim_run(rpc_id, now_ms()) {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(ClientError::Backend(
+                "CLAT host is busy executing another turn".to_owned(),
+            ));
+        }
+        if last_beat.elapsed() >= HEARTBEAT_INTERVAL {
+            emit_event(TurnStreamEvent::Heartbeat);
+            last_beat = Instant::now();
+        }
+        std::thread::sleep(PUMP_POLL_INTERVAL);
+    }
+}
+
+fn pump_run_until_settled(
+    bridge_rx: &mpsc::Receiver<BridgeEvent>,
+    completion_rx: &mpsc::Receiver<crate::ApplicationRunResult>,
+    emit_event: &mut dyn FnMut(TurnStreamEvent),
+    request_permission: PermissionRequester<'_>,
+) -> Option<crate::ApplicationRunResult> {
+    let mut last_beat = Instant::now();
+    loop {
+        while let Ok(msg) = bridge_rx.try_recv() {
+            dispatch_bridge_event(msg, emit_event, request_permission);
+            last_beat = Instant::now();
+        }
+        match completion_rx.try_recv() {
+            Ok(result) => {
+                while let Ok(msg) = bridge_rx.try_recv() {
+                    dispatch_bridge_event(msg, emit_event, request_permission);
+                }
+                return Some(result);
+            }
+            Err(mpsc::TryRecvError::Disconnected) => return None,
+            Err(mpsc::TryRecvError::Empty) => {}
+        }
+        match bridge_rx.recv_timeout(PUMP_POLL_INTERVAL) {
+            Ok(msg) => {
+                dispatch_bridge_event(msg, emit_event, request_permission);
+                last_beat = Instant::now();
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if last_beat.elapsed() >= HEARTBEAT_INTERVAL {
+                    emit_event(TurnStreamEvent::Heartbeat);
+                    last_beat = Instant::now();
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => return completion_rx.recv().ok(),
+        }
+    }
+}
+
+fn dispatch_bridge_event(
+    msg: BridgeEvent,
+    emit_event: &mut dyn FnMut(TurnStreamEvent),
+    request_permission: PermissionRequester<'_>,
+) {
+    match msg {
+        BridgeEvent::Stream(event) => emit_event(event),
+        BridgeEvent::Permission { request, reply_tx } => {
+            let outcome = request_permission(request);
+            let _ = reply_tx.send(outcome);
+        }
+    }
+}
+
+fn classify_stop_reason(result: &Option<crate::ApplicationRunResult>) -> Result<String, ClientError> {
+    match result {
+        Some(Ok(done)) if done.cancelled => Ok("cancelled".to_owned()),
+        Some(Ok(_)) => Ok("end_turn".to_owned()),
+        Some(Err(failure)) => Err(ClientError::Backend(crate::redact::redact_secrets(
+            &failure.error,
+        ))),
+        None => Err(ClientError::Backend(
+            "CLAT run worker exited without a result".to_owned(),
+        )),
+    }
+}
+
+fn extract_delivery_id(params: &Value) -> String {
+    params
+        .pointer("/_meta/cn.at~1deliveryId")
+        .or_else(|| params.get("deliveryId"))
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string())
+}
+
+fn extract_prompt_text(params: &Value) -> Result<String, ClientError> {
+    if let Some(items) = params.get("prompt").and_then(Value::as_array) {
+        let mut parts = Vec::new();
+        for item in items {
+            if let Some(text) = item.get("text").and_then(Value::as_str) {
+                parts.push(text);
+            }
+        }
+        let joined = parts.join("\n");
+        if !joined.trim().is_empty() {
+            return Ok(joined);
+        }
+    }
+    if let Some(text) = params.get("text").and_then(Value::as_str)
+        && !text.trim().is_empty()
+    {
+        return Ok(text.to_owned());
+    }
+    Err(ClientError::Backend(
+        "prompt does not contain non-empty text".to_owned(),
+    ))
+}
+
+fn same_canonical_path(left: &Path, right: &Path) -> bool {
+    if left == right {
+        return true;
+    }
+    let left_canon = std::fs::canonicalize(left).unwrap_or_else(|_| PathBuf::from(left));
+    let right_canon = std::fs::canonicalize(right).unwrap_or_else(|_| PathBuf::from(right));
+    left_canon == right_canon
+}

@@ -4,6 +4,7 @@
 //! the TUI, and future frontends may drive binding or consume messages, but
 //! none of them owns credentials, retry semantics, or wire interpretation.
 
+pub(crate) mod atlink;
 mod binding;
 pub(crate) mod feishu;
 mod host;

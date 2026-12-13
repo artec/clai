@@ -49,6 +49,7 @@ workbench language chooser. [Language settings](docs/localization.md).
 | Web workbench | An installable local PWA and HTTP+SSE clients | `clat serve` |
 | Native desktop | A standalone macOS/Windows app with its own backend and updater | [Desktop client](docs/desktop.md) |
 | WeChat remote | Official iLink text, image, steering, and approvals | `clat serve --im wechat` |
+| ATLink remote | Open reverse-dial live session sync and dual-surface approvals | `clat link bind` / `clat serve --im atlink` |
 | Feishu remote | Enterprise self-built app, private-chat text | Settings → Remote → Start receiving |
 | DSH client | Using CLAT's TUI with a local DeepSeek Harness host | `clat dsh` |
 | Plugin manager | Browsing the signed market; installing, updating, auditing, or rolling back packages | `clat plugin` / [pi.at.cn](https://pi.at.cn) |
@@ -81,6 +82,7 @@ The optional Feishu frontend is a separate China-site long connection for one
 self-built app. In Settings → Remote, save the app and choose Start receiving.
 `clat serve --im feishu` turns on the same switch. See [Feishu private-chat text](docs/usage.md#feishu-private-chat-text).
 The optional Telegram frontend is a separate bot long poll. In Settings → Remote, paste the BotFather token and choose Start receiving. Feishu and Telegram can both be on. `clat serve --im telegram` turns on only that switch. See [Telegram private-chat text](docs/usage.md#telegram-private-chat-text).
+The optional ATLink remote sync natively embeds the open ATLink v0 reverse-dial client so your phone or browser shares live sessions and dual-surface tool approvals with your local CLAT Host. Bind once via `clat link bind` or Settings → Remote → ATLink, then turn on Start receiving (`clat serve --im atlink` turns on the same switch). See [ATLink remote sync](docs/atlink.md).
 
 ## What is included
 
@@ -190,6 +192,7 @@ Start with the document that matches your task:
 | Inspect Host-owned commands, output, cancellation and recovery | [Background jobs](docs/jobs.md) |
 | Set explicit grants, bounded Job follow-up, time rules and recovery | [Scheduled work](docs/schedules.md) |
 | Run external ACP Agents | [ACP integration](docs/acp.md) |
+| Sync live sessions with ATLink Hubs | [ATLink remote sync](docs/atlink.md) |
 | Install and manage plugins from the PWA or CLI | [CLAT plugins](docs/plugins.md) |
 | Install or author a WASM component | [WASM plugins](docs/wasm.md) |
 | Understand the WASM network contract and delivery | [Network protocol and delivery](docs/wasm-net.md) |

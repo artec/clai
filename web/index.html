@@ -569,8 +569,41 @@
               <button id="telegram-save" class="primary" type="submit" data-i18n="pages.save">Save</button>
             </div>
           </form>
+          <form id="atlink-binding-form" class="remote-credentials" hidden>
+            <label>
+              <span data-i18n="web.atlink_hub_url">Hub URL</span>
+              <input id="atlink-hub-url" type="url" required autocomplete="off" spellcheck="false" value="https://link.at.cn">
+            </label>
+            <label>
+              <span data-i18n="web.atlink_machine_label">Device label</span>
+              <input id="atlink-machine-label" required autocomplete="off" maxlength="64" spellcheck="false">
+            </label>
+            <div class="remote-actions">
+              <button id="atlink-binding-cancel" class="secondary" type="button" data-i18n="pages.cancel">Cancel</button>
+              <button id="atlink-start" class="primary" type="submit" data-i18n="web.atlink_start_bind">Generate bind code</button>
+            </div>
+          </form>
+          <div id="atlink-qr" class="wechat-qr" hidden>
+            <img id="atlink-qr-image" alt="ATLink binding QR code" data-i18n-alt="web.atlink_binding_qr_code">
+            <p id="atlink-qr-state" role="status"></p>
+            <div id="atlink-code-box" class="remote-pairing" hidden>
+              <span data-i18n="web.atlink_user_code">Connection code</span>
+              <code id="atlink-user-code"></code>
+              <a id="atlink-verify-link" target="_blank" rel="noopener noreferrer"></a>
+            </div>
+            <div id="atlink-sas-box" class="remote-pairing" hidden>
+              <span data-i18n="web.atlink_sas_title">Verify security code matches your phone</span>
+              <code id="atlink-sas-code"></code>
+              <small id="atlink-sas-detail"></small>
+              <div class="remote-actions">
+                <button id="atlink-sas-reject" class="danger-button" type="button" data-i18n="web.atlink_sas_reject">Reject</button>
+                <button id="atlink-sas-confirm" class="primary" type="button" data-i18n="web.atlink_sas_confirm">Confirm match</button>
+              </div>
+            </div>
+            <button id="atlink-qr-close" class="secondary" type="button" data-i18n="common.close">Close</button>
+          </div>
         </section>
-        <section aria-labelledby="remote-access-title">
+        <section id="remote-access-section" aria-labelledby="remote-access-title">
           <div class="remote-section-heading">
             <div class="remote-section-copy">
               <h4 id="remote-access-title"></h4>
@@ -585,6 +618,27 @@
             <small id="remote-pairing-instruction"></small>
           </div>
           <div id="remote-users" class="remote-users"></div>
+        </section>
+        <section id="atlink-policy-section" aria-labelledby="atlink-policy-title" hidden>
+          <div class="remote-section-heading">
+            <div class="remote-section-copy">
+              <h4 id="atlink-policy-title" data-i18n="web.atlink_policy_title">Outbound and approval policy</h4>
+              <p id="atlink-policy-detail" data-i18n="web.atlink_policy_hint">Control how much progress detail leaves this computer and whether hub-hosted approvals are accepted.</p>
+            </div>
+          </div>
+          <div class="remote-credentials">
+            <label>
+              <span data-i18n="web.atlink_detail_level">Outbound detail level</span>
+              <select id="atlink-detail-level">
+                <option value="summary" data-i18n="web.atlink_detail_summary">Summary (recommended)</option>
+                <option value="detailed" data-i18n="web.atlink_detail_detailed">Detailed (scrubbed)</option>
+              </select>
+            </label>
+            <label class="checkbox-row">
+              <input id="atlink-strict-tcb" type="checkbox">
+              <span data-i18n="web.atlink_strict_tcb">Require independent AAL-2 approval keys only</span>
+            </label>
+          </div>
         </section>
       </div>
     </section>

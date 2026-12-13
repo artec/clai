@@ -320,6 +320,53 @@ impl ControlStorage {
         )?
     }
 
+    pub(crate) fn atlink_receiving(&self) -> Result<bool, ControlError> {
+        Ok(im::atlink_receiving(&self.lock().im))
+    }
+
+    pub(crate) fn set_atlink_receiving(&self, receiving: bool) -> Result<(), ControlError> {
+        self.commit(
+            self.lock(),
+            |state| self.save_im(state),
+            |state| im::set_atlink_receiving(&mut state.im, receiving),
+        )
+    }
+
+    pub(crate) fn atlink_policy(&self) -> Result<crate::im::atlink::AtlinkPolicy, ControlError> {
+        Ok(im::atlink_policy(&self.lock().im))
+    }
+
+    pub(crate) fn set_atlink_policy(
+        &self,
+        policy: crate::im::atlink::AtlinkPolicy,
+    ) -> Result<(), ControlError> {
+        self.commit(
+            self.lock(),
+            |state| self.save_im(state),
+            |state| im::set_atlink_policy(&mut state.im, policy),
+        )
+    }
+
+    pub(crate) fn atlink_metadata(&self) -> (Option<String>, Option<String>) {
+        im::atlink_metadata(&self.lock().im)
+    }
+
+    pub(crate) fn record_atlink_bound(&self, machine_label: &str) -> Result<(), ControlError> {
+        self.commit(
+            self.lock(),
+            |state| self.save_im(state),
+            |state| im::record_atlink_bound(&mut state.im, machine_label),
+        )
+    }
+
+    pub(crate) fn clear_atlink_state(&self) -> Result<(), ControlError> {
+        self.commit(
+            self.lock(),
+            |state| self.save_im(state),
+            |state| im::clear_atlink_state(&mut state.im),
+        )
+    }
+
     pub(crate) fn clear_feishu_binding_if_current(
         &self,
         expected: &crate::im::feishu::Credentials,

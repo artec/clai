@@ -49,6 +49,7 @@ clat upgrade --check
 | Web 工作台 | 可安装的本地 PWA 与 HTTP+SSE 客户端 | `clat serve` |
 | 原生桌面 | 自带后端、独立升级的 macOS/Windows 应用 | [桌面客户端](docs/desktop.md) |
 | 微信远程控制 | 官方 iLink 文本、图片、插话与审批 | `clat serve --im wechat` |
+| ATLink 远程互联 | 开放反向拨号同会话实时同屏与双面审批 | `clat link bind` / `clat serve --im atlink` |
 | 飞书远程控制 | 企业自建应用的单聊文本 | 设置 → 远程 → 开始接收 |
 | DSH 客户端 | 用 CLAT TUI 连接本地 DeepSeek Harness 宿主 | `clat dsh` |
 | 插件管理器 | 浏览签名市场，安装、更新、审计或回滚插件包 | `clat plugin` / [pi.at.cn](https://pi.at.cn) |
@@ -78,6 +79,7 @@ Windows 当前通过 GitHub 面向开发者和进阶用户分发；安装包尚�
 详见[飞书单聊文本](docs/usage.md#feishu-private-chat-text)。
 可选的 Telegram 前端是另一条机器人长轮询。在设置的远程页粘贴 BotFather 令牌，再点「开始接收」。飞书和 Telegram 可以同时开着。`clat serve --im telegram` 只打开这一个开关。
 详见[Telegram 单聊文本](docs/usage.md#telegram-private-chat-text)。
+可选的 ATLink 远程互联原生内嵌开放 ATLink v0 反向拨号客户端，让手机或网页端（默认 `https://link.at.cn`，支持任意自托管 Hub）与本机 CLAT 共享后台同会话实时同屏、双面首答即赢权限审批。通过 `clat link bind` 或「设置 → 远程控制 → ATLink」完成一次性 SAS 核对绑定并开启接收即可（`clat serve --im atlink` 会打开同一个开关）。详见[ATLink 远程互联](docs/atlink.md)。
 
 ## 已包含的能力
 
@@ -167,6 +169,7 @@ irm https://raw.githubusercontent.com/artec/clat/main/install.ps1 | iex
 | 查看 Host 所有的命令、输出、取消与恢复 | [后台任务](docs/jobs.md) |
 | 配置明确授权、有界 Job 续跑、时间规则与恢复 | [定时与续跑](docs/schedules.md) |
 | 使用外部 ACP Agent | [ACP 接入](docs/acp.md) |
+| 通过开放 ATLink Hub 实时同步会话 | [ATLink 远程互联](docs/atlink.md) |
 | 在 PWA 或 CLI 安装和管理插件 | [CLAT 插件](docs/plugins.md) |
 | 安装或编写 WASM 组件 | [WASM 插件](docs/wasm.md) |
 | 了解 WASM 网络协议与交付 | [网络协议与交付](docs/wasm-net.md) |

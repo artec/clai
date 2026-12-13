@@ -21,6 +21,7 @@
 
 mod acp;
 pub(crate) mod approver;
+mod atlink;
 mod attention;
 mod auth;
 mod automatic;
@@ -52,7 +53,10 @@ mod state;
 mod terminal_drive;
 mod uploads;
 mod workflow;
-use startup::{serve_feishu_credentials, serve_telegram_credentials, serve_wechat_credentials};
+use startup::{
+    serve_atlink_enabled, serve_feishu_credentials, serve_telegram_credentials,
+    serve_wechat_credentials,
+};
 mod feishu;
 mod feishu_cli;
 mod feishu_link;
@@ -81,6 +85,7 @@ use std::time::Duration;
 pub const DEFAULT_SERVE_PORT: u16 = crate::host_client::DEFAULT_HOST_PORT;
 
 mod terminal;
+pub use atlink::cli::run_link_command_with_locale;
 pub use feishu_cli::run_feishu_command_with_locale;
 pub use telegram_cli::run_telegram_command_with_locale;
 pub use terminal::run_wechat_command_with_locale;
@@ -102,6 +107,7 @@ pub enum ImBackend {
     Wechat,
     Feishu,
     Telegram,
+    Atlink,
 }
 
 #[derive(Clone, Debug)]
@@ -175,6 +181,7 @@ pub fn parse_serve_args_presented<I: IntoIterator<Item = String>>(
                     "wechat" => ImBackend::Wechat,
                     "feishu" => ImBackend::Feishu,
                     "telegram" => ImBackend::Telegram,
+                    "atlink" => ImBackend::Atlink,
                     _ => {
                         return Err(crate::i18n::UiMessage::new("serve.invalid_im")
                             .arg("value", value)
@@ -440,6 +447,7 @@ where
     let wechat_credentials = serve_wechat_credentials(&trusted, &args)?;
     let feishu_credentials = serve_feishu_credentials(&trusted, &args)?;
     let telegram_credentials = serve_telegram_credentials(&trusted, &args)?;
+    let atlink_enabled = serve_atlink_enabled(&trusted, &args)?;
     // INV-S1a：只绑 IPv4 loopback。
     let listener = TcpListener::bind(("127.0.0.1", args.port))
         .map_err(|error| format!("could not bind 127.0.0.1:{}: {error}", args.port))?;
@@ -475,27 +483,16 @@ where
     host.pin_runtime()?;
     let shared = host.route("default").expect("default project");
     let app = Arc::clone(&shared.app);
-    start_wechat_bridge(
+    start_remote_bridges(
         &shared,
         &app,
         &shutdown,
         wechat_credentials,
-        remote_locale.clone(),
-    )?;
-    start_feishu_bridge(
-        &shared,
-        &shutdown,
         feishu_credentials,
-        remote_locale.clone(),
+        telegram_credentials,
+        atlink_enabled,
+        remote_locale,
     )?;
-    if let Err(error) =
-        start_telegram_bridge(&shared, &shutdown, telegram_credentials, remote_locale)
-    {
-        shutdown.store(true, Ordering::Release);
-        feishu_link::stop(&shared);
-        telegram_link::stop(&shared);
-        return Err(error.into());
-    }
     models::start_model_activation(&shared, &shutdown)?;
     host.publish_endpoint(&storage_root, addr.port())?;
 
@@ -606,6 +603,35 @@ fn start_telegram_bridge(
     if let Err(error) = telegram_link::start(shared, credentials, locale) {
         shutdown.store(true, Ordering::Release);
         telegram_link::stop(shared);
+        return Err(error);
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn start_remote_bridges(
+    shared: &Arc<state::ServeShared>,
+    app: &Arc<Mutex<TrustedProjectApplication>>,
+    shutdown: &Arc<AtomicBool>,
+    wechat_credentials: Option<crate::im::ilink::Credentials>,
+    feishu_credentials: Option<crate::im::feishu::Credentials>,
+    telegram_credentials: Option<crate::im::telegram::Credentials>,
+    atlink_enabled: bool,
+    locale: remote::RemoteLocale,
+) -> Result<(), String> {
+    start_wechat_bridge(shared, app, shutdown, wechat_credentials, locale.clone())?;
+    start_feishu_bridge(shared, shutdown, feishu_credentials, locale.clone())?;
+    if let Err(error) = start_telegram_bridge(shared, shutdown, telegram_credentials, locale.clone()) {
+        shutdown.store(true, Ordering::Release);
+        feishu_link::stop(shared);
+        telegram_link::stop(shared);
+        return Err(error);
+    }
+    if atlink_enabled && let Err(error) = atlink::link::start(shared, locale) {
+        shutdown.store(true, Ordering::Release);
+        feishu_link::stop(shared);
+        telegram_link::stop(shared);
+        atlink::link::stop(shared);
         return Err(error);
     }
     Ok(())

@@ -13,7 +13,7 @@ function resolveHelpTopic(id) {
 }
 
 function settingsHelpTopic(category, remoteChannel) {
-  if (category === 'remote') return remoteChannel === 'feishu' || remoteChannel === 'telegram' ? remoteChannel : 'wechat';
+  if (category === 'remote') return (remoteChannel === 'feishu' || remoteChannel === 'telegram' || remoteChannel === 'atlink') ? remoteChannel : 'wechat';
   return ({terminal:'terminal_font',web:'network',desktop:'about',git:'git_settings'})[category] || category;
 }
 function currentHelpTopic(view) {

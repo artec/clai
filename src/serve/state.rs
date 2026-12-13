@@ -126,12 +126,14 @@ pub(crate) struct ServeShared {
     /// Process-local QR state. The core state machine owns all protocol
     /// semantics; serve only serializes access for its authenticated clients.
     pub(crate) wechat_binding: Mutex<Option<crate::im::BindingSession>>,
+    pub(crate) atlink_binding: Mutex<Option<super::atlink::bind_flow::WebBindSession>>,
     /// Serializes credential replacement/revocation with outbound iLink
     /// requests. An acknowledged unbind cannot be followed by a queued send
     /// using the revoked credential.
     pub(crate) wechat_outbound: Mutex<()>,
     pub(crate) feishu: super::im_link::Slot,
     pub(crate) telegram: super::im_link::Slot,
+    pub(crate) atlink: super::im_link::Slot,
     shutting_down: Arc<AtomicBool>,
     /// settler / notice 转发（关停时统一有界 join）。
     workers: Mutex<Vec<JoinHandle<()>>>,
@@ -147,6 +149,8 @@ pub(crate) struct ServeShared {
     pub(crate) feishu_probe: Mutex<Option<Arc<super::feishu_link::FeishuProbe>>>,
     #[cfg(test)]
     pub(crate) telegram_probe: Mutex<Option<Arc<super::telegram_link::TelegramProbe>>>,
+    #[cfg(test)]
+    pub(crate) atlink_probe: Mutex<Option<Arc<super::atlink::link::AtlinkProbe>>>,
     #[cfg(test)]
     prompt_pre_admission_barriers:
         Mutex<Option<(Arc<std::sync::Barrier>, Arc<std::sync::Barrier>)>>,
@@ -193,9 +197,11 @@ impl ServeShared {
             pending: Mutex::new(HashMap::new()),
             questions: super::questions::Questions::default(),
             wechat_binding: Mutex::new(None),
+            atlink_binding: Mutex::new(None),
             wechat_outbound: Mutex::new(()),
             feishu: super::im_link::Slot::new("feishu"),
             telegram: super::im_link::Slot::new("telegram"),
+            atlink: super::im_link::Slot::new("atlink"),
             shutting_down: Arc::new(AtomicBool::new(false)),
             workers: Mutex::new(Vec::new()),
             connections: Mutex::new(Vec::new()),
@@ -211,6 +217,8 @@ impl ServeShared {
             #[cfg(test)]
             telegram_probe: Mutex::new(None),
             #[cfg(test)]
+            atlink_probe: Mutex::new(None),
+            #[cfg(test)]
             prompt_pre_admission_barriers: Mutex::new(None),
             #[cfg(test)]
             prompt_pre_admission_channels: Mutex::new(None),
@@ -225,6 +233,11 @@ impl ServeShared {
     #[cfg(test)]
     pub(crate) fn install_telegram_probe(&self, probe: Arc<super::telegram_link::TelegramProbe>) {
         *self.telegram_probe.lock().expect("telegram probe") = Some(probe);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn install_atlink_probe(&self, probe: Arc<super::atlink::link::AtlinkProbe>) {
+        *self.atlink_probe.lock().expect("atlink probe") = Some(probe);
     }
 
     #[cfg(test)]
@@ -344,7 +357,13 @@ impl ServeShared {
         {
             push_quit_fact(items, "steering", false);
         }
-        if self.wechat_binding.lock().expect("binding").is_some() {
+        if self.wechat_binding.lock().expect("binding").is_some()
+            || self
+                .atlink_binding
+                .lock()
+                .expect("atlink binding")
+                .is_some()
+        {
             push_quit_fact(items, "binding", false);
         }
         if self.drafts.has_live_drafts() {
@@ -366,10 +385,16 @@ impl ServeShared {
                 .expect("steering receipts")
                 .is_empty()
             && self.wechat_binding.lock().expect("binding").is_none()
-            // 飞书或 Telegram 连接挂在本路由上时不能当空闲项目卸掉。接管仍算空闲，
+            && self
+                .atlink_binding
+                .lock()
+                .expect("atlink binding")
+                .is_none()
+            // 飞书、Telegram 或 ATLink 连接挂在本路由上时不能当空闲项目卸掉。接管仍算空闲，
             // 新 Host 会按保存的开关自己重连。
             && !super::feishu_link::active(self)
             && !super::telegram_link::active(self)
+            && !super::atlink::link::active(self)
             && self.active_connections.load(Ordering::Acquire) == 0
             && self.active_uploads.load(Ordering::Acquire) == 0
             && self.active_attachment_downloads.load(Ordering::Acquire) == 0
@@ -396,6 +421,11 @@ impl ServeShared {
                 .expect("steering receipts")
                 .is_empty()
             && self.wechat_binding.lock().expect("binding").is_none()
+            && self
+                .atlink_binding
+                .lock()
+                .expect("atlink binding")
+                .is_none()
             && self.active_uploads.load(Ordering::Acquire) == 0
             && self.active_attachment_downloads.load(Ordering::Acquire) == 0
             && !self.drafts.has_live_drafts()
@@ -945,57 +975,65 @@ impl ServeShared {
         let worker = std::thread::Builder::new()
             .name("clat-serve-settle".into())
             .spawn(move || {
-                // M-03（审查 2026-08-27）：settled 帧携带 committed 回执
-                //（完成/取消/失败三态同源——MM-I11：跨过 commit point 的
-                // 任何终态都证明消息已耐久；无客户端键的 run 不加字段）。
-                let (receipt, settled) = match completion.recv() {
-                    Ok(Ok(done)) if done.cancelled => (
-                        done.receipt.clone(),
-                        super::shapes::settled_cancelled(done.turns, &done.usage),
-                    ),
-                    Ok(Ok(done)) => (
-                        done.receipt.clone(),
-                        super::shapes::settled_completed(&done.output, done.turns, &done.usage),
-                    ),
-                    Ok(Err(failure)) => (
-                        failure.receipt.clone(),
-                        super::shapes::settled_failed(&failure.error),
-                    ),
-                    Err(_) => (
-                        None,
-                        super::shapes::settled_failed("run worker exited without a result"),
-                    ),
-                };
-                let settled = super::shapes::with_prompt_rpc_id(settled, &rpc_id);
-                let settled = super::shapes::with_admission_receipt(settled, receipt.as_deref());
-                let settled = super::shapes::with_stopped_prompt(settled, &handle);
-                let settled = match shared
-                    .app
-                    .lock()
-                    .expect("application lock")
-                    .session_message_outline()
-                {
-                    Ok(outline) => super::shapes::with_message_outline(settled, &outline),
-                    Err(_) => settled,
-                };
-                let completed = settled["outcome"]["type"] == "completed";
-                shared
-                    .app
-                    .lock()
-                    .expect("application")
-                    .register_followup_run(&rpc_id, completed);
-                shared.finish_run(settled);
-                let _ = handle.join();
-                shared
-                    .app
-                    .lock()
-                    .expect("application")
-                    .workflow_input_settled(completed);
-                super::workflow::dispatch_ready(&shared);
-                super::inputs::settled(&shared);
+                shared.settle_run_result(&rpc_id, handle, completion.recv().ok());
             })
             .expect("spawn settler");
         self.register_worker(worker);
+    }
+
+    /// 同步完成一次回合收尾：广播恰一 `prompt.settled`、join worker 并驱动后续队列。
+    pub(crate) fn settle_run_result(
+        self: &Arc<Self>,
+        rpc_id: &str,
+        handle: crate::RunHandle,
+        result: Option<Result<ApplicationRunDone, ApplicationRunFailure>>,
+    ) {
+        // M-03（审查 2026-08-27）：settled 帧携带 committed 回执
+        //（完成/取消/失败三态同源——MM-I11：跨过 commit point 的
+        // 任何终态都证明消息已耐久；无客户端键的 run 不加字段）。
+        let (receipt, settled) = match result {
+            Some(Ok(done)) if done.cancelled => (
+                done.receipt.clone(),
+                super::shapes::settled_cancelled(done.turns, &done.usage),
+            ),
+            Some(Ok(done)) => (
+                done.receipt.clone(),
+                super::shapes::settled_completed(&done.output, done.turns, &done.usage),
+            ),
+            Some(Err(failure)) => (
+                failure.receipt.clone(),
+                super::shapes::settled_failed(&failure.error),
+            ),
+            None => (
+                None,
+                super::shapes::settled_failed("run worker exited without a result"),
+            ),
+        };
+        let settled = super::shapes::with_prompt_rpc_id(settled, rpc_id);
+        let settled = super::shapes::with_admission_receipt(settled, receipt.as_deref());
+        let settled = super::shapes::with_stopped_prompt(settled, &handle);
+        let settled = match self
+            .app
+            .lock()
+            .expect("application lock")
+            .session_message_outline()
+        {
+            Ok(outline) => super::shapes::with_message_outline(settled, &outline),
+            Err(_) => settled,
+        };
+        let completed = settled["outcome"]["type"] == "completed";
+        self.app
+            .lock()
+            .expect("application")
+            .register_followup_run(rpc_id, completed);
+        self.finish_run(settled);
+        let _ = handle.join();
+        self.app
+            .lock()
+            .expect("application")
+            .workflow_input_settled(completed);
+        super::workflow::dispatch_ready(self);
+        super::inputs::settled(self);
     }
 
     // —— 关停 ————————————————————————————————————————————————————————
@@ -1004,6 +1042,7 @@ impl ServeShared {
         self.shutting_down.store(true, Ordering::SeqCst);
         super::feishu_link::trip(self);
         super::telegram_link::trip(self);
+        super::atlink::link::trip(self);
     }
 
     pub(crate) fn cancel_active_run(&self) {
@@ -1032,6 +1071,7 @@ impl ServeShared {
             .shutdown_model_activation();
         super::feishu_link::stop(self);
         super::telegram_link::stop(self);
+        super::atlink::link::stop(self);
         let mut handles = self
             .workers
             .lock()

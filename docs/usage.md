@@ -91,6 +91,7 @@ request. An installed `clat` keeps the standard Host lifecycle above.
 | Start, inspect or stop the background host | `clat host start`, `clat host status`, `clat host stop` | background CLAT host |
 | Read or save the interface language | `clat language [LANG]` | terminal preferences |
 | Bind and pair the WeChat frontend | `clat wechat <COMMAND>` | local CLAT |
+| Bind and manage the open ATLink reverse-dial hub | `clat link <COMMAND>` | local CLAT |
 | Pages and search, history, jobs and schedules from a script | `clat web`, `clat history`, `clat jobs`, `clat schedule` | local CLAT |
 
 All local interfaces use the same Application core, session journal, tools,
@@ -2607,6 +2608,20 @@ message. An invalid token cancels a run owned by the Telegram channel and
 clears only the Telegram section. `clat telegram status` reports the
 binding without printing the token, `clat telegram bind --replace` replaces
 it, and `clat telegram unbind --confirm` removes it.
+
+### ATLink remote sync
+
+The optional ATLink integration natively embeds the open ATLink v0 reverse-dial
+client (`atlink-core` / `atlink-client`) inside `clat` without requiring Node.js
+or port forwarding. Bind once via `clat link bind` (defaults to
+`https://link.at.cn`; pass `--hub-url <URL>` for self-hosted Hubs) or in
+**Settings → Integrations → Remote → ATLink**, verify the 8-character security
+code (`short_sas`) on both screens, and turn on **Start receiving** (or run
+`clat serve --im atlink`). Remote turns stream live into local CLAT Web,
+Desktop, and `clat attach` TUI sessions with dual-surface first-response-wins
+tool approvals. See [ATLink remote sync](atlink.md) for the full workflow,
+storage isolation (`~/.clat/atlink/`), AAL-2 key anchoring, and revocation
+behavior.
 
 ### Running serve continuously
 

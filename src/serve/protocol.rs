@@ -231,6 +231,14 @@ pub(crate) const RPC_METHODS: &[&str] = &[
     "telegram.pairing.create",
     "telegram.users.list",
     "telegram.user.revoke",
+    "atlink.binding.status",
+    "atlink.binding.start",
+    "atlink.binding.poll",
+    "atlink.binding.confirm",
+    "atlink.binding.cancel",
+    "atlink.binding.unbind",
+    "atlink.connection.set",
+    "atlink.policy.set",
     "draft.open",
     "prompt.suggest",
     "prompt.followups",
@@ -614,6 +622,19 @@ fn replay_after_selection_change(
     ))
 }
 
+fn dispatch_project_subsystems(
+    method: &str,
+    params: &Map<String, Value>,
+    shared: &Arc<ServeShared>,
+) -> Option<Result<Value, RpcError>> {
+    sessions::dispatch(method, params, shared)
+        .or_else(|| subagents::dispatch(method, params, shared))
+        .or_else(|| wechat::dispatch(method, params, shared))
+        .or_else(|| feishu::dispatch(method, params, shared))
+        .or_else(|| telegram::dispatch(method, params, shared))
+        .or_else(|| super::atlink::rpc::dispatch(method, params, shared))
+}
+
 fn dispatch_project(
     method: &str,
     params: &Value,
@@ -625,12 +646,7 @@ fn dispatch_project(
     if let Some(result) = dispatch_workbench_tools(shared, method, params) {
         return result;
     }
-    if let Some(result) = sessions::dispatch(method, params, shared)
-        .or_else(|| subagents::dispatch(method, params, shared))
-        .or_else(|| wechat::dispatch(method, params, shared))
-        .or_else(|| feishu::dispatch(method, params, shared))
-        .or_else(|| telegram::dispatch(method, params, shared))
-    {
+    if let Some(result) = dispatch_project_subsystems(method, params, shared) {
         return result;
     }
     match method {
@@ -1945,7 +1961,7 @@ fn session_rpc_does_not_classify_io_diagnostics_as_a_missing_session() {
     assert_eq!(session_error(failure).code, ErrorCode::Internal);
 }
 
-fn required_str(params: &Map<String, Value>, field: &str) -> Result<String, RpcError> {
+pub(super) fn required_str(params: &Map<String, Value>, field: &str) -> Result<String, RpcError> {
     params
         .get(field)
         .and_then(Value::as_str)

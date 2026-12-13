@@ -326,6 +326,86 @@ impl TrustedProjectApplication {
             .map_err(|error| ApplicationError::new(error.to_string()))
     }
 
+    // ----- ATLink 原生反向拨号状态与策略门面（凭据由 atlink-client 独立 0600 落盘）-----
+
+    pub(crate) fn atlink_state_dir(&self) -> std::path::PathBuf {
+        crate::im::atlink::state_dir_for_storage_root(self.control.root_path())
+    }
+
+    pub(crate) fn atlink_status(
+        &self,
+    ) -> Result<crate::im::atlink::AtlinkStatusSnapshot, ApplicationError> {
+        let state_dir = self.atlink_state_dir();
+        let identity = crate::im::atlink::load_identity_summary(&state_dir)
+            .map_err(ApplicationError::new)?;
+        let policy = self
+            .control
+            .atlink_policy()
+            .map_err(|error| ApplicationError::new(error.to_string()))?;
+        let receiving_flag = self
+            .control
+            .atlink_receiving()
+            .map_err(|error| ApplicationError::new(error.to_string()))?;
+        let (machine_label, bound_at) = self.control.atlink_metadata();
+        let bound = identity.as_ref().is_some_and(|item| item.has_token);
+        Ok(crate::im::atlink::AtlinkStatusSnapshot {
+            bound,
+            bound_at: if bound { bound_at } else { None },
+            agent_id: identity.as_ref().map(|item| item.agent_id.clone()),
+            hub_url: identity
+                .as_ref()
+                .map(|item| item.hub_url.clone())
+                .unwrap_or_else(|| crate::im::atlink::DEFAULT_ATLINK_HUB_URL.to_owned()),
+            machine_label,
+            assurance_level: identity.as_ref().map(|item| item.assurance_level.clone()),
+            owner_key_count: identity.as_ref().map_or(0, |item| item.owner_key_count),
+            policy,
+            receiving: bound && receiving_flag,
+        })
+    }
+
+    pub(crate) fn atlink_receiving(&self) -> Result<bool, ApplicationError> {
+        Ok(self.atlink_status()?.receiving)
+    }
+
+    pub(crate) fn set_atlink_receiving(&self, receiving: bool) -> Result<(), ApplicationError> {
+        if receiving && !self.atlink_status()?.bound {
+            return Err(ApplicationError::new("ATLink is not configured yet"));
+        }
+        self.control
+            .set_atlink_receiving(receiving)
+            .map_err(|error| ApplicationError::new(error.to_string()))
+    }
+
+    pub(crate) fn record_atlink_bound(&self, machine_label: &str) -> Result<(), ApplicationError> {
+        self.control
+            .record_atlink_bound(machine_label)
+            .map_err(|error| ApplicationError::new(error.to_string()))
+    }
+
+    pub(crate) fn atlink_policy(&self) -> Result<crate::im::atlink::AtlinkPolicy, ApplicationError> {
+        self.control
+            .atlink_policy()
+            .map_err(|error| ApplicationError::new(error.to_string()))
+    }
+
+    pub(crate) fn set_atlink_policy(
+        &self,
+        policy: crate::im::atlink::AtlinkPolicy,
+    ) -> Result<(), ApplicationError> {
+        self.control
+            .set_atlink_policy(policy)
+            .map_err(|error| ApplicationError::new(error.to_string()))
+    }
+
+    pub(crate) fn revoke_atlink_binding(&self) -> Result<(), ApplicationError> {
+        let state_dir = self.atlink_state_dir();
+        crate::im::atlink::clear_state_dir(&state_dir).map_err(ApplicationError::new)?;
+        self.control
+            .clear_atlink_state()
+            .map_err(|error| ApplicationError::new(error.to_string()))
+    }
+
     pub(crate) fn feishu_binding(&self) -> Result<FeishuBindingSnapshot, ApplicationError> {
         let (status, credentials) = self
             .control

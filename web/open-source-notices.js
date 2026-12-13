@@ -16,6 +16,7 @@
     { key: 'codemirror', label: 'CodeMirror', match: ['@codemirror/view ', 'codemirror '] },
     { key: 'xterm', label: 'xterm', match: ['@xterm/xterm '] },
     { key: 'marked', label: 'marked', match: ['marked '] },
+    { key: 'powertools', label: 'Powertools' },
   ];
   const RUST_MIT = [
     'Copyright (c) The Rust Project Contributors',
@@ -29,6 +30,29 @@
     '',
     'The above copyright notice and this permission notice shall be included in',
     'all copies or substantial portions of the Software.',
+    '',
+    'THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR',
+    'IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,',
+    'FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE',
+    'AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER',
+    'LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,',
+    'OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE',
+    'SOFTWARE.',
+  ].join('\n');
+  const POWERTOOLS_MIT = [
+    'MIT License',
+    '',
+    'Copyright (c) 2026 WhiteBr1ck and contributors',
+    '',
+    'Permission is hereby granted, free of charge, to any person obtaining a copy',
+    'of this software and associated documentation files (the "Software"), to deal',
+    'in the Software without restriction, including without limitation the rights',
+    'to use, copy, modify, merge, publish, distribute, sublicense, and/or sell',
+    'copies of the Software, and to permit persons to whom the Software is',
+    'furnished to do so, subject to the following conditions:',
+    '',
+    'The above copyright notice and this permission notice shall be included in all',
+    'copies or substantial portions of the Software.',
     '',
     'THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR',
     'IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,',
@@ -179,8 +203,17 @@
     }
     return null;
   }
+  function borrowed() {
+    return [{
+      name: 'Powertools',
+      license: 'MIT',
+      source: 'https://github.com/WhiteBr1ck/agy-powertools',
+      body: POWERTOOLS_MIT,
+      kind: 'borrowed',
+    }];
+  }
   function principal(list) {
-    const extra = new Map(languages(list).map(section => [section.name, section]));
+    const extra = new Map([...languages(list), ...borrowed()].map(section => [section.name, section]));
     return ENTRIES.map(entry => {
       const ready = extra.get(entry.label) || taken(list, entry.match);
       return ready ? { ...ready, name: entry.label } : null;

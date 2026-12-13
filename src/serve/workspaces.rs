@@ -211,6 +211,46 @@ impl WorkspaceHost {
             .ok_or_else(|| RpcError::not_found("workspace is not mounted"))
     }
 
+    /// 列出全部已挂载工作区的 `(route_id, root)`，供 ATLink 注册跨平台虚拟项目路径。
+    pub(crate) fn mounted_project_roots(&self) -> Vec<(String, std::path::PathBuf)> {
+        let projects = self.projects.lock().expect("host projects");
+        projects
+            .routes
+            .iter()
+            .map(|(id, shared)| {
+                let root = shared
+                    .app
+                    .lock()
+                    .expect("application lock")
+                    .project()
+                    .root()
+                    .to_path_buf();
+                (id.clone(), root)
+            })
+            .collect()
+    }
+
+    /// 按宿主机目录精确匹配已挂载工作区（拒绝任何未授权越界路径）。
+    pub(crate) fn route_for_root(&self, target: &Path) -> Option<Arc<ServeShared>> {
+        let canonical_target = std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+        let projects = self.projects.lock().expect("host projects");
+        for shared in projects.routes.values() {
+            let root = shared
+                .app
+                .lock()
+                .expect("application lock")
+                .project()
+                .root()
+                .to_path_buf();
+            let canonical_root = std::fs::canonicalize(&root).unwrap_or(root);
+            if canonical_root == canonical_target {
+                shared.touch();
+                return Some(Arc::clone(shared));
+            }
+        }
+        None
+    }
+
     pub(crate) fn dispatch(
         self: &Arc<Self>,
         method: &str,

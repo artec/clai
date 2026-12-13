@@ -1,0 +1,553 @@
+//! ATLink 原生集成不变量测试套件：
+//! 1. 手机发起回合实时同屏到本地 SSE 订阅者，并承接电脑端已有会话；
+//! 2. 双面首答即赢权限抢答（本地先答转发 LocalPermissionCommand / 远端先答关闭本地弹窗 / fail-closed）；
+//! 3. Host RPC 绑定状态、策略、接收开关、空闲回收保护与解绑清理；
+//! 4. 远端 4001 token_revoked 自动关闭接收开关并广播通知；
+//! 5. Web 非阻塞绑定状态机（QR 无 userCode、SAS 核对落盘、拒绝不落盘、秒级取消）。
+
+use super::backend::ClatAtlinkBackend;
+use super::bind_flow::{WebBindPhase, WebBindSession};
+use super::link::{AtlinkProbe, handle_runner_exit};
+use super::rpc;
+use super::super::approver;
+use super::super::remote::RemoteLocale;
+use super::super::state::ServeShared;
+use crate::i18n::{Locale, LocaleContext};
+use crate::test_support::{
+    TestBehavior, TestProviderPlugin, cleanup_tree, configure_test_model, roots,
+};
+use crate::{BootstrapApplication, Project};
+use atlink_client::{
+    AgentBackend, BoundIdentity, ClientError, LocalLedger, LocalPermissionCommand, TurnStreamEvent,
+};
+use atlink_core::{
+    AssuranceLevel, Ed25519KeyPair, ErrorDisposition, LocalDecisionSource, PermissionOptionKind,
+    RedactedSecret, TrustedKeyRing, TrustedOwnerKey,
+    crypto::sign_bind_confirm,
+};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use serde_json::{Map, Value, json};
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
+use std::time::{Duration, Instant};
+
+fn build_test_shared(tag: &str, behavior: TestBehavior) -> (PathBuf, PathBuf, Arc<ServeShared>) {
+    let (storage, project_root) = roots(tag);
+    std::fs::create_dir_all(&project_root).unwrap();
+    let app = BootstrapApplication::open(Project::new(&project_root), storage.clone())
+        .unwrap()
+        .with_permission_modes()
+        .authorize_and_mount_with_provider(Arc::new(TestProviderPlugin { behavior }))
+        .unwrap();
+    configure_test_model(&app);
+    let shared = Arc::new(ServeShared::new(Arc::new(Mutex::new(app)), "tok".into(), 0));
+    (storage, project_root, shared)
+}
+
+fn seed_bound_identity(state_dir: &std::path::Path, hub_url: &str) -> BoundIdentity {
+    let (pkcs8, _) = Ed25519KeyPair::generate().unwrap();
+    let (_, owner_kp) = Ed25519KeyPair::generate().unwrap();
+    let anchor = TrustedOwnerKey {
+        key_id: owner_kp.public_key().default_key_id(),
+        public_key: owner_kp.public_key(),
+        assurance_level: AssuranceLevel::Aal1HubHosted,
+    };
+    let identity = BoundIdentity {
+        hub_url: hub_url.to_owned(),
+        discovery_url: format!("{hub_url}/link/v0/endpoint"),
+        agent_id: "ag_test_clat".to_owned(),
+        agent_token: Some(RedactedSecret::new("secret_agent_token_never_leak")),
+        ledger_id: "led_test_clat".to_owned(),
+        instance_id: "inst_test_clat".to_owned(),
+        host_signing_pkcs8_base64: RedactedSecret::new(
+            BASE64_STANDARD.encode(pkcs8.expose_bytes()),
+        ),
+        keyring: TrustedKeyRing::with_anchor(anchor),
+    };
+    identity.save_to_dir(state_dir).unwrap();
+    let _ = LocalLedger::open(state_dir, "led_test_clat").unwrap();
+    identity
+}
+
+fn call_rpc(shared: &Arc<ServeShared>, method: &str, params: Value) -> Result<Value, String> {
+    let map: Map<String, Value> = params.as_object().cloned().unwrap_or_default();
+    rpc::dispatch(method, &map, shared)
+        .expect("method handled by atlink rpc")
+        .map_err(|error| error.message)
+}
+
+#[test]
+fn shared_session_streams_live_to_local_sse_and_continues_existing_session() {
+    let (storage, project_root, shared) =
+        build_test_shared("atlink-shared-session", TestBehavior::Success);
+    let (local_perm_tx, _local_perm_rx) = mpsc::channel();
+    let locale = RemoteLocale::fixed(LocaleContext::new(Locale::Simplified));
+    let mut backend = ClatAtlinkBackend::new(Arc::clone(&shared), locale, local_perm_tx);
+
+    // 1. 先检查 initialize 能力声明（不含任何私密字段）
+    let init = backend.initialize(json!({ "protocolVersion": 1 })).unwrap();
+    assert_eq!(init["agentInfo"]["name"], "clat");
+    assert_eq!(init["agentCapabilities"]["loadSession"], true);
+
+    // 2. 未授权的外部目录必须被拒绝（虚拟路径围栏）
+    assert!(
+        backend
+            .create_session(json!({ "cwd": "/etc" }))
+            .is_err(),
+        "未挂载目录必须被拒绝"
+    );
+
+    // 3. 在默认项目目录建会话并挂本地 SSE 订阅者，验证手机消息实时同屏到本地端
+    let created = backend
+        .create_session(json!({ "cwd": project_root.to_string_lossy() }))
+        .unwrap();
+    let session_id = created["sessionId"].as_str().unwrap().to_owned();
+    let (_sub_id, sse_rx, _) = shared.register_replay_subscriber();
+
+    let mut remote_deltas = String::new();
+    let mut emit = |ev: TurnStreamEvent| {
+        if let TurnStreamEvent::TextDelta(delta) = ev {
+            remote_deltas.push_str(&delta);
+        }
+    };
+    let mut req_perm = |_req| Ok("reject_once".to_owned());
+    let stop_reason = backend
+        .run_prompt(
+            json!({
+                "sessionId": session_id,
+                "deliveryId": "del-sync-1",
+                "prompt": [{ "type": "text", "text": "hello from phone" }]
+            }),
+            &mut emit,
+            &mut req_perm,
+        )
+        .unwrap();
+
+    assert_eq!(stop_reason, "end_turn");
+    assert!(!remote_deltas.trim().is_empty(), "远端必须收到完整正文");
+
+    // 校验本地 SSE 订阅者同时收到实时事件帧和 prompt.settled 终态帧
+    let mut saw_event = false;
+    let mut saw_settled = false;
+    while let Ok(frame) = sse_rx.try_recv() {
+        if frame.event == "event" {
+            saw_event = true;
+        }
+        if frame.event == "prompt.settled" {
+            saw_settled = true;
+        }
+    }
+    assert!(saw_event, "电脑端本地 SSE 必须实时收到 RunEvent 流");
+    assert!(saw_settled, "电脑端本地 SSE 必须收到 prompt.settled 收尾帧");
+
+    // 4. 再次 create_session 时应自动承接该工作区当前活跃会话（电脑 <-> 手机续聊连续性）
+    let current_sid = shared
+        .app
+        .lock()
+        .unwrap()
+        .current_session_id()
+        .map(|id| id.as_str().to_owned())
+        .expect("回合落盘后必须有持久化 session_id");
+    let reused = backend
+        .create_session(json!({ "cwd": project_root.to_string_lossy() }))
+        .unwrap();
+    assert_eq!(reused["sessionId"].as_str(), Some(current_sid.as_str()));
+
+    cleanup_tree(&storage);
+    cleanup_tree(&project_root);
+}
+
+#[test]
+fn dual_approver_local_workbench_wins_and_forwards_local_permission_command() {
+    let (storage, project_root, shared) =
+        build_test_shared("atlink-perm-local-win", TestBehavior::RunCommandNetwork);
+    let (local_perm_tx, local_perm_rx) = mpsc::channel::<LocalPermissionCommand>();
+    let locale = RemoteLocale::fixed(LocaleContext::new(Locale::Simplified));
+    let mut backend = ClatAtlinkBackend::new(Arc::clone(&shared), locale, local_perm_tx);
+
+    let created = backend
+        .create_session(json!({ "cwd": project_root.to_string_lossy() }))
+        .unwrap();
+    let session_id = created["sessionId"].as_str().unwrap().to_owned();
+    let (_sub_id, sse_rx, _) = shared.register_replay_subscriber();
+
+    // 另起线程扮演电脑端 CLAT Web/Desktop：一收到 approval.requested 立即点击允许
+    let shared_local = Arc::clone(&shared);
+    let local_ui = thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            if let Ok(frame) = sse_rx.recv_timeout(Duration::from_millis(50))
+                && frame.event == "approval.requested"
+            {
+                let payload: Value = serde_json::from_str(&frame.data).unwrap();
+                let rpc_id = payload["ctl"]["rpc_id"].as_str().unwrap().to_owned();
+                let mut params = Map::new();
+                params.insert("rpcId".into(), Value::String(rpc_id.clone()));
+                params.insert("decision".into(), Value::String("allow".into()));
+                approver::respond(&shared_local, &params).unwrap();
+                return rpc_id;
+            }
+        }
+        panic!("本地 SSE 未收到 approval.requested");
+    });
+
+    // 远端回调等待 local_perm_rx 抢答信号（模拟 atlink-client 收到 LocalPermissionCommand 后解阻塞）
+    let observed_perm_id = Arc::new(Mutex::new(None::<String>));
+    let observed_clone = Arc::clone(&observed_perm_id);
+    let mut emit = |_ev: TurnStreamEvent| {};
+    let mut req_perm = |req: atlink_client::BackendPermissionRequest| {
+        // 核验严禁向远端暴露 allow_always 且摘要绝不泄露原始 run_command 名称
+        assert!(
+            req.options
+                .iter()
+                .all(|opt| opt.kind != PermissionOptionKind::AllowAlways)
+        );
+        assert!(!req.summary_text.contains("run_command"));
+        let pid = req.perm_request_id.clone().expect("必须透传 perm_request_id");
+        *observed_clone.lock().unwrap() = Some(pid.clone());
+        let cmd = local_perm_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("本地抢答后必须收到 LocalPermissionCommand");
+        assert_eq!(cmd.perm_request_id, pid);
+        assert_eq!(cmd.source, LocalDecisionSource::LocalWorkbench);
+        assert_eq!(cmd.option_id, "allow_once");
+        Ok(cmd.option_id)
+    };
+
+    let stop_reason = backend
+        .run_prompt(
+            json!({
+                "sessionId": session_id,
+                "deliveryId": "del-perm-local",
+                "prompt": [{ "type": "text", "text": "run network command" }]
+            }),
+            &mut emit,
+            &mut req_perm,
+        )
+        .unwrap();
+    assert_eq!(stop_reason, "end_turn");
+
+    let local_rpc_id = local_ui.join().unwrap();
+    assert_eq!(
+        observed_perm_id.lock().unwrap().as_deref(),
+        Some(local_rpc_id.as_str()),
+        "本机 pending 表与远端审批帧必须共享同一 perm_request_id"
+    );
+    assert!(
+        shared.pending.lock().unwrap().is_empty(),
+        "审批结束后本机 pending 表必须清空"
+    );
+
+    cleanup_tree(&storage);
+    cleanup_tree(&project_root);
+}
+
+#[test]
+fn dual_approver_remote_owner_wins_and_dismisses_local_pending_prompt() {
+    let (storage, project_root, shared) =
+        build_test_shared("atlink-perm-remote-win", TestBehavior::RunCommandNetwork);
+    let (local_perm_tx, _local_perm_rx) = mpsc::channel();
+    let locale = RemoteLocale::fixed(LocaleContext::new(Locale::English));
+    let mut backend = ClatAtlinkBackend::new(Arc::clone(&shared), locale, local_perm_tx);
+
+    let created = backend
+        .create_session(json!({ "cwd": project_root.to_string_lossy() }))
+        .unwrap();
+    let session_id = created["sessionId"].as_str().unwrap().to_owned();
+    let (_sub_id, sse_rx, _) = shared.register_replay_subscriber();
+
+    let mut emit = |_ev: TurnStreamEvent| {};
+    let mut req_perm = |req: atlink_client::BackendPermissionRequest| {
+        assert!(req.perm_request_id.is_some());
+        Ok("allow_once".to_owned())
+    };
+    let stop_reason = backend
+        .run_prompt(
+            json!({
+                "sessionId": session_id,
+                "deliveryId": "del-perm-remote",
+                "prompt": [{ "type": "text", "text": "run network command" }]
+            }),
+            &mut emit,
+            &mut req_perm,
+        )
+        .unwrap();
+    assert_eq!(stop_reason, "end_turn");
+    assert!(shared.pending.lock().unwrap().is_empty());
+
+    // 本地 SSE 应依次收到 approval.requested 与 approval_resolved 撤回通知
+    let mut saw_requested = false;
+    let mut saw_resolved = false;
+    while let Ok(frame) = sse_rx.try_recv() {
+        if frame.event == "approval.requested" {
+            saw_requested = true;
+        }
+        if frame.event == "notice" && frame.data.contains("approval_resolved") {
+            saw_resolved = true;
+        }
+    }
+    assert!(saw_requested && saw_resolved);
+
+    cleanup_tree(&storage);
+    cleanup_tree(&project_root);
+}
+
+#[test]
+fn atlink_rpc_status_policy_connection_unbind_and_revoked_exit_invariants() {
+    let (storage, project_root, shared) =
+        build_test_shared("atlink-rpc-lifecycle", TestBehavior::Success);
+    let probe = Arc::new(AtlinkProbe {
+        started: AtomicUsize::new(0),
+    });
+    shared.install_atlink_probe(Arc::clone(&probe));
+
+    // 未绑定状态检查：严禁返回任何 token/secret 字段，开启接收必须报错
+    let initial = call_rpc(&shared, "atlink.binding.status", json!({})).unwrap();
+    assert_eq!(initial["bound"], false);
+    assert_eq!(initial["receiving"], false);
+    assert_eq!(initial["online"], false);
+    assert!(call_rpc(&shared, "atlink.connection.set", json!({ "receiving": true })).is_err());
+
+    // 写入合法隔离状态目录凭据后验证连接启动、空闲回收保护、策略持久化与 4001 收口
+    let state_dir = shared.app.lock().unwrap().atlink_state_dir();
+    seed_bound_identity(&state_dir, "https://link.at.cn");
+    shared
+        .app
+        .lock()
+        .unwrap()
+        .record_atlink_bound("测试 Mac")
+        .unwrap();
+
+    let status = call_rpc(&shared, "atlink.binding.status", json!({})).unwrap();
+    let status_text = serde_json::to_string(&status).unwrap();
+    assert_eq!(status["bound"], true);
+    assert_eq!(status["owner_key_count"], 1);
+    assert!(!status_text.contains("secret_agent_token_never_leak"));
+
+    let connected = call_rpc(&shared, "atlink.connection.set", json!({ "receiving": true })).unwrap();
+    assert_eq!(connected["receiving"], true);
+    assert_eq!(connected["online"], true);
+    assert_eq!(probe.started.load(Ordering::SeqCst), 1);
+    assert!(
+        !shared.is_idle_for_reclaim(),
+        "活跃 ATLink 连接必须阻止空闲项目卸载"
+    );
+
+    // 策略切换持久化并平滑重启连接
+    let policy = call_rpc(
+        &shared,
+        "atlink.policy.set",
+        json!({ "detailLevel": "detailed", "strictZeroHubTcb": true }),
+    )
+    .unwrap();
+    assert_eq!(policy["detail_level"], "detailed");
+    assert_eq!(policy["strict_zero_hub_tcb"], true);
+    assert_eq!(probe.started.load(Ordering::SeqCst), 2);
+
+    // 模拟 4001 token_revoked：自动关闭 receiving 开关并向前端广播 atlink_revoked
+    let (_sub_id, sse_rx, _) = shared.register_replay_subscriber();
+    handle_runner_exit(
+        &shared,
+        Err(ClientError::WebSocketClosed {
+            code: Some(4001),
+            reason: "token_revoked".into(),
+            disposition: ErrorDisposition::FailClosedRevoked,
+        }),
+    );
+    assert_eq!(shared.app.lock().unwrap().atlink_receiving().unwrap(), false);
+    let mut saw_revoked = false;
+    while let Ok(frame) = sse_rx.try_recv() {
+        if frame.event == "notice" && frame.data.contains("atlink_revoked") {
+            saw_revoked = true;
+        }
+    }
+    assert!(saw_revoked);
+
+    // 显式解绑要求精确 confirm，并彻底清理 identity.json 与 ledger
+    assert!(call_rpc(&shared, "atlink.binding.unbind", json!({ "confirm": "wrong" })).is_err());
+    let unbound =
+        call_rpc(&shared, "atlink.binding.unbind", json!({ "confirm": "unbind-atlink" })).unwrap();
+    assert_eq!(unbound["bound"], false);
+    assert!(!state_dir.join(atlink_client::IDENTITY_FILE_NAME).exists());
+
+    cleanup_tree(&storage);
+    cleanup_tree(&project_root);
+}
+
+#[test]
+fn web_bind_session_enforces_qr_isolation_sas_confirm_and_fast_cancel() {
+    let (storage, _project_root) = roots("atlink-web-bind");
+    std::fs::create_dir_all(&storage).unwrap();
+    let (_, owner_kp) = Ed25519KeyPair::generate().unwrap();
+    let owner_pub = owner_kp.public_key();
+    let confirmed_flag = Arc::new(AtomicBool::new(false));
+    let stop_server = Arc::new(AtomicBool::new(false));
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let hub_url = format!("http://{addr}");
+
+    let hub_url_bg = hub_url.clone();
+    let confirmed_bg = Arc::clone(&confirmed_flag);
+    let stop_bg = Arc::clone(&stop_server);
+    let host_pub_slot: Arc<Mutex<Option<atlink_core::Ed25519PublicKey>>> =
+        Arc::new(Mutex::new(None));
+    let host_pub_bg = Arc::clone(&host_pub_slot);
+
+    let server = thread::spawn(move || {
+        while !stop_bg.load(Ordering::Acquire) {
+            let Ok((mut stream, _)) = listener.accept() else {
+                thread::sleep(Duration::from_millis(10));
+                continue;
+            };
+            let _ = stream.set_nonblocking(false);
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let req = read_http_request(&mut stream);
+            let body_str = req.split("\r\n\r\n").nth(1).unwrap_or("{}");
+            let resp_body = if req.starts_with("POST /link/v0/device/authorize ") {
+                let parsed: Value = serde_json::from_str(body_str).unwrap_or(Value::Null);
+                if let Some(hex) = parsed.get("hostSigningPubKey").and_then(Value::as_str)
+                    && let Ok(pk) = atlink_core::Ed25519PublicKey::from_hex(hex)
+                {
+                    *host_pub_bg.lock().unwrap() = Some(pk);
+                }
+                json!({
+                    "deviceCode": "dev_mock_1",
+                    "userCode": "ABCD-EFGH",
+                    "verificationUri": format!("{hub_url_bg}/device"),
+                    "qrHandle": "opaque_qr_handle_999",
+                    "expiresIn": 300,
+                    "pollInterval": 5
+                })
+            } else if confirmed_bg.load(Ordering::Acquire) {
+                let host_pub = host_pub_bg.lock().unwrap().unwrap();
+                let sig =
+                    sign_bind_confirm(&owner_kp, &host_pub, AssuranceLevel::Aal1HubHosted);
+                json!({
+                    "status": "confirmed",
+                    "agentId": "ag_web_bound",
+                    "agentToken": "tok_web_bound",
+                    "discoveryUrl": format!("{hub_url_bg}/link/v0/endpoint"),
+                    "ownerApprovalPubKey": owner_pub.to_hex_lower(),
+                    "bindConfirmSigBase64": sig.to_base64(),
+                    "claimedAssuranceLevel": "aal2_independent"
+                })
+            } else {
+                json!({ "status": "pending" })
+            };
+            let payload = serde_json::to_string(&resp_body).unwrap();
+            let http = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                payload.len(),
+                payload
+            );
+            let _ = stream.write_all(http.as_bytes());
+        }
+    });
+
+    // 1. 取消路径：核验 QR 链接不含 userCode 且 cancel 在 1 秒内秒退
+    let dir_cancel = storage.join("cancel-dir");
+    let (mut sess_cancel, phase) = WebBindSession::start(
+        dir_cancel.clone(),
+        hub_url.clone(),
+        "CLAT-Cancel".into(),
+        true,
+        Some(5_000),
+    )
+    .unwrap();
+    match phase {
+        WebBindPhase::WaitingMobile {
+            user_code,
+            qr_convenience_url,
+            qr_svg,
+            ..
+        } => {
+            assert_eq!(user_code, "ABCD-EFGH");
+            assert!(!qr_convenience_url.contains("ABCD"));
+            assert!(qr_convenience_url.contains("h=opaque_qr_handle_999"));
+            assert!(qr_svg.contains("<svg"));
+        }
+        other => panic!("预期 WaitingMobile，实际 {other:?}"),
+    }
+    let t0 = Instant::now();
+    sess_cancel.cancel();
+    assert!(t0.elapsed() < Duration::from_secs(2));
+    assert!(!dir_cancel.join(atlink_client::IDENTITY_FILE_NAME).exists());
+
+    // 2. 完整确认路径（含伪造 aal2_independent 声明被强制锁定为 aal1_hub_hosted 且提醒不符）
+    let dir_ok = storage.join("ok-dir");
+    let (mut sess_ok, _) = WebBindSession::start(
+        dir_ok.clone(),
+        hub_url,
+        "CLAT-OK".into(),
+        true,
+        Some(50),
+    )
+    .unwrap();
+    confirmed_flag.store(true, Ordering::Release);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match sess_ok.poll() {
+            WebBindPhase::AwaitingSasConfirm {
+                short_sas,
+                locked_assurance_level,
+                wire_claimed_level_mismatch,
+                ..
+            } => {
+                assert_eq!(short_sas.len(), 9); // XXXX-XXXX
+                assert_eq!(locked_assurance_level, "aal1_hub_hosted");
+                assert!(wire_claimed_level_mismatch);
+                break;
+            }
+            WebBindPhase::WaitingMobile { .. } if Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(30));
+            }
+            other => panic!("等待 SAS 确认异常：{other:?}"),
+        }
+    }
+    let done = sess_ok.confirm(true).unwrap();
+    assert!(matches!(done, WebBindPhase::Confirmed { .. }));
+    assert!(dir_ok.join(atlink_client::IDENTITY_FILE_NAME).exists());
+
+    stop_server.store(true, Ordering::Release);
+    let _ = server.join();
+    cleanup_tree(&storage);
+}
+
+fn read_http_request(stream: &mut std::net::TcpStream) -> String {
+    let mut raw = Vec::new();
+    let mut chunk = [0u8; 2048];
+    let mut header_end = None;
+    let mut content_len = 0usize;
+    while let Ok(n) = stream.read(&mut chunk) {
+        if n == 0 {
+            break;
+        }
+        raw.extend_from_slice(&chunk[..n]);
+        if header_end.is_none()
+            && let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n")
+        {
+            header_end = Some(pos + 4);
+            let headers = String::from_utf8_lossy(&raw[..pos]);
+            for line in headers.lines() {
+                if let Some((k, v)) = line.split_once(':')
+                    && k.trim().eq_ignore_ascii_case("content-length")
+                {
+                    content_len = v.trim().parse().unwrap_or(0);
+                }
+            }
+        }
+        if let Some(end) = header_end
+            && raw.len() >= end + content_len
+        {
+            break;
+        }
+    }
+    String::from_utf8_lossy(&raw).into_owned()
+}
