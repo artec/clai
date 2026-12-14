@@ -460,7 +460,7 @@ impl App {
         }
         self.add_selection_copy_hint(&mut items);
         if context == ShortcutContext::Composer && self.upgrade_available_in_composer() {
-            items.insert(0, hint("/upgrade", "tui.shortcuts_upgrade"));
+            items.splice(0..0, action_hints(&self.bindings, Action::Upgrade));
         }
         items
     }

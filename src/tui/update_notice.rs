@@ -56,7 +56,10 @@ impl App {
     }
 
     pub(super) fn handle_upgrade_key(&mut self, key: KeyEvent) -> bool {
+        // 只在刚打开、发现新版本、输入框空着且没有选中对话时接管 Ctrl+U。
+        // 有草稿时仍删到行首；选中对话时仍翻半页。
         if !self.bindings.matches(keymap::Action::Upgrade, key)
+            || self.update_version.is_none()
             || self.has_upgrade_draft()
             || self.layout.block_focus.is_some()
         {
@@ -157,7 +160,7 @@ mod tests {
             let header = lines[..3].join("\n");
             let composer_y = harness.app.input_area.y as usize;
             let upgrade = format!(
-                "/upgrade {}",
+                "Ctrl+U {}",
                 harness.app.locale.text("tui.shortcuts_upgrade")
             );
             let version = harness
@@ -199,7 +202,7 @@ mod tests {
         harness.event(UiEvent::UpdateNotice(Some("9.9.9".into())));
         let zh = LocaleContext::new(Locale::Simplified);
         harness.app.locale = zh;
-        assert!(harness.app.handle_local_presentation_command("/upgrade"));
+        harness.key_with_modifiers(KeyCode::Char('u'), KeyModifiers::CONTROL);
         assert!(harness.app.should_quit);
         assert!(matches!(
             harness.app.exit_outcome(),
@@ -227,11 +230,9 @@ mod tests {
         );
         harness.key_with_modifiers(KeyCode::Char('u'), KeyModifiers::CONTROL);
         assert!(!harness.app.should_quit);
-        assert!(harness.app.handle_local_presentation_command("/upgrade"));
-        assert!(!harness.app.should_quit);
         assert!(
-            harness.app.status.contains("/upgrade") || harness.app.status.contains("升级"),
-            "status explains that an active task blocks /upgrade: {}",
+            harness.app.status.contains("Ctrl+U") || harness.app.status.contains("升级"),
+            "status explains that an active task blocks Ctrl+U upgrade: {}",
             harness.app.status
         );
 
@@ -257,9 +258,9 @@ mod tests {
         assert!(matches!(harness.app.exit_outcome(), TuiExit::Done));
         assert_eq!(harness.app.input.text(), "");
 
-        // 输入框清空后，Ctrl+U 仍只做行编辑，不退出升级。升级走 /upgrade。
+        // 草稿删空后，空闲的 Ctrl+U 才进入升级退出。
         harness.key_with_modifiers(KeyCode::Char('u'), KeyModifiers::CONTROL);
-        assert!(!harness.app.should_quit);
-        assert!(matches!(harness.app.exit_outcome(), TuiExit::Done));
+        assert!(harness.app.should_quit);
+        assert!(matches!(harness.app.exit_outcome(), TuiExit::Upgrade(_)));
     }
 }

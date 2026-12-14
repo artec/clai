@@ -257,10 +257,12 @@ Desktop retains its independent updater. The TUI uses the same automatic-check
 preference, schedule and signed release index as Desktop. When the index
 announces a newer stable version, the TUI shows it at the right of its title bar
 when space allows. When the composer is idle and has no draft or attachments,
-the shortcuts row gives `/upgrade` first priority. Running it in that
-state cleanly exits the TUI, restores the terminal, and
-runs the signed `clat upgrade` flow in the same process before returning to the
-shell.
+the shortcuts row gives `Ctrl+U` Upgrade first priority, in the same color
+as that title-bar notice. Pressing it in that state cleanly exits the TUI,
+restores the terminal, and runs the signed `clat upgrade` flow in the same
+process before returning to the shell. A draft keeps `Ctrl+U` as delete-to-start,
+and a focused conversation block keeps it as a half-page scroll. `/upgrade`
+performs the same exit.
 
 Upgrades authenticate the asset manifest with the Minisign public key embedded
 in the current binary, verify the SHA-256 digest and release-tag binding, then
@@ -506,7 +508,7 @@ key; the external editor is `/editor`, and the workbench opens with `F6`.
 | `e` / `E` (block focused) | fold the block in the viewport, or fold and restore every tool card |
 | `o` / `O` (block focused) | open the next or previous link in the focused block |
 | `Ctrl+E` (block focused) | expand or collapse Think details. In the composer, `Ctrl+E` still moves to the end of the line |
-| `Ctrl+U` / `Ctrl+D` (block focused) | scroll half a page. In the composer, `Ctrl+U` still deletes to the start of the line |
+| `Ctrl+U` / `Ctrl+D` (block focused) | scroll half a page. In the composer, `Ctrl+U` deletes to the start of the line. When a newer release is shown and the composer is idle and empty, `Ctrl+U` exits and upgrades |
 | `Ctrl+↑` (empty composer) | focus the previous conversation block |
 | `Enter`, `Space`, or `Alt+V` (block focused) | open the focused block in the block viewer |
 | `c` (block focused) | copy the focused block's source text |
@@ -515,7 +517,7 @@ key; the external editor is `/editor`, and the workbench opens with `F6`.
 | `j` / `k`, `↑` / `↓`, `PageUp` / `PageDown`, `Home` / `End` (block viewer) | scroll one line, one page, or to the top or bottom; drag the viewer's own scrollbar. `c` copies the source text |
 | `/editor` | edit the current composer draft in `$VISUAL` / `$EDITOR`. Option+E and Command+E do not reach the program on macOS |
 | `Alt+X` | expand a folded long-paste chip (`[Pasted #N · M lines]`) at the cursor back into editable text |
-| `/upgrade` | when a newer stable release is shown and nothing is running, exit the TUI and run the signed upgrade in the same process |
+| `/upgrade` | same exit-and-upgrade action as idle `Ctrl+U` |
 | mouse wheel | scroll the conversation (also works above an open permission or question inline dock) |
 | mouse drag | select text and copy it on release via OSC 52 and the system clipboard |
 | `Alt+C` | copy the active selection, or the latest assistant reply when nothing is selected |

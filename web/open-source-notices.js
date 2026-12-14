@@ -10,6 +10,7 @@
   }
   const ENTRIES = [
     { key: 'clat', label: 'CLAT', match: ['CLAT'] },
+    { key: 'grok', label: 'Grok' },
     { key: 'tauri', label: 'Tauri', match: ['tauri '] },
     { key: 'rust', label: 'Rust' },
     { key: 'typescript', label: 'TypeScript' },
@@ -203,17 +204,27 @@
     }
     return null;
   }
-  function borrowed() {
-    return [{
-      name: 'Powertools',
-      license: 'MIT',
-      source: 'https://github.com/WhiteBr1ck/agy-powertools',
-      body: POWERTOOLS_MIT,
-      kind: 'borrowed',
-    }];
+  function borrowed(list) {
+    const apache = apacheTerms(list);
+    return [
+      {
+        name: 'Grok',
+        license: 'Apache-2.0',
+        source: 'https://github.com/xai-org/grok-build',
+        body: ['Copyright 2023-2026 SpaceXAI', apache].filter(Boolean).join('\n\n'),
+        kind: 'borrowed',
+      },
+      {
+        name: 'Powertools',
+        license: 'MIT',
+        source: 'https://github.com/WhiteBr1ck/agy-powertools',
+        body: POWERTOOLS_MIT,
+        kind: 'borrowed',
+      },
+    ];
   }
   function principal(list) {
-    const extra = new Map([...languages(list), ...borrowed()].map(section => [section.name, section]));
+    const extra = new Map([...languages(list), ...borrowed(list)].map(section => [section.name, section]));
     return ENTRIES.map(entry => {
       const ready = extra.get(entry.label) || taken(list, entry.match);
       return ready ? { ...ready, name: entry.label } : null;

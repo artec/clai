@@ -147,7 +147,7 @@ macro_rules! actions {
 actions! {
     Help, "shortcuts.help", "tui.shortcuts_help", Global, false => [Chord::function(1)];
     Find, "conversation.find", "tui.shortcuts_find", Conversation, true => [Chord::ctrl('f')];
-    Upgrade, "app.upgrade", "tui.shortcuts_upgrade", Conversation, false => [];
+    Upgrade, "app.upgrade", "tui.shortcuts_upgrade", Conversation, false => [Chord::ctrl('u')];
     ApprovalLayout, "approval.layout", "tui.shortcuts_approval_layout", Approval, false => [Chord::ctrl('f')];
     ApprovalAllow, "approval.allow", "tui.shortcuts_allow", Approval, false => [Chord::plain(KeyCode::Enter), Chord::plain(KeyCode::Char('y'))];
     ApprovalReject, "approval.reject", "tui.shortcuts_reject", Approval, false => [Chord::plain(KeyCode::Esc), Chord::plain(KeyCode::Char('n'))];

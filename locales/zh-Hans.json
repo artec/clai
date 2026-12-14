@@ -1915,7 +1915,7 @@
   "tui.goal_help": "查看目标、验收、阶段、用量及停止原因；/goal run 明确续跑",
   "tui.header_loading": "加载中",
   "tui.update_available": "发现新版 {version}",
-  "tui.upgrade_busy": "请先等待当前任务完成或按 Esc 取消后，再使用 /upgrade。",
+  "tui.upgrade_busy": "请先等待当前任务完成或按 Esc 取消后，再按 Ctrl+U 升级。",
   "tui.workbench_queue": "下一轮队列",
   "tui.queue_confirm_remove": "移除此项？Enter 确认 · Esc 返回",
   "tui.queue_detail_keys": "←/→ 选择 · Enter 确认 · Esc 返回",

@@ -1915,7 +1915,7 @@
   "tui.goal_help": "inspect objective, acceptance, phase, usage and stop reason; /goal run explicitly continues",
   "tui.header_loading": "loading",
   "tui.update_available": "Update available {version}",
-  "tui.upgrade_busy": "Finish or cancel the active task (Esc) before /upgrade.",
+  "tui.upgrade_busy": "Finish or cancel the active task (Esc) before upgrading with Ctrl+U.",
   "tui.workbench_queue": "Next-turn queue",
   "tui.queue_confirm_remove": "Remove this item? Enter confirm · Esc back",
   "tui.queue_detail_keys": "←/→ choose · Enter select · Esc back",
