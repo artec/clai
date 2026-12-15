@@ -39,6 +39,29 @@ Open **Settings → Integrations → Remote → ATLink**:
   - All outbound text, progress summaries, and errors pass through `redact_secrets` and `OutboundScrubber`, mapping workspace roots through `/@at-project/<id>`.
   - To require independent AAL-2 keys only (`strict_zero_hub_tcb`), anchor an independent key with `clat link trust-key --aal2 --pub-key <HEX> --sig <B64>` and enable the strict policy toggle in Settings.
 
+## Away mode for a connected project
+
+On a phone, open **Settings**, choose an online computer, then select
+**Away mode** and a trusted project. This control requires both peers to
+support `cn.at/away`. Hosts requiring independent approval keys
+(`strict_zero_hub_tcb`) do not offer it.
+
+| Profile | What a remote chat can do |
+| --- | --- |
+| Strict (default) | Require confirmation for side effects other than session writes. Ordinary reads and pure tools keep the local policy. |
+| Read only | List, read and search project files using native tools. |
+| Reports | Also create new Markdown files directly under `reports/`. File stems may contain letters, numbers, hyphens and underscores. Existing files cannot be overwritten. |
+
+Choose 15, 30 or 60 minutes for either temporary profile. Both refuse
+commands and any action that would still need approval on the computer.
+Select **Restore strict approval** to end the interval early. Expiry, loss
+of the original connection or a Host restart also restores strict approval.
+If another device changed the setting, refresh before trying again.
+
+The Host checks the current profile when a queued turn requests a tool.
+Changing profiles cannot undo a tool that has already run. The profile
+leaves local sessions and [scheduled task approvals](schedules.md) unchanged.
+
 ## Revocation and recovery
 
 - Revoking the device remotely from the Hub closes the WebSocket with `4001 token_revoked`. CLAT cancels any active remote turn, clears the local `agent_token`, switches `receiving` to off, and stops reconnecting automatically.

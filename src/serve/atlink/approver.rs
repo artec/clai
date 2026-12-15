@@ -50,6 +50,15 @@ impl AtlinkDualApprover {
         }
     }
 
+    fn current_answer(&self, decision: PermissionDecision) -> PermissionDecision {
+        if decision == PermissionDecision::Allow && !self.shared.atlink_away.interactive() {
+            return PermissionDecision::Deny {
+                reason: "permission profile changed during authorization".into(),
+            };
+        }
+        decision
+    }
+
     fn publish_local_pending(
         &self,
         perm_id: &str,
@@ -121,11 +130,22 @@ impl AtlinkDualApprover {
 }
 
 impl PermissionApprover for AtlinkDualApprover {
-    fn restriction(&self, tool: &crate::ToolDefinition, call: &crate::ToolCall) -> crate::permission::PermissionRestriction {
-        self.shared.atlink_away.restriction(tool,call)
+    fn restriction(
+        &self,
+        tool: &crate::ToolDefinition,
+        call: &crate::ToolCall,
+    ) -> crate::permission::PermissionRestriction {
+        self.shared.atlink_away.restriction(tool, call)
     }
 
     fn decide(&self, request: PermissionRequest, cancel: &CancelToken) -> PermissionDecision {
+        // Direct approver users (e.g. nested plugin requests) must not
+        // reopen an interactive permission path while the owner is away.
+        if !self.shared.atlink_away.interactive() {
+            return PermissionDecision::Deny {
+                reason: "remote permission profile does not permit approvals".into(),
+            };
+        }
         if cancel.is_cancelled() {
             return PermissionDecision::Deny {
                 reason: "run cancelled".into(),
@@ -135,7 +155,7 @@ impl PermissionApprover for AtlinkDualApprover {
         let local_rx = self.publish_local_pending(&perm_id, &request);
         if let Ok(local_decision) = local_rx.try_recv() {
             self.clear_local_pending(&perm_id);
-            return local_decision;
+            return self.current_answer(local_decision);
         }
 
         let done = Arc::new(AtomicBool::new(false));
@@ -168,7 +188,7 @@ impl PermissionApprover for AtlinkDualApprover {
         self.clear_local_pending(&perm_id);
         let _ = watcher.join();
 
-        resolve_final_decision(local_winner, remote_outcome, cancel)
+        self.current_answer(resolve_final_decision(local_winner, remote_outcome, cancel))
     }
 }
 

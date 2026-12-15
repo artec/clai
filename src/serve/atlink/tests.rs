@@ -658,3 +658,31 @@ fn read_http_request(stream: &mut std::net::TcpStream) -> String {
 
 #[path = "publication_live.rs"]
 mod publication_live;
+
+#[test]
+fn away_is_not_offered_to_hub_when_independent_authority_is_required() {
+    let (storage, root, shared) = build_test_shared("away-local-only", TestBehavior::Success);
+    let (tx, _rx) = mpsc::channel();
+    let mut backend = ClatAtlinkBackend::new(
+        shared.clone(),
+        RemoteLocale::fixed(LocaleContext::new(Locale::Simplified)),
+        tx,
+    );
+    let mut offered = || {
+        backend.initialize(json!({})).unwrap()["agentCapabilities"]["_meta"]
+            [atlink_core::wire::ext::CAP_AWAY]
+            == true
+    };
+    assert!(offered());
+    call_rpc(
+        &shared,
+        "atlink.policy.set",
+        json!({"strictZeroHubTcb":true}),
+    )
+    .unwrap();
+    assert!(!offered());
+    drop(backend);
+    drop(shared);
+    cleanup_tree(&storage);
+    cleanup_tree(&root);
+}

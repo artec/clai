@@ -162,6 +162,16 @@ fn approval_outcome(decision: &PermissionDecision) -> &'static str {
 }
 
 impl PermissionApprover for JournalingApprover {
+    // Wrapping an approver must preserve its live per-invocation ceiling.
+    // This lookup is not a human answer and adds no approval journal event.
+    fn restriction(
+        &self,
+        tool: &crate::ToolDefinition,
+        call: &crate::ToolCall,
+    ) -> crate::PermissionRestriction {
+        self.inner.restriction(tool, call)
+    }
+
     fn decide(
         &self,
         request: PermissionRequest,

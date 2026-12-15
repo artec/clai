@@ -67,7 +67,16 @@ impl ControlHandle for Control {
         params: Value,
     ) -> Result<Value, Error> {
         let deny = (403, "away_denied");
-        if !auth.live() || !away_method(method) {
+        if !auth.live()
+            || !away_method(method)
+            || !self
+                .0
+                .app
+                .lock()
+                .expect("app")
+                .atlink_policy()
+                .is_ok_and(|p| !p.strict_zero_hub_tcb)
+        {
             return Err(deny);
         }
         let scrub = self.scrubber().map_err(|_| deny)?;
