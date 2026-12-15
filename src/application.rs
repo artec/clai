@@ -40,7 +40,7 @@ mod automatic;
 mod automatic_recovery;
 mod briefing;
 mod publication;
-mod remote_attachments;
+pub(crate) mod remote_attachments;
 mod remote_memory;
 mod remote_schedules;
 pub(crate) use automatic::AutomaticRequest;

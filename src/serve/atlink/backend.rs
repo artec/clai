@@ -14,7 +14,7 @@ use atlink_client::{
 };
 use atlink_core::SessionMetadata;
 use atlink_core::wire::ext::{
-    CAP_ACTIVITY_PUBLISH, CAP_AWAY, CAP_BRIEFINGS_FOLLOWUP, CAP_CONNECTORS, CAP_MEMORY,
+    CAP_ACTIVITY_PUBLISH, CAP_ATTACHMENTS, CAP_AWAY, CAP_BRIEFINGS_FOLLOWUP, CAP_CONNECTORS, CAP_MEMORY,
     CAP_SCHEDULES_DRAFT, CAP_SKILLS,
 };
 use atlink_core::wire::{
@@ -208,6 +208,7 @@ impl AgentBackend for ClatAtlinkBackend {
                 "_meta": {
                     CAP_ACTIVITY_PUBLISH: true,
                     CAP_AWAY: away,
+                    CAP_ATTACHMENTS: library,
                     CAP_BRIEFINGS_FOLLOWUP:true,
                     CAP_MEMORY: memory,
                     CAP_SKILLS: skills,
@@ -298,11 +299,17 @@ impl AgentBackend for ClatAtlinkBackend {
         let (bridge_tx, bridge_rx) = mpsc::channel();
         let (completion_tx, completion_rx) = mpsc::channel();
 
+        let input = crate::application::remote_attachments::receive(
+            &shared.app, &params, prompt_text, &delivery_id,
+        );
+        let input = match input {
+            Ok(input) => input,
+            Err(e) => {shared.release_run_claim();return Err(e);}
+        };
         let started = start_clat_run(
             &shared,
             &session_id,
-            &delivery_id,
-            prompt_text,
+            input.message,
             self.locale.clone(),
             bridge_tx,
             self.local_perm_tx.clone(),
@@ -336,8 +343,7 @@ impl AgentBackend for ClatAtlinkBackend {
 fn start_clat_run(
     shared: &Arc<ServeShared>,
     session_id: &str,
-    delivery_id: &str,
-    prompt_text: String,
+    message: PendingMessage,
     locale: RemoteLocale,
     bridge_tx: mpsc::Sender<BridgeEvent>,
     local_perm_tx: mpsc::Sender<LocalPermissionCommand>,
@@ -356,11 +362,6 @@ fn start_clat_run(
         bridge_tx,
         local_perm_tx,
     ));
-    let message = PendingMessage::from_front_end(
-        prompt_text,
-        Some(format!("atlink:{delivery_id}")),
-        Vec::new(),
-    );
     let mut app = shared.app.lock().expect("application lock");
     if app
         .current_session_id()

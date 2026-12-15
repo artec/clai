@@ -3,7 +3,6 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 #[derive(PartialEq, Eq)]
@@ -34,14 +33,9 @@ impl ReceivedFile {
     ) -> std::io::Result<Self> {
         fs::create_dir_all(dir)?;
         let path = dir.join(format!("{:032x}", simple_id(bytes)));
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)?;
+        let mut file = open_private(&path)?;
         file.write_all(bytes)?;
         file.sync_all()?;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
         Ok(Self {
             display_name: display_name.to_string(),
             media_type: media_type.to_string(),
@@ -50,9 +44,22 @@ impl ReceivedFile {
         })
     }
 
+    #[cfg(unix)]
     pub fn mode_is_owner_only(&self) -> std::io::Result<bool> {
+        use std::os::unix::fs::PermissionsExt;
         Ok(fs::metadata(&self.path)?.permissions().mode() & 0o777 == 0o600)
     }
+}
+
+fn open_private(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
 }
 
 impl Drop for ReceivedFile {
@@ -80,6 +87,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let file = ReceivedFile::accept(&dir, "截图.png", "image/png", b"png-bytes").unwrap();
         let path = file.path.clone();
+        #[cfg(unix)]
         assert!(file.mode_is_owner_only().unwrap());
         assert!(path.exists());
         let rendered = format!("{file:?}");

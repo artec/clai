@@ -63,6 +63,7 @@ fn shared_session_streams_live_to_local_sse_and_continues_existing_session() {
     // 1. 先检查 initialize 能力声明（不含任何私密字段，且声明列项目与列会话能力）
     let init = backend.initialize(json!({ "protocolVersion": 1 })).unwrap();
     assert_eq!(init["agentInfo"]["name"], "clat");
+    assert_eq!(init["agentCapabilities"]["_meta"]["cn.at/attachments"], true);
     assert_eq!(init["agentCapabilities"]["loadSession"], true);
     assert_eq!(
         init["agentCapabilities"]["_meta"][atlink_core::wire::CAP_PROJECTS_LIST],
