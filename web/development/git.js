@@ -23,6 +23,7 @@ function installDevelopmentGit(){
     viewAction('settings','settings',()=>devText('git_settings'),()=>openSettings('git'),true),
     ...[['fetch','cloud-download'],['pull','download'],['push','upload']].map(([key,icon])=>viewAction(key,icon,()=>devText(key),()=>actions.start(key),false,()=>!seat().operation)),
     viewAction('backups','restore',()=>devText('restore'),()=>backups(),false),
+    viewAction('worktrees','branch',()=>CLATI18n.msg('worktree.title'),()=>openGitWorktrees(call,seat),false),
   ]});
   node.addEventListener('clat:git-selection',()=>{if(seat().snapshot)renderChanges();});
   ui.generate.onclick=()=>void actions.start('generate');ui.commit.onclick=()=>void actions.start(gitPrimaryAction(seat().snapshot).action);ui.cancel.onclick=()=>actions.cancel();
@@ -61,6 +62,14 @@ function installDevelopmentGit(){
   node.addEventListener('clat:tool-enter',()=>{active=true;void refresh();if(devAvailable()&&seat().pending)void actions.reconcile();});node.addEventListener('clat:tool-leave',()=>{active=false;epoch++;tabs.leave();graph?.invalidate();closeGitFileMenu?.();for(const menu of ui.head.querySelectorAll('details'))menu.open=false;});window.addEventListener('focus',()=>{if(active&&!seat().operation)void refresh();});CLATI18n.onChange(()=>tabs.localize());
   window.addEventListener('clat:workbench-updated',()=>{if(active)void refresh();});
   return {node,refresh,start:actions.start,openFile,get snapshot(){return seat().snapshot;},get busy(){return Boolean(seat().operation);},open:()=>openWorkbenchTool(node)};
+}
+function openGitWorktrees(call, seat) {
+  const project = state.workbench?.project?.root || '';
+  const path = seat().path || '';
+  return openWorktreeDialog({
+    call: (method, value) => call(method, value),
+    root: path ? worktreeDestination(project, path) : project,
+  });
 }
 function gitRepositoryName(row){
   return row?.path||state.workbench?.project?.root?.split(/[\\/]/).filter(Boolean).pop()||'';

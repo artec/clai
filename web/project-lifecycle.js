@@ -104,6 +104,7 @@ function projectLifecycle() {
       if(pageIsOpen(dom['settings-dialog'])&&currentSettingsCategory==='projects')renderWorkspaceDirectory(context.organization.rows());
       window.dispatchEvent(new Event('clat:projects-updated'));
     },
+    openWorktrees: options => openWorktreeDialog(options || {}),
     openTerminal: id => developmentTerminal.selectById(id),
     createTerminal: (directory,shell) => developmentTerminal.create(directory,shell),
     route:()=>dom.app.dataset.page||workbenchShell?.tools?.location()||'workbench',

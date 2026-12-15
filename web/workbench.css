@@ -1419,3 +1419,13 @@ html[data-scrollbars="custom"] .inspector-scroll::-webkit-scrollbar-track { marg
   padding: 2px 7px;
   font-size: inherit;
 }
+
+.worktree-panel { display: flex; flex-direction: column; gap: 12px; min-width: min(440px, 78vw); }
+.worktree-body { display: flex; flex-direction: column; gap: 10px; max-height: min(60vh, 520px); overflow: auto; }
+.worktree-form, .worktree-list, .worktree-actions { display: flex; flex-direction: column; gap: 8px; }
+.worktree-actions { flex-direction: row; flex-wrap: wrap; }
+.worktree-row { display: flex; align-items: center; gap: 8px; }
+.worktree-row p { margin: 0; min-width: 0; flex: 1; }
+.worktree-row small, .worktree-field span { display: block; }
+.worktree-field input, .worktree-files { width: 100%; }
+.worktree-files { white-space: pre-wrap; margin: 0; }

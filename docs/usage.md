@@ -400,6 +400,11 @@ the foreground silences the Host's completion sounds.
 
 Use `/worktree`, the command palette, or **W** in the **F6 → Git** tab to
 list linked Git worktrees and switch to another project in the same terminal.
+In the PWA and Desktop, the current project's menu in the conversation sidebar
+opens the same list. A session's menu continues that conversation in a new
+worktree. The Git page opens this same panel, including the choice to carry
+uncommitted files. Opening a worktree switches projects through the existing
+project list and leaves the previous project running.
 Use **Alt+N** to create one. The default branch is `clat/<name>` and the default
 destination is a sibling directory named `<repo>-worktrees/<name>`. Choose a
 base ref, existing branch, or destination in the form. Creation starts clean.
@@ -4392,7 +4397,8 @@ The status-bar language selector changes highlighting only. Editors and Git diff
 share the format registry and theme, with no downloaded fonts or runtime CDN.
 
 Git separates working changes from staged changes and provides comparison, stage/unstage,
-discard/recovery, commits, branches, history and fetch/pull/push. A commit includes only
+discard/recovery, commits, branches, history and fetch/pull/push. Its Worktrees
+action opens the same panel as the conversation sidebar. A commit includes only
 the approved staged snapshot. Type a message to use it unchanged, or leave it empty and
 click Commit to generate a description and commit automatically. Generate Message fills
 the field without committing. The message-language selector and Settings → Workspace → Git share

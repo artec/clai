@@ -230,6 +230,11 @@ const ASSETS: &[(&str, &[u8], &str)] = &[
         "application/javascript",
     ),
     (
+        "/development-git-worktrees.js",
+        include_bytes!("../../web/development/git-worktrees.js"),
+        "application/javascript",
+    ),
+    (
         "/development-git.js",
         include_bytes!("../../web/development/git.js"),
         "application/javascript",
@@ -613,6 +618,7 @@ const PROJECT_MODULES: &[&str] = &[
     "/development-git-graph.js",
     "/development-git-tabs.js",
     "/development-git-actions.js",
+    "/development-git-worktrees.js",
     "/development-git.js",
     "/development-terminal-view.js",
     "/development-terminal.js",

@@ -682,7 +682,8 @@ operation's displayed result.
 
 Files and Git reuse the shared project list/detail work area; Terminal has its own
 left-navigation page. They use the same Rust client ports as the browser, with no
-Desktop-only save/Git/process implementation. Project editor state survives conversation
+Desktop-only save/Git/process implementation. Worktrees use that same panel and
+the conversation project and session menus. Project editor state survives conversation
 switches. Unsaved text can be quoted as an explicitly unsaved snapshot without saving
 the file. A Markdown file's action menu opens a rendered preview of the current editor
 contents, including unsaved changes. Local Markdown file links in conversation replies

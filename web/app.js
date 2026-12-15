@@ -3414,6 +3414,7 @@ function openSessionMenu(session, x, y, source) {
   CLATI18n.attribute(menu,'aria-label',()=>CLATI18n.msg("web.session_actions", {}, "Session actions"));
   const actions = [
     ['chat', 'web.open_session', () => switchSession(session.id), state.switching || state.compactionActive],
+    ['branch', 'worktree.continue_here', () => openWorktreeDialog({ preset: 'create', fork: true, sessionId: session.id }), state.switching || state.compactionActive],
     ['tool', 'web.rename_session', () => dom['session-title'].click(), session.id !== state.sessionId || state.switching || state.compactionActive],
     ['copy', 'web.copy_session_id', () => navigator.clipboard.writeText(session.id), false],
     [session.archived ? 'restore' : 'archive', session.archived ? 'web.restore_archived_session' : 'web.archive_session', () => organizeSession(session, { archived: !session.archived }), state.switching || state.compactionActive],

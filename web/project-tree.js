@@ -51,6 +51,13 @@
       const value = { tree, error, groups: new Map(), list: panel.querySelector('#session-list'), empty: panel.querySelector('#session-empty') };
       this.contexts.set(context, value); return value;
     }
+    worktreeMenu(row) {
+      return () => {
+        const active = this.host.active;
+        if (!row.route_id || row.route_id !== active?.route || typeof active.view?.openWorktrees !== 'function') return [];
+        return [[() => CLATI18n.msg('worktree.title'), 'branch', () => active.view.openWorktrees()]];
+      };
+    }
     failure(error) {
       const target = this.seat(this.host.active).error;
       CLATI18n.bind(target, 'textContent', () => error.message);
@@ -113,7 +120,8 @@
       more.dataset.action = 'more-project-sessions'; CLATI18n.bind(more, 'textContent', showMore);
       const retry = button('project-sessions-retry', () => text('retry_project'), () => { void this.load(row, true); });
       CLATI18n.bind(retry, 'textContent', () => text('retry_project'));
-      const organization=this.host.organization.menuButton(row);this.host.organization.bind(header,row,organization);
+      const worktrees=this.worktreeMenu(row);
+      const organization=this.host.organization.menuButton(row,worktrees);this.host.organization.bind(header,row,organization,worktrees);
       const unpin = node('button', 'icon-button project-unpin'); unpin.type = 'button';
       unpin.dataset.action = 'unpin-project';
       for (const attr of ['aria-label', 'title']) CLATI18n.attribute(unpin, attr, () => CLATI18n.msg('project_org.unpin'));
