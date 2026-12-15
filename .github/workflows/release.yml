@@ -40,6 +40,9 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.cli) }}
     steps:
       - uses: actions/checkout@v5
+      - name: Checkout sibling atlink
+        shell: bash
+        run: bash scripts/checkout-atlink.sh
 
       # 发布身份守卫（2026-09-21 v1.4.1 事故）：tag 与 workspace 版本
       # 不一致即拒绝出产物。说谎的发布（tag 1.4.1 / 二进制自报 1.4.0）

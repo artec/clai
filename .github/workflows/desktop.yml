@@ -78,6 +78,9 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v5
+      - name: Checkout sibling atlink
+        shell: bash
+        run: bash scripts/checkout-atlink.sh
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt

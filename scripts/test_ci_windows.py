@@ -25,6 +25,11 @@ class LinuxGateBudgetTests(unittest.TestCase):
         self.assertGreaterEqual(minutes, 30, "the full cold-build sequence exceeded 15 minutes")
         self.assertLessEqual(minutes, 45, "the complete gate must remain time bounded")
         self.assertIn("run: scripts/gates.sh --ci", step)
+        linux = workflow.split("\n  windows:\n", 1)[0]
+        windows = workflow.split("\n  windows:\n", 1)[1].split("\n  plugin-performance:\n", 1)[0]
+        performance = workflow.split("\n  plugin-performance:\n", 1)[1]
+        for section in (linux, windows, performance):
+            self.assertIn("bash scripts/checkout-atlink.sh", section)
 
 
 if __name__ == "__main__":

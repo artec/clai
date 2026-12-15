@@ -337,6 +337,12 @@ when both `CLAT_ACP_DSH_FIXTURE` and `CLAT_ACP_DSH_BUN` are unset. Set these to
 the fixture script and Bun executable, respectively, to include it. If either
 variable is set, the probe runs and reports an incomplete or invalid setup.
 The regular ACP tests use the in-tree stdio fixture and still run in CI.
+`clat-core` links the sibling checkout `../atlink`. GitHub runners only clone
+this repository, so every job that compiles Rust first runs
+`scripts/checkout-atlink.sh`. That script places the commit in `atlink.rev`
+at the sibling path. The local Linux box instead mounts the working tree
+already next to this repository. Bump `atlink.rev` when the protocol
+dependency changes.
 The same gate skips `away_live_hub`, `memory_live_hub`, `publication_live_hub`
 and `publication_periods_hub` unless both `CLAT_TEST_HUB` and `CLAT_TEST_FINISH`
 are set. Those tests talk to a paired ailiao Hub and are not part of the
