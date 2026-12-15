@@ -343,8 +343,9 @@ this repository, so every job that compiles Rust first runs
 at the sibling path. The local Linux box instead mounts the working tree
 already next to this repository. Bump `atlink.rev` when the protocol
 dependency changes.
-The same gate skips `away_live_hub`, `memory_live_hub`, `publication_live_hub`
-and `publication_periods_hub` unless both `CLAT_TEST_HUB` and `CLAT_TEST_FINISH`
+The same gate skips `attachment_live_hub`, `away_live_hub`, `memory_live_hub`,
+`publication_live_hub` and `publication_periods_hub` unless both `CLAT_TEST_HUB`
+and `CLAT_TEST_FINISH`
 are set. Those tests talk to a paired ailiao Hub and are not part of the
 default Linux box.
 

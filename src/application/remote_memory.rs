@@ -406,11 +406,14 @@ mod tests {
         ledger.commit_lease_epoch(7).unwrap();
 
         let mut mapper = VirtualPathMapper::new(HostOs::Posix, Some("/Users/tester")).unwrap();
+        // The scrubber in this test is a POSIX map so `/Users/tester` is
+        // redacted on every CI host. Real temp directories are Windows paths
+        // and cannot be registered on that map.
         mapper
-            .register_project_with_name("proj_a", &root_a.to_string_lossy(), Some("ProjA".into()))
+            .register_project_with_name("proj_a", "/Users/tester/proj-a", Some("ProjA".into()))
             .unwrap();
         mapper
-            .register_project_with_name("proj_b", &root_b.to_string_lossy(), Some("ProjB".into()))
+            .register_project_with_name("proj_b", "/Users/tester/proj-b", Some("ProjB".into()))
             .unwrap();
         let scrub = OutboundScrubber::new(DetailLevel::Summary, mapper);
         (storage, root_a, root_b, app_a, other_mem, scrub)

@@ -175,6 +175,7 @@ gated_tests() {
     if [[ -z "${CLAT_TEST_HUB+x}" || -z "${CLAT_TEST_FINISH+x}" ]]; then
         echo "Skipping ATLink live Hub fixtures (CLAT_TEST_HUB and CLAT_TEST_FINISH are unset)."
         filters+=(
+            --skip attachment_live_hub
             --skip away_live_hub
             --skip memory_live_hub
             --skip publication_periods_hub
