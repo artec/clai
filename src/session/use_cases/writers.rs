@@ -8,7 +8,14 @@ impl SessionService {
         &self,
         key: &SessionKey,
     ) -> Result<(Arc<Self>, SessionView), SessionError> {
-        let target = Arc::new(Self {
+        let target = self.detached_selection();
+        let staged = target.stage_resume(key)?;
+        let armed = target.arm_session_windowed(staged)?;
+        let view = target.install_armed(armed);
+        Ok((target, view))
+    }
+    fn detached_selection(&self) -> Arc<Self> {
+        Arc::new(Self {
             background_lane: self.background_lane.clone(),
             writers: self.writers.clone(),
             backend: self.backend.clone(),
@@ -23,11 +30,13 @@ impl SessionService {
             fail_next_admission_owner_scan: false.into(),
             #[cfg(test)]
             fail_next_quiesce: false.into(),
-        });
-        let staged = target.stage_resume(key)?;
-        let armed = target.arm_session_windowed(staged)?;
-        let view = target.install_armed(armed);
-        Ok((target, view))
+        })
+    }
+    pub(crate) fn create_detached(&self, key: &SessionKey) -> Result<(), SessionError> {
+        let target = self.detached_selection();
+        target.new_session_with_id(&key.project, key.id.clone())?;
+        target.record_permission_mode(crate::permission::PermissionMode::ReadOnly)?;
+        target.quiesce_active()
     }
     pub(super) fn release_writer(&self, active: Arc<ActiveSession>) -> Result<(), SessionError> {
         // All acquisitions and last releases share this lock. A weak entry

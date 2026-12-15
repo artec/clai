@@ -172,7 +172,10 @@ impl TrustedProjectApplication {
         let handle = self.start_target_run(super::target_run::TargetRunRequest {
             session: SessionId::new(current.scope.session.clone()),
             message: crate::message::PendingMessage::from_front_end(
-                current.spec.instruction.clone(),
+                claim.delivery.report_window.as_ref().map_or_else(
+                    || current.spec.instruction.clone(),
+                    |w| w.report_instruction(&current.spec.instruction),
+                ),
                 Some(format!("auto-{}", claim.delivery.id)),
                 vec![],
             ),
@@ -219,7 +222,18 @@ impl TrustedProjectApplication {
         paid: u32,
         seconds: u64,
     ) -> Result<(), ApplicationError> {
-        let phase = match result {
+        self.settle_automatic_with(claim, result, meter, paid, seconds, None)
+    }
+    pub(crate) fn settle_automatic_with(
+        &self,
+        claim: &Claim,
+        result: &ApplicationRunResult,
+        meter: u64,
+        paid: u32,
+        seconds: u64,
+        scrub: Option<&atlink_core::OutboundScrubber>,
+    ) -> Result<(), ApplicationError> {
+        let mut phase = match result {
             Ok(done) if done.cancelled => DeliveryPhase::Cancelled,
             Ok(_) => DeliveryPhase::Completed,
             Err(_) => DeliveryPhase::Failed,
@@ -244,14 +258,27 @@ impl TrustedProjectApplication {
             seconds,
         });
         let diagnostic = result.as_ref().err().map(|f| f.error.clone());
+        let mut proof = None;
+        if phase == DeliveryPhase::Completed {
+            let capture = self.requires_publication_body(&claim.delivery.id)?;
+            if capture || claim.delivery.report_window.is_some() {
+                let (terminal, text) = self.automatic_terminal(&claim.delivery, capture)?;
+                if claim.delivery.report_window.is_some() {
+                    phase = terminal.unwrap_or(DeliveryPhase::Failed);
+                }
+                proof = text
+                    .zip(scrub)
+                    .map(|(raw, scrub)| crate::scheduler::publication::Proof { raw, scrub });
+            }
+        }
         self.scheduler_service()?
-            .settle(
+            .settle_proven(
                 &self.schedule_project(),
                 &claim.delivery.id,
                 phase,
                 actual,
                 diagnostic,
-                crate::scheduler::now_ms(),
+                (crate::scheduler::now_ms(), proof),
             )
             .map_err(schedule_error)?;
         Ok(())

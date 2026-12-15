@@ -320,7 +320,6 @@ dependencies = [
 [[package]]
 name = "atlink-client"
 version = "0.1.0"
-source = "git+https://github.com/artec/atlink.git?tag=v0.4.2#7ff50e437291835486c8471c10a5330c8531529a"
 dependencies = [
  "atlink-core",
  "base64 0.22.1",
@@ -338,7 +337,6 @@ dependencies = [
 [[package]]
 name = "atlink-core"
 version = "0.1.0"
-source = "git+https://github.com/artec/atlink.git?tag=v0.4.2#7ff50e437291835486c8471c10a5330c8531529a"
 dependencies = [
  "base64 0.22.1",
  "ring",

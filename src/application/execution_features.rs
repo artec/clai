@@ -43,15 +43,9 @@ impl TrustedProjectApplication {
         let Some(scheduler) = &self.scheduler else {
             return Ok(false);
         };
-        match session {
-            Some(session) => scheduler
-                .has_session_rules(&self.schedule_project(), session)
-                .map_err(super::schedules::schedule_error),
-            None => scheduler
-                .list(&self.schedule_project())
-                .map(|v| !v.is_empty())
-                .map_err(super::schedules::schedule_error),
-        }
+        scheduler
+            .has_schedule_rules(&self.schedule_project(), session)
+            .map_err(super::schedules::schedule_error)
     }
     pub(super) fn require_jobs(
         &self,

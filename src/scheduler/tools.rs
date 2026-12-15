@@ -86,6 +86,7 @@ impl ScheduleTool {
         };
         let (config, _) = model::load(self.scope.config.as_ref(), draft.model_profile.as_deref())?;
         let spec = WorkSpec {
+            previous_day: false,
             title: None,
             notification: None,
             instruction: draft.instruction,

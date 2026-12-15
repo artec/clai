@@ -5,6 +5,8 @@ mod manual;
 pub(crate) mod model;
 mod owner;
 pub(crate) mod plugin;
+pub(crate) mod publication;
+pub(crate) mod remote;
 mod schema;
 mod state;
 mod store;

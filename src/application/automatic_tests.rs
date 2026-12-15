@@ -31,6 +31,25 @@ pub(in crate::application) fn authorize(
     rule: &crate::scheduler::Rule,
 ) -> crate::scheduler::Rule {
     let review = app.schedule_review(&rule.id, rule.revision).unwrap();
+    // Historical fixtures model waking up after an already-authorized deadline.
+    if let Trigger::Time {
+        rule: TimeRule::At { at_ms },
+    } = rule.spec.trigger
+        && at_ms <= crate::scheduler::now_ms()
+    {
+        return app
+            .scheduler_service()
+            .unwrap()
+            .confirm(
+                &rule.scope.project,
+                &rule.id,
+                rule.revision,
+                &review.nonce,
+                &review.digest,
+                at_ms - 1,
+            )
+            .unwrap();
+    }
     app.schedule_confirm(&rule.id, rule.revision, &review.nonce, &review.digest)
         .unwrap()
 }
@@ -468,3 +487,6 @@ fn automatic_paused_or_deleted_reservation_releases_busy_without_executing() {
     crate::test_support::cleanup_tree(&storage);
     crate::test_support::cleanup_tree(&root);
 }
+
+#[path = "publication_tests.rs"]
+mod publication_tests;

@@ -34,6 +34,8 @@ impl ServeShared {
             .spawn(move || {
                 let mut running = None;
                 let mut last_error = String::new();
+                let mut next_sync = Instant::now();
+                let mut last_sync_error = String::new();
                 loop {
                     let Some(shared) = weak.upgrade() else {
                         return;
@@ -50,6 +52,17 @@ impl ServeShared {
                     } else {
                         last_error.clear();
                     }
+                    if Instant::now() >= next_sync {
+                        match super::schedules::sync_publications(&shared) {
+                            Err(e) if last_sync_error != e.to_string() => {
+                                last_sync_error = e.to_string();
+                                shared.automatic_notice("error", None, Some(e.presentation()));
+                            }
+                            Ok(()) => last_sync_error.clear(),
+                            _ => {}
+                        }
+                        next_sync = Instant::now() + Duration::from_secs(3);
+                    }
                     drop(shared);
                     std::thread::park_timeout(Duration::from_millis(500));
                 }
@@ -64,6 +77,30 @@ impl ServeShared {
             .active_run
             .as_ref()
             .is_some_and(|r| r.automatic)
+    }
+    pub(super) fn publication_action(
+        &self,
+        id: &str,
+        resolution: Option<atlink_core::wire::ext::ActionResolution>,
+    ) {
+        let delivery = self
+            .inner
+            .lock()
+            .expect("serve inner lock")
+            .active_run
+            .as_ref()
+            .filter(|r| r.automatic)
+            .and_then(|r| r.rpc_id.strip_prefix("auto-"))
+            .map(str::to_owned);
+        let Some(delivery) = delivery else { return };
+        let result = self
+            .app
+            .lock()
+            .expect("application lock")
+            .publication_action(&delivery, id, resolution);
+        if let Err(e) = result {
+            self.automatic_notice("error", None, Some(e.presentation()))
+        }
     }
     pub(super) fn scope_interaction(&self, mut ctl: serde_json::Value) -> serde_json::Value {
         if let Some(run) = self
@@ -143,14 +180,15 @@ fn tick(
     Ok(())
 }
 fn start(shared: &Arc<ServeShared>) -> Result<Option<Running>, crate::ApplicationError> {
+    let scrub = settlement_scrubber(shared);
     let mut app = shared.app.lock().expect("application lock");
-    app.recover_automatic()?;
+    app.recover_automatic_with(scrub.as_ref())?;
     let Some(claim) = app.automatic_candidate(super::state::now_ms())? else {
         return Ok(None);
     };
     // rpc_mutations excludes human admission/takeover while the Application
     // reconciles and reserves real work. Empty/future-only polls have no Run.
-    let rpc = format!("auto-{}", uuid::Uuid::new_v4());
+    let rpc = format!("auto-{}", claim.delivery.id);
     if !shared.try_claim_run(&rpc, super::state::now_ms()) {
         return Ok(None); // The durable reservation remains pending, not replayed.
     }
@@ -207,21 +245,37 @@ fn start(shared: &Arc<ServeShared>) -> Result<Option<Running>, crate::Applicatio
         }
     }
 }
+// Workspace enumeration can take other application locks. Resolve the
+// outbound mapper before acquiring the application lock for settlement.
+fn settlement_scrubber(shared: &ServeShared) -> Option<atlink_core::OutboundScrubber> {
+    let needed = shared
+        .app
+        .lock()
+        .expect("application lock")
+        .has_reserved_body();
+    if needed {
+        super::schedules::scrubber(shared).ok()
+    } else {
+        None
+    }
+}
 fn finish(
     shared: &Arc<ServeShared>,
     active: Running,
     result: ApplicationRunResult,
 ) -> Result<(), crate::ApplicationError> {
+    let scrub = settlement_scrubber(shared);
     let settlement = shared
         .app
         .lock()
         .expect("application lock")
-        .settle_automatic(
+        .settle_automatic_with(
             &active.claim,
             &result,
             active.meter.load(Ordering::Acquire),
             active.web.used(),
             active.started.elapsed().as_secs().saturating_add(1),
+            scrub.as_ref(),
         );
     let _ = active.handle.join();
     // Terminal control commit precedes notice and slot release, even on failure.

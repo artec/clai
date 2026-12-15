@@ -69,7 +69,20 @@ impl PermissionRequest {
 pub type BoxedAskFn =
     Box<dyn Fn(PermissionRequest, &crate::model::CancelToken) -> PermissionDecision + Send + Sync>;
 
+/// An invocation-specific ceiling. It cannot turn a denial into a grant.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PermissionRestriction {
+    Standard,
+    Confirm,
+    OnlyIfAllowed,
+    Deny,
+}
+
 pub trait PermissionApprover: Send + Sync {
+    fn restriction(&self, _tool: &ToolDefinition, _call: &ToolCall) -> PermissionRestriction {
+        PermissionRestriction::Standard
+    }
+
     /// W1-17/A1：`cancel` 是本次 run 的取消令牌——实现必须能在等待人
     /// 答复期间响应它（对齐 `UserAsker::ask` 的形态）：run 取消后，滞留
     /// 的审批等待有界返回（语义 = Deny），不许挂到人答。

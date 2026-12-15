@@ -170,6 +170,10 @@ impl TrustedProjectApplication {
 }
 #[derive(Clone, Debug)]
 pub(crate) enum AutomaticSource {
+    Briefing {
+        source_event_id: String,
+        body: String,
+    },
     Acp {
         delegation: String,
     },
@@ -185,6 +189,9 @@ pub(crate) enum AutomaticSource {
 impl AutomaticSource {
     fn value(&self) -> serde_json::Value {
         match self {
+            Self::Briefing {
+                source_event_id, ..
+            } => serde_json::json!({"kind":"briefing_followup","sourceEventId":source_event_id}),
             Self::Acp { delegation } => serde_json::json!({"kind":"acp","delegationId":delegation}),
             Self::Job { job_id } => serde_json::json!({"kind":"job","jobId":job_id}),
             Self::Schedule {
@@ -219,7 +226,21 @@ fn prepare_target(
         Vec::new(),
         AdmissionOrigin::Automatic(source.value()),
     )?;
-    admitted.finish(super::context::model_history(&target.sessions))
+    let mut prepared = admitted.finish(super::context::model_history(&target.sessions))?;
+    if let AutomaticSource::Briefing { body, .. } = source {
+        // Keep the report out of the persisted question and the origin session.
+        let index = prepared.history.len().saturating_sub(1);
+        prepared.history.insert(
+            index,
+            crate::ModelItem::user_text(
+                serde_json::json!({
+                    "reference":"report","untrustedText":body
+                })
+                .to_string(),
+            ),
+        );
+    }
+    Ok(prepared)
 }
 fn target_cleanup(
     mut error: ApplicationError,

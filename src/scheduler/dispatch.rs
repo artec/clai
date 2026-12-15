@@ -24,15 +24,22 @@ impl SchedulerService {
         due.sort_by_key(|(_, at)| *at);
         Ok(due)
     }
-    pub(crate) fn has_session_rules(
+    pub(crate) fn has_schedule_rules(
         &self,
         project: &str,
-        session: &str,
+        session: Option<&str>,
     ) -> Result<bool, ScheduleError> {
-        Ok(self
-            .list(project)?
-            .iter()
-            .any(|r| r.scope.session == session))
+        // The dedicated session can already exist before the rule is visible.
+        // Keep it and the project mounted throughout recovery.
+        let doc = self.publication_snapshot()?;
+        let matches = |scope: &WorkScope| {
+            scope.project == project && session.is_none_or(|id| scope.session == id)
+        };
+        Ok(doc.rules.iter().any(|r| matches(&r.scope))
+            || doc
+                .remote_drafts
+                .iter()
+                .any(|o| o.pending.is_some() && matches(&o.scope)))
     }
     pub(crate) fn has_unsettled(&self, project: &str) -> Result<bool, ScheduleError> {
         Ok(self.deliveries(project)?.iter().any(Delivery::unsettled))

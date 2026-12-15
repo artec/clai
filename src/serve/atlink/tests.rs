@@ -13,19 +13,16 @@ use super::bind_flow::{WebBindPhase, WebBindSession, WebBindStartConfig};
 use super::link::{AtlinkProbe, handle_runner_exit};
 use super::rpc;
 use crate::i18n::{Locale, LocaleContext};
+use crate::im::atlink::seed_bound_identity;
 use crate::test_support::{
     TestBehavior, TestProviderPlugin, cleanup_tree, configure_test_model, roots,
 };
 use crate::{BootstrapApplication, Project};
-use atlink_client::{
-    AgentBackend, BoundIdentity, ClientError, LocalLedger, LocalPermissionCommand, TurnStreamEvent,
-};
+use atlink_client::{AgentBackend, ClientError, LocalPermissionCommand, TurnStreamEvent};
 use atlink_core::{
     AssuranceLevel, Ed25519KeyPair, ErrorDisposition, LocalDecisionSource, PermissionOptionKind,
-    RedactedSecret, TrustedKeyRing, TrustedOwnerKey, crypto::sign_bind_confirm,
+    crypto::sign_bind_confirm,
 };
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use serde_json::{Map, Value, json};
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -46,31 +43,6 @@ fn build_test_shared(tag: &str, behavior: TestBehavior) -> (PathBuf, PathBuf, Ar
     configure_test_model(&app);
     let shared = Arc::new(ServeShared::new(Arc::new(Mutex::new(app)), "tok".into(), 0));
     (storage, project_root, shared)
-}
-
-fn seed_bound_identity(state_dir: &std::path::Path, hub_url: &str) -> BoundIdentity {
-    let (pkcs8, _) = Ed25519KeyPair::generate().unwrap();
-    let (_, owner_kp) = Ed25519KeyPair::generate().unwrap();
-    let anchor = TrustedOwnerKey {
-        key_id: owner_kp.public_key().default_key_id(),
-        public_key: owner_kp.public_key(),
-        assurance_level: AssuranceLevel::Aal1HubHosted,
-    };
-    let identity = BoundIdentity {
-        hub_url: hub_url.to_owned(),
-        discovery_url: format!("{hub_url}/link/v0/endpoint"),
-        agent_id: "ag_test_clat".to_owned(),
-        agent_token: Some(RedactedSecret::new("secret_agent_token_never_leak")),
-        ledger_id: "led_test_clat".to_owned(),
-        instance_id: "inst_test_clat".to_owned(),
-        host_signing_pkcs8_base64: RedactedSecret::new(
-            BASE64_STANDARD.encode(pkcs8.expose_bytes()),
-        ),
-        keyring: TrustedKeyRing::with_anchor(anchor),
-    };
-    identity.save_to_dir(state_dir).unwrap();
-    let _ = LocalLedger::open(state_dir, "led_test_clat").unwrap();
-    identity
 }
 
 fn call_rpc(shared: &Arc<ServeShared>, method: &str, params: Value) -> Result<Value, String> {
@@ -683,3 +655,6 @@ fn read_http_request(stream: &mut std::net::TcpStream) -> String {
     }
     String::from_utf8_lossy(&raw).into_owned()
 }
+
+#[path = "publication_live.rs"]
+mod publication_live;

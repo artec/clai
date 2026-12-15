@@ -73,6 +73,9 @@ impl PermissionApprover for ServeApprover {
             });
         }
 
+        if self.external.is_none() {
+            self.shared.publication_action(&rpc_id, None)
+        }
         let deadline = Instant::now() + APPROVAL_TIMEOUT;
         let decision = wait_for_decision(&self.shared, &rpc_id, &decision_rx, cancel, deadline);
         {
@@ -84,6 +87,16 @@ impl PermissionApprover for ServeApprover {
                     "kind":"approval_resolved", "payload":{"rpc_id":rpc_id}
                 })),
             });
+        }
+        if self.external.is_none() {
+            use atlink_core::wire::ext::ActionResolution as R;
+            let resolution = match &decision {
+                PermissionDecision::Allow => R::Approved,
+                _ if cancel.is_cancelled() => R::Cancelled,
+                _ if Instant::now() >= deadline => R::TimedOut,
+                _ => R::Denied,
+            };
+            self.shared.publication_action(&rpc_id, Some(resolution));
         }
         decision
     }

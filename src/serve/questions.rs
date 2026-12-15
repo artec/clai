@@ -109,23 +109,46 @@ impl UserAsker for ServeAsker {
             shared.publish_notification("question", Some(&id));
             shared.broadcast(frame);
         }
-        loop {
-            match receiver.recv_timeout(Duration::from_millis(50)) {
-                Ok(answer) => return answer,
-                Err(mpsc::RecvTimeoutError::Disconnected) => return AskAnswer::Declined,
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
+        if self.1.is_none() {
+            shared.publication_action(&id, None)
+        }
+        let answer = wait_for_answer(&shared, &id, receiver, cancel, deadline);
+        if self.1.is_none() {
+            use atlink_core::wire::ext::ActionResolution as R;
+            let resolution = match &answer {
+                AskAnswer::Declined if cancel.is_cancelled() => R::Cancelled,
+                AskAnswer::Declined if Instant::now() >= deadline => R::TimedOut,
+                AskAnswer::Declined => R::Denied,
+                _ => R::Approved,
+            };
+            shared.publication_action(&id, Some(resolution));
+        }
+        answer
+    }
+}
+fn wait_for_answer(
+    shared: &ServeShared,
+    id: &str,
+    receiver: mpsc::Receiver<AskAnswer>,
+    cancel: &CancelToken,
+    deadline: Instant,
+) -> AskAnswer {
+    loop {
+        match receiver.recv_timeout(Duration::from_millis(50)) {
+            Ok(answer) => break answer,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break AskAnswer::Declined,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if cancel.is_cancelled()
+            || (shared.subscriber_count() == 0 && !shared.is_automatic_run())
+            || Instant::now() >= deadline
+        {
+            let mut pending = shared.questions.0.lock().expect("questions lock");
+            if pending.remove(id).is_some() {
+                shared.broadcast(notice("question_resolved", json!({"rpc_id":id})));
             }
-            if cancel.is_cancelled()
-                || (shared.subscriber_count() == 0 && !shared.is_automatic_run())
-                || Instant::now() >= deadline
-            {
-                let mut pending = shared.questions.0.lock().expect("questions lock");
-                if pending.remove(&id).is_some() {
-                    shared.broadcast(notice("question_resolved", json!({"rpc_id":id})));
-                }
-                // A response may have won the table lock before cancellation.
-                return receiver.try_recv().unwrap_or(AskAnswer::Declined);
-            }
+            // A response may have won the table lock before cancellation.
+            break receiver.try_recv().unwrap_or(AskAnswer::Declined);
         }
     }
 }

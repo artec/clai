@@ -121,3 +121,53 @@ Sessions with rules require explicit removal of those rules before archival.
 Local coverage uses fake models, isolated storage, real temporary child processes,
 loopback Hosts and pure simulated-time calculations. It does not establish paid
 provider, native Windows, or native desktop notification acceptance.
+
+## Sharing scheduled reports with your account
+
+Scheduled results stay on this computer by default. After connecting ATLink to
+a compatible Hub, use the local terminal to choose one confirmed time-based
+task. Check the masked account, Hub, device, project and task version before
+confirming. The Host remembers the verified recipient for offline use.
+
+```sh
+clat schedule publish <id>
+clat schedule publish <id> --mode with-body
+clat schedule publish <id> --mode with-body --allow-followup
+clat schedule unpublish <id>
+```
+
+The default `--mode status-only` shares task and project labels, timing and
+status. It never derives a summary from the assistant's reply. Choose
+`with-body` only when the text is suitable for that account. Reports are
+retained for 30 days on the Hub. A long report shows its first 64 KiB at a
+UTF-8 boundary. The optional follow-up grant is separate and requires support
+on both ends.
+
+Only executions reserved after confirmation are eligible. Sharing leaves the
+execution grant, usage, limits and next trigger unchanged. Pausing preserves
+existing reports. Editing or deleting the rule stops sharing. Unpublishing
+stops queued reports locally and requests removal on the Hub when connected.
+To revoke while your computer is offline, stop receiving the task on your
+phone. If a pending grant becomes stale, confirm again on the computer.
+
+### Drafts from a paired device
+
+See [ATLink schedule management](atlink.md#schedules-on-a-desktop-or-headless-computer)
+for review and activation from a terminal. Before confirmation, a one-time
+deadline must still be in the future. The previous-day template anchors
+the report at the scheduled date in the selected IANA zone. It spans the
+previous local midnight up to, but excluding, that date's midnight. The
+report keeps the date range even when the computer wakes later. Timestamps
+in the instruction include the corresponding UTC bounds.
+
+The template reads Git commit times across local branches in the project's
+`.git` directory. It does not fetch remote branches. The command goes through
+the usual tool permissions. A successful read can yield an empty report.
+A missing, denied, failed or truncated read cannot count as a successful
+report, even if the model says there were no commits.
+
+The phone can delete only its own never-confirmed drafts. Repeated creation
+with the same request and content resumes the same reservation. If recovery
+finds unrelated content in the dedicated session, it preserves both records
+and reports the conflict. Remote drafts and tasks together are limited to
+16 of the Host's 64 slots and five per project, including exhausted tasks.

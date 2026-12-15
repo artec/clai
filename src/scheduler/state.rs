@@ -52,6 +52,8 @@ pub struct ApprovedModel {
 #[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct WorkSpec {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub previous_day: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -195,12 +197,22 @@ pub enum DeliveryPhase {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
+pub struct ReportWindow {
+    pub label: String,
+    pub from_s: i64,
+    pub until_s: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Delivery {
     pub id: String,
     pub rule_id: String,
     pub rule_revision: u64,
     pub scope: WorkScope,
     pub scheduled_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_window: Option<ReportWindow>,
     pub started_at: i64,
     pub finished_at: Option<i64>,
     pub phase: DeliveryPhase,
@@ -221,6 +233,10 @@ impl Delivery {
             || self.rule_revision == 0
             || !std::path::Path::new(&self.scope.project).is_absolute()
             || self.scope.session.is_empty()
+            || self
+                .report_window
+                .as_ref()
+                .is_some_and(|w| w.from_s >= w.until_s || w.label.is_empty())
             || !receipt_valid
             || matches!(
                 self.phase,
@@ -249,6 +265,12 @@ pub(crate) struct Document {
     pub revision: u64,
     pub rules: Vec<Rule>,
     pub deliveries: Vec<Delivery>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub atlink_schedule_publish_bindings: Vec<publication::Binding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub publications: Vec<publication::Intent>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remote_drafts: Vec<remote::Origin>,
 }
 impl Default for Document {
     fn default() -> Self {
@@ -257,6 +279,9 @@ impl Default for Document {
             revision: 0,
             rules: vec![],
             deliveries: vec![],
+            atlink_schedule_publish_bindings: vec![],
+            publications: vec![],
+            remote_drafts: vec![],
         }
     }
 }
@@ -276,6 +301,8 @@ impl Document {
             }
         }
         let mut ids = std::collections::HashSet::new();
+        self.validate_remote()?;
+        self.validate_publication()?;
         for delivery in &self.deliveries {
             delivery.validate()?;
             if !ids.insert(&delivery.id) {

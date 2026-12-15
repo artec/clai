@@ -30,6 +30,7 @@ impl Fixture {
     }
     fn spec(&self) -> WorkSpec {
         WorkSpec {
+            previous_day: false,
             title: None,
             notification: None,
             instruction: "Inspect the finished job and report its actual result".into(),
@@ -379,4 +380,44 @@ fn navigation_optional_task_metadata_preserves_existing_authorization_digests() 
         .unwrap();
     assert_eq!(edited.phase, RulePhase::Draft);
     assert!(edited.authorization.is_none());
+}
+
+#[path = "remote_tests.rs"]
+mod remote_tests;
+
+#[test]
+fn scheduler_settle_retires_only_interaction_blocks() {
+    for (reason, expected) in [
+        ("approval_pending", None),
+        ("question_pending", None),
+        ("model_changed", Some("model_changed")),
+    ] {
+        let f = Fixture::new();
+        let r = f.enabled();
+        let project = &f.scope.project;
+        let claim = f
+            .service
+            .reserve(project, &r.id, r.revision, 100, 101)
+            .unwrap();
+        f.service.block(project, &r.id, Some(reason)).unwrap();
+        assert_eq!(
+            f.service.list(project).unwrap()[0].blocked.as_deref(),
+            Some(reason)
+        );
+        f.service
+            .settle(
+                project,
+                &claim.delivery.id,
+                DeliveryPhase::Interrupted,
+                None,
+                None,
+                102,
+            )
+            .unwrap();
+        let reopened = SchedulerService::new(f.control.clone());
+        assert_eq!(
+            reopened.list(project).unwrap()[0].blocked.as_deref(),
+            expected
+        );
+    }
 }

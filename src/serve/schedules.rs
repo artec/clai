@@ -40,6 +40,12 @@ pub(super) fn dispatch(
     let mut params = params.clone();
     params.remove("expected_selection_generation");
     let value = Value::Object(params);
+    if matches!(
+        method,
+        "schedule.publication_target" | "schedule.publish" | "schedule.unpublish"
+    ) {
+        return publication(shared, method, value);
+    }
     let app = shared.app.lock().expect("application lock");
     let data = match method {
         "schedule.list" => json!({"rules":app.schedules().map_err(app_error)?}),
@@ -93,4 +99,78 @@ pub(super) fn dispatch(
         }
     };
     Ok(data)
+}
+
+pub(super) fn scrubber(
+    shared: &ServeShared,
+) -> Result<atlink_core::OutboundScrubber, crate::ApplicationError> {
+    let policy = shared
+        .app
+        .lock()
+        .expect("application lock")
+        .atlink_policy()?;
+    super::atlink::link::build_scrubber(shared, policy).map_err(|_| {
+        crate::ApplicationError::presented(crate::i18n::UiMessage::new(
+            "schedule.publication_unavailable",
+        ))
+    })
+}
+pub(super) fn sync_publications(shared: &ServeShared) -> Result<(), crate::ApplicationError> {
+    if !shared
+        .app
+        .lock()
+        .expect("application lock")
+        .publication_work()?
+    {
+        return Ok(());
+    }
+    let scrub = scrubber(shared)?;
+    shared
+        .app
+        .lock()
+        .expect("application lock")
+        .sync_publications(&scrub)
+}
+fn publication(shared: &ServeShared, method: &str, value: Value) -> Result<Value, RpcError> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Stop {
+        id: String,
+    }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Publish {
+        id: String,
+        mode: atlink_core::wire::ext::PublishMode,
+        allow_followup: bool,
+        confirmation: Option<String>,
+    }
+    if method == "schedule.unpublish" {
+        let p: Stop = decode(&value)?;
+        shared
+            .app
+            .lock()
+            .expect("application lock")
+            .schedule_unpublish(&p.id)
+            .map_err(app_error)?;
+        return Ok(json!({"stoppedLocally":true,"id":p.id}));
+    }
+    let p: Publish = decode(&value)?;
+    if (method == "schedule.publish") != p.confirmation.is_some() {
+        let m = crate::i18n::UiMessage::new("schedule.confirmation_required");
+        return Err(RpcError::bad_request(m.english()).with_presentation(m));
+    }
+    let scrub = scrubber(shared).map_err(app_error)?;
+    shared
+        .app
+        .lock()
+        .expect("application lock")
+        .publication_consent(
+            &p.id,
+            p.mode,
+            p.allow_followup,
+            &scrub,
+            p.confirmation.as_deref(),
+        )
+        .map_err(app_error)
 }

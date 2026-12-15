@@ -164,3 +164,30 @@ fn zone(hour: u8, minute: u8, name: &str) -> Result<TimeZone, ScheduleError> {
     }
     Ok(zone)
 }
+
+impl TimeRule {
+    pub(crate) fn previous_day(&self, scheduled_at: i64) -> Result<ReportWindow, ScheduleError> {
+        let name = match self {
+            Self::Daily { timezone, .. } | Self::Weekly { timezone, .. } => timezone,
+            _ => return Err(invalid()),
+        };
+        let tz = zone(0, 0, name)?;
+        let end = instant(scheduled_at)?.to_zoned(tz.clone()).date();
+        let start = end.checked_add((-1i64).days()).map_err(|_| invalid())?;
+        let boundary = |d: jiff::civil::Date| {
+            tz.to_ambiguous_timestamp(d.at(0, 0, 0, 0))
+                .compatible()
+                .map_err(|_| invalid())
+        };
+        let from = boundary(start)?;
+        let until = boundary(end)?;
+        if from >= until {
+            return Err(invalid());
+        }
+        Ok(ReportWindow {
+            label: format!("[{start} 00:00, {end} 00:00) {name} [{from}, {until})"),
+            from_s: from.as_second(),
+            until_s: until.as_second(),
+        })
+    }
+}

@@ -451,6 +451,13 @@ impl SessionService {
     /// batch (plan §13.1). The caller quiesces the previous session
     /// itself; creation here never touches another session's state.
     pub(crate) fn new_session(&self, project: &ProjectKey) -> Result<SessionSummary, SessionError> {
+        self.new_session_with_id(project, SessionId::generate())
+    }
+    fn new_session_with_id(
+        &self,
+        project: &ProjectKey,
+        id: SessionId,
+    ) -> Result<SessionSummary, SessionError> {
         let mut active_slot = self.active.lock().expect("active");
         if active_slot.is_some() {
             return Err(SessionError::Conflict(
@@ -459,7 +466,7 @@ impl SessionService {
         }
         let key = SessionKey {
             project: project.clone(),
-            id: SessionId::generate(),
+            id,
         };
         let header = SessionHeader::new(key.id.clone(), project.header_cwd.clone(), now_ms());
         let coordinator =

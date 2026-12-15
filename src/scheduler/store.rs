@@ -24,6 +24,19 @@ impl SchedulerService {
         for delivery in doc.deliveries.iter().filter(|d| d.unsettled()) {
             roots.insert(delivery.scope.project.clone());
         }
+        for o in doc.remote_drafts.iter().filter(|o| o.pending.is_some()) {
+            roots.insert(o.scope.project.clone());
+        }
+        for b in &doc.atlink_schedule_publish_bindings {
+            if b.pending()
+                || doc
+                    .publications
+                    .iter()
+                    .any(|i| i.rule_id == b.schedule_id && i.pending())
+            {
+                roots.insert(b.project.clone());
+            }
+        }
         Ok(roots.into_iter().collect())
     }
     pub(crate) fn block(
@@ -79,6 +92,13 @@ impl SchedulerService {
             lane: Mutex::new(Cache::default()),
         }
     }
+    pub(crate) fn publication_snapshot(&self) -> Result<Document, ScheduleError> {
+        let mut cache = self
+            .lane
+            .lock()
+            .map_err(|_| ScheduleError::new("unavailable"))?;
+        self.read(&mut cache)
+    }
     fn read(&self, cache: &mut Cache) -> Result<Document, ScheduleError> {
         if let Some(error) = &cache.fault {
             return Err(error.clone());
@@ -116,6 +136,24 @@ impl SchedulerService {
             .map_err(|_| ScheduleError::new("unavailable"))?;
         let mut doc = self.read(&mut cache)?;
         let value = operation(&mut doc)?;
+        self.persist(&mut cache, &mut doc)?;
+        Ok(value)
+    }
+    pub(super) fn staged<T>(
+        &self,
+        operation: impl FnOnce(
+            &mut Document,
+            &mut dyn FnMut(&mut Document) -> Result<(), ScheduleError>,
+        ) -> Result<T, ScheduleError>,
+    ) -> Result<T, ScheduleError> {
+        let mut cache = self
+            .lane
+            .lock()
+            .map_err(|_| ScheduleError::new("unavailable"))?;
+        let mut doc = self.read(&mut cache)?;
+        operation(&mut doc, &mut |doc| self.persist(&mut cache, doc))
+    }
+    fn persist(&self, cache: &mut Cache, doc: &mut Document) -> Result<(), ScheduleError> {
         doc.revision = next(doc.revision)?;
         doc.validate()?;
         let text = serde_json::to_string_pretty(&doc)
@@ -128,8 +166,8 @@ impl SchedulerService {
             cache.fault = Some(error.clone());
             return Err(error);
         }
-        cache.seen = Some(Some(digest(&doc)));
-        Ok(value)
+        cache.seen = Some(Some(digest(doc)));
+        Ok(())
     }
     pub(crate) fn reload(&self) -> Result<(), ScheduleError> {
         let mut cache = self
@@ -170,21 +208,10 @@ impl SchedulerService {
             return Err(ScheduleError::new("untrusted"));
         }
         self.transaction(|doc| {
-            if doc.rules.len() >= 64 {
+            if doc.occupied() >= 64 {
                 return Err(ScheduleError::new("capacity"));
             }
-            let rule = Rule {
-                id: uuid::Uuid::new_v4().to_string(),
-                revision: 1,
-                scope,
-                spec,
-                phase: RulePhase::Draft,
-                authorization: None,
-                used: Consumption::default(),
-                blocked: None,
-                next_at: None,
-                review: None,
-            };
+            let rule = draft_rule(uuid::Uuid::new_v4().to_string(), scope, spec);
             rule.validate()?;
             doc.rules.push(rule.clone());
             Ok(rule)
@@ -214,7 +241,10 @@ impl SchedulerService {
             rule.blocked = None;
             rule.next_at = None;
             rule.validate()?;
-            Ok(rule.clone())
+            let updated = rule.clone();
+            // Fencing the transport is irreversible even if this edit fails.
+            self.stop_publication(doc, id)?;
+            Ok(updated)
         })
     }
     pub(crate) fn review(
@@ -275,9 +305,16 @@ impl SchedulerService {
             rule.phase = RulePhase::Enabled;
             rule.blocked = None;
             if let Trigger::Time { rule: time } = &rule.spec.trigger {
+                if matches!(time,TimeRule::At{at_ms} if *at_ms<=confirmed_at) {
+                    return Err(ScheduleError::new("once_expired"));
+                }
                 rule.next_at = time.first(confirmed_at)?;
             }
-            Ok(rule.clone())
+            let confirmed = rule.clone();
+            if let Some(origin) = doc.remote_drafts.iter_mut().find(|o| o.rule_id == id) {
+                origin.ever_confirmed_locally = true;
+            }
+            Ok(confirmed)
         })
     }
     pub(crate) fn pause(
@@ -328,7 +365,8 @@ impl SchedulerService {
     ) -> Result<(), ScheduleError> {
         self.transaction(|doc| {
             find(doc, project, id, revision)?;
-            doc.rules.retain(|r| r.id != id);
+            self.stop_publication(doc, id)?;
+            doc.remove_rule(id, now_ms());
             Ok(())
         })
     }
@@ -407,6 +445,17 @@ impl SchedulerService {
         diagnostic: Option<String>,
         now: i64,
     ) -> Result<Delivery, ScheduleError> {
+        self.settle_proven(project, id, phase, actual, diagnostic, (now, None))
+    }
+    pub(crate) fn settle_proven(
+        &self,
+        project: &str,
+        id: &str,
+        phase: DeliveryPhase,
+        actual: Option<Consumption>,
+        diagnostic: Option<String>,
+        (now, proof): (i64, Option<publication::Proof<'_>>),
+    ) -> Result<Delivery, ScheduleError> {
         self.transaction(|doc| {
             if matches!(phase, DeliveryPhase::Reserved | DeliveryPhase::Admitted) {
                 return Err(ScheduleError::new("invalid_delivery"));
@@ -425,7 +474,14 @@ impl SchedulerService {
             });
             delivery.actual = actual.clone();
             let delivery = delivery.clone();
+            doc.settle_publication(&delivery, proof);
             if let Some(rule) = doc.rules.iter_mut().find(|r| r.id == delivery.rule_id) {
+                if matches!(
+                    rule.blocked.as_deref(),
+                    Some("approval_pending" | "question_pending")
+                ) {
+                    rule.blocked = None;
+                }
                 if let Some(actual) = actual {
                     reconcile(rule, &delivery.reservation, &actual);
                 }
@@ -437,7 +493,21 @@ impl SchedulerService {
         })
     }
 }
-fn next(revision: u64) -> Result<u64, ScheduleError> {
+pub(super) fn draft_rule(id: String, scope: WorkScope, spec: WorkSpec) -> Rule {
+    Rule {
+        id,
+        revision: 1,
+        scope,
+        spec,
+        phase: RulePhase::Draft,
+        authorization: None,
+        used: Consumption::default(),
+        blocked: None,
+        next_at: None,
+        review: None,
+    }
+}
+pub(super) fn next(revision: u64) -> Result<u64, ScheduleError> {
     revision
         .checked_add(1)
         .ok_or_else(|| ScheduleError::new("invalid_store"))
@@ -448,6 +518,13 @@ pub(super) fn find<'a>(
     id: &str,
     revision: u64,
 ) -> Result<&'a mut Rule, ScheduleError> {
+    if doc
+        .remote_drafts
+        .iter()
+        .any(|o| o.rule_id == id && o.pending.is_some())
+    {
+        return Err(ScheduleError::new("draft_conflict"));
+    }
     let rule = doc
         .rules
         .iter_mut()
@@ -476,11 +553,18 @@ pub(super) fn trim(doc: &mut Document) -> Result<(), ScheduleError> {
         .deliveries
         .iter()
         .enumerate()
-        .filter(|(_, d)| !d.unsettled())
+        .filter(|(_, d)| {
+            !d.unsettled()
+                && !doc
+                    .publications
+                    .iter()
+                    .any(|i| i.delivery_id == d.id && i.pending())
+        })
         .min_by_key(|(_, d)| d.finished_at)
         .map(|(i, _)| i)
         .ok_or_else(|| ScheduleError::new("capacity"))?;
-    doc.deliveries.remove(oldest);
+    let removed = doc.deliveries.remove(oldest);
+    doc.publications.retain(|i| i.delivery_id != removed.id);
     Ok(())
 }
 fn reconcile(rule: &mut Rule, reserved: &Consumption, actual: &Consumption) {
@@ -540,6 +624,15 @@ pub(super) fn reserve_delivery(
         rule_revision: revision,
         scope: rule.scope.clone(),
         scheduled_at,
+        report_window: if rule.spec.previous_day {
+            let Trigger::Time { rule: time } = &rule.spec.trigger else {
+                return Err(ScheduleError::new("invalid_time"));
+            };
+            // Manual occurrences use a negative request hash as an idempotency key.
+            Some(time.previous_day(if scheduled_at < 0 { now } else { scheduled_at })?)
+        } else {
+            None
+        },
         started_at: now,
         finished_at: None,
         phase: DeliveryPhase::Reserved,
@@ -548,6 +641,7 @@ pub(super) fn reserve_delivery(
         receipt: None,
         diagnostic: None,
     };
+    doc.capture_publication(&delivery);
     doc.deliveries.push(delivery.clone());
     Ok(Claim { rule, delivery })
 }

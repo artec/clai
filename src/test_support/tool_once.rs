@@ -121,3 +121,58 @@ impl TestModelScript for GoalCandidateScript {
         Ok(response("done", FinishReason::Completed))
     }
 }
+
+/// Kept outside the Host and its storage, so restoring a snapshot cannot reset
+/// the number of provider calls. Utility requests and unrelated turns do not count.
+#[derive(Default)]
+pub struct CountedTurn {
+    pub user_text: &'static str,
+    pub approval_text: Option<&'static str>,
+    pub calls: std::sync::atomic::AtomicUsize,
+}
+
+impl TestModelScript for CountedTurn {
+    fn stream(
+        &self,
+        request: ModelRequest<'_>,
+        events: &mut dyn crate::model::ModelEventSink,
+    ) -> Result<ModelResponse, ModelError> {
+        if let Some(text) = self.approval_text
+            && request.tools.iter().any(|tool| tool.name == "run_command")
+            && request.items.iter().rev().find_map(|item| match item {
+                ModelItem::User { content } => {
+                    Some(content.iter().any(
+                        |part| matches!(part, crate::model::ContentPart::Text(s) if s == text),
+                    ))
+                }
+                ModelItem::ToolResult(_) => Some(false),
+                _ => None,
+            }) == Some(true)
+        {
+            return ToolOnceScript {
+                call: ToolCall {
+                    id: "approval-wait".into(),
+                    name: "run_command".into(),
+                    arguments: json!({"command": "echo waiting", "network": true}),
+                },
+            }
+            .stream(request, events);
+        }
+        let matching = request.items.iter().rev().find_map(|item| match item {
+            ModelItem::User { content } => Some(content.iter().any(
+                |part| matches!(part, crate::model::ContentPart::Text(s) if s == self.user_text),
+            )),
+            _ => None,
+        });
+        if matching == Some(true) {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        events.emit(crate::model::ModelEvent::TextDelta {
+            delta: "done".into(),
+        });
+        events.emit(crate::model::ModelEvent::ResponseCompleted {
+            finish_reason: FinishReason::Completed,
+        });
+        Ok(response("done", FinishReason::Completed))
+    }
+}

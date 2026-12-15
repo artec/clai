@@ -167,7 +167,10 @@ pub(super) fn handle_runner_exit(shared: &ServeShared, outcome: Result<(), Clien
     }
 }
 
-fn build_scrubber(shared: &ServeShared, policy: AtlinkPolicy) -> Result<OutboundScrubber, String> {
+pub(in crate::serve) fn build_scrubber(
+    shared: &ServeShared,
+    policy: AtlinkPolicy,
+) -> Result<OutboundScrubber, String> {
     let home = std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
         .ok();

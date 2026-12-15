@@ -9,6 +9,7 @@
 pub(crate) mod approver;
 pub(crate) mod backend;
 pub(crate) mod bind_flow;
+mod briefing;
 pub(crate) mod cli;
 pub(crate) mod link;
 pub(crate) mod rpc;

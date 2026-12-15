@@ -121,6 +121,10 @@ impl AtlinkDualApprover {
 }
 
 impl PermissionApprover for AtlinkDualApprover {
+    fn restriction(&self, tool: &crate::ToolDefinition, call: &crate::ToolCall) -> crate::permission::PermissionRestriction {
+        self.shared.atlink_away.restriction(tool,call)
+    }
+
     fn decide(&self, request: PermissionRequest, cancel: &CancelToken) -> PermissionDecision {
         if cancel.is_cancelled() {
             return PermissionDecision::Deny {

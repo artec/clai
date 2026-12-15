@@ -60,13 +60,21 @@ impl TrustedProjectApplication {
             return Err(schedule_message("invalid_rule"));
         }
         self.schedule_scope(&draft.session)?;
-        self.scheduler_service()?
-            .edit(
-                &self.schedule_project(),
-                id,
-                revision,
-                self.schedule_spec(draft)?,
+        let mut spec = self.schedule_spec(draft)?;
+        // Existing editors do not send the source contract back in ScheduleDraft.
+        spec.previous_day = existing.spec.previous_day;
+        if spec.previous_day
+            && !matches!(
+                spec.trigger,
+                Trigger::Time {
+                    rule: TimeRule::Daily { .. } | TimeRule::Weekly { .. }
+                }
             )
+        {
+            return Err(schedule_message("invalid_rule"));
+        }
+        self.scheduler_service()?
+            .edit(&self.schedule_project(), id, revision, spec)
             .map_err(schedule_error)
     }
     pub fn schedule_review(&self, id: &str, revision: u64) -> Result<RuleReview, ApplicationError> {
@@ -156,6 +164,7 @@ impl TrustedProjectApplication {
         let (config, _) = self.automatic_model(draft.model_profile.as_deref())?;
         let model = crate::scheduler::model::approved(&config, draft.model_profile);
         Ok(WorkSpec {
+            previous_day: false,
             title: draft.title,
             notification: draft.notification,
             instruction: draft.instruction,

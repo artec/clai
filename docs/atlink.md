@@ -42,4 +42,43 @@ Open **Settings → Integrations → Remote → ATLink**:
 ## Revocation and recovery
 
 - Revoking the device remotely from the Hub closes the WebSocket with `4001 token_revoked`. CLAT cancels any active remote turn, clears the local `agent_token`, switches `receiving` to off, and stops reconnecting automatically.
-- Local unbind (`clat link unbind --confirm` or the **Unbind** button) stops the connection first, then removes `<storage_root>/atlink/identity.json`, `ledger.sqlite3`, and resets the persisted switch.
+- Local unbind (`clat link unbind --confirm` or the **Unbind** button) stops the connection first, then removes `<storage_root>/atlink/identity.json`, `ledger.sqlite`, and resets the persisted switch.
+
+## Schedules on a desktop or headless computer
+
+A connected phone can create a draft in a trusted project if both peers
+support schedule drafts. CLAT creates a separate read-only session and uses
+the project's default model. A one-time draft allows one run. Recurring
+drafts allow up to 30 runs. Each run has limits of 100,000 tokens, 300
+seconds and zero paid web calls. Saving a draft never starts the model.
+
+On a server, sign in over SSH as the same operating-system user that runs
+the Host. Use that Host's storage root and change to the trusted project
+directory. The cloud-host label is descriptive and confers no permissions.
+Use a private interactive terminal for the following steps.
+
+1. Run `clat schedule list` and identify the draft and its revision.
+2. Run `clat schedule review <id> <revision>`. Read the instruction, absolute
+   time or recurrence, time zone, project, model and budget. If a one-time
+   deadline has passed, update the draft and review its new revision.
+3. Run `clat schedule confirm <id> <revision> <nonce> <digest>` using the
+   review output. Keep the confirmation values out of chat. A later edit
+   requires a new review. The phone permanently loses the right to delete
+   this draft on its first confirmation.
+4. To share **future** results, run `clat schedule publish <id>`. Check the
+   masked recipient, service and device. The default is status only. Use
+   `clat schedule publish <id> --mode with-body --allow-followup` only if
+   this account should receive the text and ask about the full local report.
+5. Run `clat schedule unpublish <id>` to stop sharing. On an offline computer
+   you can also revoke the task from its report on the phone.
+
+An active shared schedule can be paused from the phone. An admitted run can
+still finish. Use the current revision with `clat schedule resume <id> <revision>`
+or `clat schedule delete <id> <revision>` on the computer. One-time work
+already confirmed before sleep runs once on wake. Recurring work runs only
+the most recent missed occurrence.
+
+Reading a report leaves the selected session untouched. Follow-ups use a
+separate session bound to that report. The computer must be online and able
+to verify the original full text, including any portion omitted from the
+phone preview. Ordinary chat, approvals and report history stay separate.

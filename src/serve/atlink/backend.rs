@@ -13,6 +13,7 @@ use atlink_client::{
     TurnStreamEvent,
 };
 use atlink_core::SessionMetadata;
+use atlink_core::wire::ext::{CAP_ACTIVITY_PUBLISH, CAP_AWAY, CAP_BRIEFINGS_FOLLOWUP, CAP_SCHEDULES_DRAFT};
 use atlink_core::wire::{
     CAP_DELIVERY_FINALIZED, CAP_FRAME_CHUNK, CAP_PROJECTS_LIST, CAP_SESSION_RESUME,
     CAP_SESSIONS_LIST,
@@ -35,7 +36,7 @@ pub(crate) struct ClatCancelHandle {
 }
 
 impl ClatCancelHandle {
-    fn track(&self, session_id: String, shared: Arc<ServeShared>) {
+    pub(super) fn track(&self, session_id: String, shared: Arc<ServeShared>) {
         self.sessions
             .lock()
             .expect("atlink cancel handle lock")
@@ -59,10 +60,10 @@ impl CancelHandle for ClatCancelHandle {
 
 /// 面向 `atlink-client` 的 CLAT 原生后端实现。
 pub(crate) struct ClatAtlinkBackend {
-    default_shared: Arc<ServeShared>,
+    pub(super) default_shared: Arc<ServeShared>,
     locale: RemoteLocale,
     local_perm_tx: mpsc::Sender<LocalPermissionCommand>,
-    cancel_handle: Arc<ClatCancelHandle>,
+    pub(super) cancel_handle: Arc<ClatCancelHandle>,
     session_routes: HashMap<String, Arc<ServeShared>>,
 }
 
@@ -125,6 +126,9 @@ impl ClatAtlinkBackend {
         requested_id: Option<&str>,
         force_new: bool,
     ) -> Result<String, ClientError> {
+        if requested_id.is_some_and(private_session) {
+            return Err(ClientError::Backend("private_session".into()));
+        }
         let needs_switch = force_new || requested_id.is_some_and(|id| !id.is_empty());
         if needs_switch && shared.has_running_work() {
             return Err(ClientError::Backend(
@@ -146,6 +150,9 @@ impl ClatAtlinkBackend {
                 target_id.to_owned()
             } else if !force_new && let Some(current) = app.current_session_id() {
                 // 默认首次接入：承接电脑 CLAT 当前会话，实现电脑 ↔ 手机同会话无缝续聊。
+                if private_session(current.as_str()) {
+                    return Err(ClientError::Backend("private_session".into()));
+                }
                 current.as_str().to_owned()
             } else {
                 app.new_session()
@@ -168,6 +175,11 @@ impl ClatAtlinkBackend {
 }
 
 impl AgentBackend for ClatAtlinkBackend {
+    fn control_handle(&self) -> Option<Arc<dyn atlink_client::backend::ControlHandle>> {
+        Some(Arc::new(super::briefing::Control(
+            self.default_shared.clone(),
+        )))
+    }
     fn cancel_handle(&self) -> Arc<dyn CancelHandle> {
         Arc::clone(&self.cancel_handle) as Arc<dyn CancelHandle>
     }
@@ -183,6 +195,10 @@ impl AgentBackend for ClatAtlinkBackend {
                 "loadSession": true,
                 "mcpCapabilities": { "http": false },
                 "_meta": {
+                    CAP_ACTIVITY_PUBLISH: true,
+                    CAP_AWAY: true,
+                    CAP_BRIEFINGS_FOLLOWUP:true,
+                    CAP_SCHEDULES_DRAFT:self.default_shared.app.lock().expect("app").builtin_available("builtin.scheduler"),
                     CAP_DELIVERY_FINALIZED: true,
                     CAP_FRAME_CHUNK: true,
                     CAP_SESSION_RESUME: true,
@@ -223,7 +239,7 @@ impl AgentBackend for ClatAtlinkBackend {
         let mut sessions = app
             .list_sessions()
             .map_err(|error| ClientError::Backend(error.to_string()))?;
-        sessions.retain(|s| !s.archived);
+        sessions.retain(|s| !s.archived && !private_session(s.id.as_str()));
         sessions.sort_by_key(|s| std::cmp::Reverse(s.last_activity_ms));
         sessions.truncate(30);
         let metadata = sessions
@@ -253,6 +269,12 @@ impl AgentBackend for ClatAtlinkBackend {
             .and_then(Value::as_str)
             .unwrap_or("default")
             .to_owned();
+        if params["_meta"].get(CAP_BRIEFINGS_FOLLOWUP).is_some() {
+            return self.run_briefing(&params, emit_event);
+        }
+        if private_session(&session_id) {
+            return Err(ClientError::Backend("private_session".into()));
+        }
         let delivery_id = extract_delivery_id(&params);
         let prompt_text = extract_prompt_text(&params)?;
         let shared = self.resolve_route_for_session(&session_id);
@@ -326,6 +348,12 @@ fn start_clat_run(
         Vec::new(),
     );
     let mut app = shared.app.lock().expect("application lock");
+    if app
+        .current_session_id()
+        .is_some_and(|id| private_session(id.as_str()))
+    {
+        return Err(ClientError::Backend("private_session".into()));
+    }
     let handle = app
         .start_run(ApplicationRunRequest {
             message,
@@ -340,7 +368,7 @@ fn start_clat_run(
     Ok((handle, actual_session_id))
 }
 
-fn claim_run_slot_with_wait(
+pub(super) fn claim_run_slot_with_wait(
     shared: &ServeShared,
     rpc_id: &str,
     emit_event: &mut dyn FnMut(TurnStreamEvent),
@@ -416,7 +444,7 @@ fn dispatch_bridge_event(
     }
 }
 
-fn classify_stop_reason(
+pub(super) fn classify_stop_reason(
     result: &Option<crate::ApplicationRunResult>,
 ) -> Result<String, ClientError> {
     match result {
@@ -441,7 +469,7 @@ fn extract_delivery_id(params: &Value) -> String {
         .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string())
 }
 
-fn extract_prompt_text(params: &Value) -> Result<String, ClientError> {
+pub(super) fn extract_prompt_text(params: &Value) -> Result<String, ClientError> {
     if let Some(items) = params.get("prompt").and_then(Value::as_array) {
         let mut parts = Vec::new();
         for item in items {
@@ -464,11 +492,15 @@ fn extract_prompt_text(params: &Value) -> Result<String, ClientError> {
     ))
 }
 
-fn same_canonical_path(left: &Path, right: &Path) -> bool {
+pub(super) fn same_canonical_path(left: &Path, right: &Path) -> bool {
     if left == right {
         return true;
     }
     let left_canon = std::fs::canonicalize(left).unwrap_or_else(|_| PathBuf::from(left));
     let right_canon = std::fs::canonicalize(right).unwrap_or_else(|_| PathBuf::from(right));
     left_canon == right_canon
+}
+
+fn private_session(id: &str) -> bool {
+    id.starts_with("briefing-") || id.starts_with("schedule-")
 }
