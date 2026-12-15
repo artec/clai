@@ -765,32 +765,38 @@ the shared Ceramic proxy (see [Web tools](web.md)). The Coding Plan leg is
 wired through the same path-prefix rule but could not be verified: the
 stored `Volcengine` key was rejected with HTTP 401 on `/api/coding/v3`.
 
-**Gateway first-byte deadline** (2026-12-15, measured from a live failure
-on the Agent entry): when the first response byte has not arrived within
-roughly 30–35 seconds the plan gateways drop the TLS connection instead of
-returning an HTTP error — the client sees `peer closed connection without
-sending TLS close_notify`, and every retry re-runs the cold prefill and
-hits the same deadline. Measured ladder with the full conversation
-parameter set (`reasoning_effort` max, `max_tokens` 262,144,
-`include_usage`): tiny answers in ~2s, a ~116K-token cold prefill reaches
-first byte in ~10s, ~260K tokens with a ~116K prefix-cache hit in ~6.4s,
-while a ~460K-token cold request is cut at ~35.3s; a 75-second continuous
-stream survives, so the deadline is about the first byte, not connection
-duration. The production failure was a ~510K-token cold context — a
-mid-session vendor switch, 4/4 attempts cut at 33–41s. The plan endpoint
-does keep a prompt prefix cache, so warm follow-ups stay fast; the cliff
-only bites large uncached prefills. **The 1M window itself is intact** —
-follow-up probes on `minimax-m4` (2026-12-15, after quota reset) showed
-~289K tokens of pure cold input answers in 5.1s, and an incremental
-prefix-cached session (~110–245K fresh tokens per step) succeeded at
-399K input with the full `max_tokens=262,144` budget (661K total, 3.8s),
-then 578K (5.1s), 780K (6.1s) and 1,026,035 tokens (7.5s — past 1,000,000,
-matching the 1,048,576 window); `reasoning_effort` low vs max also took
-effect (493 vs 2,419 reasoning tokens). Practical bounds: keep a single
-request's **uncached** input below roughly 300K tokens — a session grown
-warm on the VA entry is fine up to the full 1M window, and switching
-vendors mid-session should stay below ~300K or move to a fresh session. The
-Coding entry could not be re-measured (its stored key 401s, see above).
+**Gateway admission cuts under load** (2026-12-15, measured across a full
+day on the Agent entry): the plan gateways meter admission by load, not by
+a fixed clock. Under afternoon load a ~460–510K-token **uncached** prefill
+was cut 9/9 with zero response bytes and no HTTP error (production
+incident 8/8 at 33–43s across `minimax-m4` and `kimi-k3.1-pro`, probe 1/1
+at 35.3s; the client sees `peer closed connection without sending TLS
+close_notify`), and every retry re-runs the same cold prefill. The
+**identical 462K pure-cold probe completed in 8.5s off-peak** that same
+evening — the cut is load-triggered, not a fixed deadline. First-byte
+latency is model-dependent and slowness alone is not death: `minimax-m4`
+prefills ~289K cold in 5.1s, `kimi-k3.1-pro` 286K cold in 23.4s and
+1,015,646 tokens in 47.3s, `doubao-seed-2.1-pro` 289K cold in 33.6s and
+782K in 45.1s — all succeeded; a 75-second continuous stream also
+survives. A second overload mode exists: requests that cannot be
+admitted queue and are rejected with HTTP 429 `ServerOverloaded` after
+~120s (`doubao-seed-2.1-pro` at ~1M ×2, 120.6/120.7s — an admission
+failure, not a window rejection, which would be an immediate
+`OutofContextError` 400). **The 1M windows are intact** (three-model
+probe, incremental prefix-cached steps of ~110–245K fresh tokens each):
+`minimax-m4` passed 1,026,035 tokens (7.5s) including a 399K +
+`max_tokens=262,144` step (661K total, 3.8s); `kimi-k3.1-pro` passed
+1,015,646 including its full 131,072 output budget; `doubao-seed-2.1-pro`
+passed 782,432 including its full 262,144 budget (beyond 782K it only saw
+the queue 429 above, so its >782K window is table-backed but not
+exercised tonight); `reasoning_effort` low vs max took real effect on
+`minimax-m4` (493 vs 2,419 reasoning tokens). The same ~510K session that
+failed on VA answered on Kimi Coding Plan with a 5–6s first byte,
+ruling out client and request-body causes. Practical bounds: keep a
+single request's **uncached** input below roughly 300K tokens when
+switching vendors mid-session or working at peak — a session grown warm
+on the VA entry is fine up to the full 1M window. The Coding entry could
+not be re-measured (its stored key 401s, see above).
 
 When this exact signature is detected — a send-stage transport failure
 (zero response bytes received) after at least 25s of silence with a

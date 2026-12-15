@@ -2043,7 +2043,7 @@ function addTurnEndNotice(event) {
 /// GFB（2026-12-15）：网关在等待首个响应字节时掐断连接的定向建议
 ///（provider 侧结构化判定，码表见 ModelErrorHint；与 TUI 同句）。
 function gatewayFirstByteHintText() {
-  return CLATI18n.msg("web.turn_hint_gateway_first_byte", {}, "The gateway closed the connection while waiting for the first response byte: a large fresh context can exceed the gateway's first-byte wait, and retries will fail the same way. Start a new session on this vendor, or compact the context before switching.");
+  return CLATI18n.msg("web.turn_hint_gateway_first_byte", {}, "The gateway closed the connection while waiting for the first response byte: at peak times a large uncached context can be cut before the first byte arrives, and retries will fail the same way. Start a new session on this vendor, or compact the context before switching.");
 }
 
 function syncEmptyState() {

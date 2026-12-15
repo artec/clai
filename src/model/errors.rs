@@ -49,10 +49,11 @@ pub struct RetryHint {
 pub enum ModelErrorHint {
     /// The peer cut the connection while CLAT was still waiting for the
     /// first response byte, after a long silent wait (>= 25s). Measured on
-    /// Volcengine Ark plan gateways (cuts at ~30-35s on large cold
-    /// prefills, 2026-12-15): every retry re-runs the same cold prefill
-    /// and hits the same limit, so the actionable advice is a fresh
-    /// session on that vendor or a smaller context.
+    /// Volcengine Ark plan gateways: load-dependent admission cuts at
+    /// 33–43s on large uncached prefills under peak load (the identical
+    /// request completed in 8.5s off-peak, 2026-12-15). Every retry re-runs
+    /// the same cold prefill and hits the same cut, so the actionable
+    /// advice is a fresh session on that vendor or a smaller context.
     GatewayFirstByte,
 }
 

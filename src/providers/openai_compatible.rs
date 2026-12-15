@@ -518,9 +518,10 @@ fn tool_output_text(result: &ToolResult) -> String {
     }
 }
 
-/// GFB（gateway first-byte，2026-12-15 实测）：部分套餐网关（火山方舟
-/// plan 端点，掐断点 ~30–35s）在首个响应字节迟迟不到时直接掐断 TLS
-/// 连接而不回 HTTP 错误；重试会重走同样的冷 prefill 再撞同一条线。
+/// GFB（gateway first-byte，2026-12-15 全天实测）：部分套餐网关
+///（火山方舟 plan 端点）**高峰负载下**会在首个响应字节到达前直接掐断
+/// TLS 连接而不回 HTTP 错误（实测掐断 33–43s；同一请求低峰 8.5s 通过
+/// ——负载相关准入，非固定秒数）；重试会重走同样的冷 prefill 再撞。
 /// 判据全部结构化（不解析显示文本）：send 阶段失败时按构造零响应
 /// 字节，等待 ≥ [`FIRST_BYTE_CUT_AFTER`] 且 io 形状是对端掐断
 ///（reset/aborted/unexpected-eof）。ureq 的各超时是独立的
