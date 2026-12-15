@@ -237,6 +237,7 @@ fn ag5_stale_done_from_previous_epoch_cannot_overwrite_new_run_state() {
             error: "stale failure from the previous run".into(),
             turns: 1,
             usage: Default::default(),
+            hint: None,
         }),
     });
     harness.event(stale_done);

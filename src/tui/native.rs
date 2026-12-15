@@ -1382,6 +1382,11 @@ impl App {
         let notice = crate::tui::conversation::settled_outcome_notice(&payload);
         self.conversation
             .push_presented_turn_end(notice, rpc_id.clone());
+        // GFB：定向提示行紧随终态卡（不占 prompt_rpc_id 主键——重复帧
+        // 在上方 duplicate 门已整体拦截）。
+        if let Some(hint) = crate::tui::conversation::settled_outcome_hint(&payload) {
+            self.conversation.push_presented_turn_end(hint, None);
+        }
         if was_running {
             self.conversation.finish_live_round();
         }

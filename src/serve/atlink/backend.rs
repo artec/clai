@@ -13,7 +13,10 @@ use atlink_client::{
     TurnStreamEvent,
 };
 use atlink_core::SessionMetadata;
-use atlink_core::wire::ext::{CAP_ACTIVITY_PUBLISH, CAP_AWAY, CAP_BRIEFINGS_FOLLOWUP, CAP_SCHEDULES_DRAFT};
+use atlink_core::wire::ext::{
+    CAP_ACTIVITY_PUBLISH, CAP_AWAY, CAP_BRIEFINGS_FOLLOWUP, CAP_CONNECTORS, CAP_MEMORY,
+    CAP_SCHEDULES_DRAFT, CAP_SKILLS,
+};
 use atlink_core::wire::{
     CAP_DELIVERY_FINALIZED, CAP_FRAME_CHUNK, CAP_PROJECTS_LIST, CAP_SESSION_RESUME,
     CAP_SESSIONS_LIST,
@@ -185,6 +188,14 @@ impl AgentBackend for ClatAtlinkBackend {
     }
 
     fn initialize(&mut self, _params: Value) -> Result<Value, ClientError> {
+        let app = self.default_shared.app.lock().expect("application lock");
+        let policy = app.atlink_policy().ok();
+        let away = policy.is_some_and(|p| !p.strict_zero_hub_tcb);
+        let memory = policy.is_some_and(|p| p.remote_memory_enabled && !p.strict_zero_hub_tcb)
+            && app.builtin_available("builtin.memory");
+        let library = policy.is_some_and(|p| !p.strict_zero_hub_tcb);
+        let skills = library && app.builtin_available("builtin.skills");
+        let connectors = library && app.builtin_available("builtin.mcp_adapter");
         Ok(json!({
             "protocolVersion": 1,
             "agentInfo": {
@@ -196,9 +207,12 @@ impl AgentBackend for ClatAtlinkBackend {
                 "mcpCapabilities": { "http": false },
                 "_meta": {
                     CAP_ACTIVITY_PUBLISH: true,
-                    CAP_AWAY: true,
+                    CAP_AWAY: away,
                     CAP_BRIEFINGS_FOLLOWUP:true,
-                    CAP_SCHEDULES_DRAFT:self.default_shared.app.lock().expect("app").builtin_available("builtin.scheduler"),
+                    CAP_MEMORY: memory,
+                    CAP_SKILLS: skills,
+                    CAP_CONNECTORS: connectors,
+                    CAP_SCHEDULES_DRAFT:app.builtin_available("builtin.scheduler"),
                     CAP_DELIVERY_FINALIZED: true,
                     CAP_FRAME_CHUNK: true,
                     CAP_SESSION_RESUME: true,

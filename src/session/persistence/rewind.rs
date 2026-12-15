@@ -1,4 +1,5 @@
-//! Same-journal replacement for an explicitly stopped, tool-free text turn.
+//! Same-journal replacement for the latest tool-free text turn that the user
+//! stopped or that ended in a model or runtime error.
 use super::*;
 use crate::session::catalog::rewind::last_aborted_text_turn;
 

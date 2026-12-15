@@ -1435,6 +1435,7 @@ function finishRun(event) {
       addVerdict('failed', CLATI18n.msg("web.line_run_failed_value",{value1:((event.message || CLATI18n.msg("web.unknown_error", {}, "unknown error")))},"run failed — {value1}"));
     }
     updateRunState(CLATI18n.msg("web.line_run_failed_value",{value1:((event.message || CLATI18n.msg("web.unknown_error", {}, "unknown error")))},"run failed — {value1}"));
+    refreshStoppedMessageEditor();
   }
 }
 
@@ -1467,7 +1468,7 @@ function onSubscribed(ctl) {
   conversationRounds.scope(state.sessionId);
   state.history.outline = Array.isArray(ctl && ctl.message_outline) ? ctl.message_outline : [];
   renderMessageMap(); syncMessageTimes(); void refreshUsage();
-  if (state.lastTurnEndReason?.aborted === 'user') refreshStoppedMessageEditor();
+  if (stoppedTurnCanRewind(state.lastTurnEndReason)) refreshStoppedMessageEditor();
   if(!state.runActive)void loadRoundFollowups('', 'read');
   syncPlanModeBadge();
   refreshWorkbench();
@@ -1565,11 +1566,17 @@ function onSettled(ctl) {
         }
         break;
       case 'failed':
+        refreshStoppedMessageEditor();
         if (noteRunOutcome('failed')) {
           addVerdict('failed', CLATI18n.msg("web.line_failed_value",{value1:((outcome.error || CLATI18n.msg("web.unknown_error", {}, "unknown error")))},"failed — {value1}"));
         }
         break;
       default: console.warn('[clat] unknown settled outcome:', outcome.type);
+    }
+    // GFB：失败终态的定向提示行——不依赖哪条腿先立终态卡（verdict 去重
+    // 与提示行独立；settled 帧自带 hint 码，重复帧已被 fresh 门拦下）。
+    if (outcome.type === 'failed' && outcome.hint === 'gateway_first_byte') {
+      addNoticeLine(gatewayFirstByteHintText());
     }
     if (outcome.type === 'completed' && rpcId && context.isActive() && !dom.transcript.closest('.hidden,[hidden]') && state.utilitySettings?.automatic_followups !== false && builtinReady('builtin.utility_model')) void loadRoundFollowups(rpcId);
     accountUnfinishedWork(outcome.type, rpcId ? `settled:${rpcId}` : `live:${outcome.type}`);
@@ -2026,7 +2033,17 @@ function addTurnEndNotice(event) {
   const completed = event.reason === 'completed';
   const line = addNoticeLine(CLATI18n.msg("web.line_turn_value_value",{value1:(event.turn),value2:(turnEndText(event.reason))},"turn {value1} · {value2}"), event.type, completed);
   if (!completed) line.classList.add(event.reason?.error ? 'is-error' : 'is-warning');
+  // GFB：失败终态自带的定向提示码 → 紧随终态行的可行动建议（未知码不渲染）。
+  if (event.reason?.hint === 'gateway_first_byte') {
+    addNoticeLine(gatewayFirstByteHintText());
+  }
   return line;
+}
+
+/// GFB（2026-12-15）：网关在等待首个响应字节时掐断连接的定向建议
+///（provider 侧结构化判定，码表见 ModelErrorHint；与 TUI 同句）。
+function gatewayFirstByteHintText() {
+  return CLATI18n.msg("web.turn_hint_gateway_first_byte", {}, "The gateway closed the connection while waiting for the first response byte: a large fresh context can exceed the gateway's first-byte wait, and retries will fail the same way. Start a new session on this vendor, or compact the context before switching.");
 }
 
 function syncEmptyState() {
@@ -2305,6 +2322,10 @@ const stoppedMessageEditors = new WeakMap();
 function lastUserBubble() {
   const users = dom.transcript.querySelectorAll('.msg.user');
   return users[users.length - 1];
+}
+
+function stoppedTurnCanRewind(reason) {
+  return reason?.aborted === 'user' || typeof reason?.error === 'string';
 }
 
 function refreshStoppedMessageEditor() {

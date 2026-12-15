@@ -337,6 +337,10 @@ when both `CLAT_ACP_DSH_FIXTURE` and `CLAT_ACP_DSH_BUN` are unset. Set these to
 the fixture script and Bun executable, respectively, to include it. If either
 variable is set, the probe runs and reports an incomplete or invalid setup.
 The regular ACP tests use the in-tree stdio fixture and still run in CI.
+The same gate skips `away_live_hub`, `memory_live_hub`, `publication_live_hub`
+and `publication_periods_hub` unless both `CLAT_TEST_HUB` and `CLAT_TEST_FINISH`
+are set. Those tests talk to a paired ailiao Hub and are not part of the
+default Linux box.
 
 On macOS, the same gate runs the native Accessibility splitter and Finder probes
 only when `CLAT_CUA_TEST_PIDS` and `CLAT_CUA_FINDER_PID`, respectively, are set

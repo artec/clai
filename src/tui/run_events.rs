@@ -656,6 +656,11 @@ impl App {
                 self.conversation.push_turn_end_message(
                     UiMessage::new("tui.turn_error").arg("detail", failure.error.to_string()),
                 );
+                // GFB：定向提示行（与 attached/回放腿同码表；未知码无第二行）。
+                if failure.hint == Some("gateway_first_byte") {
+                    self.conversation
+                        .push_turn_end_message(UiMessage::new("tui.turn_hint_gateway_first_byte"));
+                }
                 // 底栏限时提示失败原因，转录保留真实终态。
                 self.set_terminal_status(
                     UiMessage::new("tui.run_failed_status")

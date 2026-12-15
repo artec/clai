@@ -14,6 +14,61 @@ pub(super) struct Control(pub Arc<ServeShared>);
 type Error = (i64, &'static str);
 const DENIED: Error = (403, "followup_not_authorized");
 impl Control {
+    fn library(
+        &self,
+        auth: &atlink_client::backend::ScheduleAuthority,
+        method: &str,
+        params: Value,
+        skills: bool,
+    ) -> Result<Value, Error> {
+        let deny = if skills {
+            (403, "skill_denied")
+        } else {
+            (403, "connector_denied")
+        };
+        let invalid = if skills {
+            (400, "invalid_skill")
+        } else {
+            (400, "invalid_connector")
+        };
+        if !auth.live() || !self.library_open(skills) {
+            return Err(if auth.live() {
+                (-32601, "unsupported_capability")
+            } else {
+                deny
+            });
+        }
+        if params.get("projectId").is_none() {
+            let scrub = self.scrubber().map_err(|_| deny)?;
+            return Ok(json!({ "projects": scrub.path_mapper().list_virtual_projects() }));
+        }
+        let project = params["projectId"].as_str().ok_or(invalid)?.to_owned();
+        let scrub = self.scrubber().map_err(|_| deny)?;
+        let (shared, _) = self.project(&project, scrub).map_err(|_| deny)?;
+        let app = shared.app.lock().expect("app");
+        if !app.atlink_control_is_current(auth) {
+            return Err(deny);
+        }
+        if skills {
+            app.remote_skills(true, method, &params)
+        } else {
+            app.remote_connectors(true, method, &params)
+        }
+    }
+
+    fn library_open(&self, skills: bool) -> bool {
+        let app = self.0.app.lock().expect("app");
+        let open = app
+            .atlink_policy()
+            .is_ok_and(|policy| !policy.strict_zero_hub_tcb);
+        let builtin = if skills {
+            "builtin.skills"
+        } else {
+            "builtin.mcp_adapter"
+        };
+        open && app.builtin_available(builtin)
+    }
+
     fn route(&self, t: &FollowupTarget) -> Result<(Arc<ServeShared>, OutboundScrubber), Error> {
         if !t.valid() {
             return Err(DENIED);
@@ -67,7 +122,16 @@ impl ControlHandle for Control {
         params: Value,
     ) -> Result<Value, Error> {
         let deny = (403, "away_denied");
-        if !auth.live() || !away_method(method) {
+        if !auth.live()
+            || !away_method(method)
+            || !self
+                .0
+                .app
+                .lock()
+                .expect("app")
+                .atlink_policy()
+                .is_ok_and(|p| !p.strict_zero_hub_tcb)
+        {
             return Err(deny);
         }
         let scrub = self.scrubber().map_err(|_| deny)?;
@@ -87,6 +151,58 @@ impl ControlHandle for Control {
             return Err(deny);
         }
         shared.atlink_away.control(auth, &id, change)
+    }
+
+    fn memory(
+        &self,
+        auth: &atlink_client::backend::ScheduleAuthority,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, Error> {
+        let deny = (403, "memory_denied");
+        if !auth.live()
+            || !memory_method(method)
+            || !self.0.app.lock().expect("app").atlink_memory_allowed(auth)
+        {
+            return Err(deny);
+        }
+        let scrub = self.scrubber().map_err(|_| deny)?;
+        if method == MEMORY_LIST && params.get("projectId").is_none() {
+            let query: MemoryListRequest =
+                serde_json::from_value(params).map_err(|_| (400, "invalid_memory"))?;
+            if !query.valid() {
+                return Err((400, "invalid_memory"));
+            }
+            return Ok(json!({
+                "projects": scrub.path_mapper().list_virtual_projects(),
+                "remoteMemoryEnabled": true,
+            }));
+        }
+        let project = params["projectId"]
+            .as_str()
+            .ok_or((400, "invalid_memory"))?
+            .to_owned();
+        let (shared, scrub) = self.project(&project, scrub).map_err(|_| deny)?;
+        let app = shared.app.lock().expect("app");
+        app.remote_memory(auth, &project, method, params, &scrub)
+    }
+
+    fn skills(
+        &self,
+        auth: &atlink_client::backend::ScheduleAuthority,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, Error> {
+        self.library(auth, method, params, true)
+    }
+
+    fn connectors(
+        &self,
+        auth: &atlink_client::backend::ScheduleAuthority,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, Error> {
+        self.library(auth, method, params, false)
     }
 
     fn schedule(

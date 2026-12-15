@@ -3642,9 +3642,9 @@ F9 reveals the available summary and recorded scope. Failed or cancelled
 attempts do not create a success disclosure, and reopening the conversation
 uses the same journal identity to avoid duplicates.
 
-The F6 workbench offers **Edit last prompt** for a final user-aborted,
-text-only turn that passes the same side-effect and pending-input checks as
-Web. Edit the text, press Enter to review, then Enter again to replace and
+The F6 workbench offers **Edit last prompt** for a final text-only turn that
+the user stopped, or that ended because the model run failed, when it passes
+the same side-effect and pending-input checks as Web. Edit the text, press Enter to review, then Enter again to replace and
 resend; Esc cancels. Shift+Enter inserts a newline. Other turns cannot be
 rewound, and an uncertain result reloads the conversation while preserving
 the edited text in the composer. Existing composer drafts are retained; a successful
@@ -3768,8 +3768,8 @@ the same conversation and starts the edited text through normal input
 admission. The original message and its response are removed from replay and
 model context. Earlier turns and project files are preserved.
 
-The first version permits only a user-stopped ordinary text turn with no tool
-activity. Attachments, steering, context maintenance, workflow state or
+The Host permits a user-stopped ordinary text turn, and the same kind of turn
+when the model run failed, with no tool activity. Attachments, steering, context maintenance, workflow state or
 unrecognized records in the affected turn can make the action unavailable.
 An earlier completed goal is preserved and does not block editing a later
 stopped text turn.

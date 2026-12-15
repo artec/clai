@@ -209,9 +209,17 @@ pub struct ReplayRetryFailure {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ReplayTurnEnd {
     Completed,
-    Aborted { cause: String },
+    Aborted {
+        cause: String,
+    },
     Blocked,
-    Error { message: String },
+    /// `hint`（GFB，2026-12-15）：终态自带的定向提示码
+    /// （`ModelErrorHint::as_str`，journal `reason.error.hint`）；None =
+    /// 无定向解释，呈现层用通用错误通知。
+    Error {
+        message: String,
+        hint: Option<String>,
+    },
     MaxTokens,
     Interrupted,
 }
@@ -585,6 +593,7 @@ fn turn_end_reason(reason: Option<&Value>) -> ReplayTurnEnd {
     let Some(reason) = reason else {
         return ReplayTurnEnd::Error {
             message: "turn/end without a reason".into(),
+            hint: None,
         };
     };
     match reason.get("kind").and_then(Value::as_str) {
@@ -606,12 +615,17 @@ fn turn_end_reason(reason: Option<&Value>) -> ReplayTurnEnd {
                 .and_then(Value::as_str)
                 .map(str::to_owned)
                 .unwrap_or_else(|| reason.to_string()),
+            hint: reason
+                .pointer("/error/hint")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
         },
         other => ReplayTurnEnd::Error {
             message: format!(
                 "unsupported turn-end kind: {}",
                 other.unwrap_or("<missing>")
             ),
+            hint: None,
         },
     }
 }
@@ -1114,6 +1128,20 @@ mod tests {
                 ),
                 ReplayTurnEnd::Error {
                     message: "boom".into(),
+                    hint: None,
+                },
+            ),
+            // GFB：journal reason.error.hint → ReplayTurnEnd 的提示码。
+            (
+                payloads::turn_end(
+                    1,
+                    &TurnEndReason::Error {
+                        error: json!({"message": "cut", "hint": "gateway_first_byte"}),
+                    },
+                ),
+                ReplayTurnEnd::Error {
+                    message: "cut".into(),
+                    hint: Some("gateway_first_byte".into()),
                 },
             ),
         ];
@@ -1144,7 +1172,8 @@ mod tests {
                 turn: 1,
                 time_ms: 1002,
                 reason: ReplayTurnEnd::Error {
-                    message: "unsupported turn-end kind: future-cause".into()
+                    message: "unsupported turn-end kind: future-cause".into(),
+                    hint: None,
                 },
             }]
         );

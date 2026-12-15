@@ -60,6 +60,7 @@ impl Run<'_> {
             }
             let mut failure = state.fail(events, &self.steering, format!("model error: {error}"));
             failure.model_kind = Some(error.kind());
+            failure.model_hint = error.model_hint();
             return Err(failure);
         }
     }

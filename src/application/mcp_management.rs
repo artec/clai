@@ -139,3 +139,6 @@ fn prepare_cwd(storage: &Path, config: &McpServerConfig) -> Result<PathBuf, Stri
     }
     Ok(resolved)
 }
+
+#[path = "remote_connectors.rs"]
+mod remote_connectors;

@@ -26,6 +26,9 @@ enum LinkAction {
         pub_key_hex: String,
         sig_b64: String,
     },
+    RemoteMemory {
+        enabled: bool,
+    },
 }
 
 /// 执行 `clat link <action>`，返回进程退出码。
@@ -90,6 +93,22 @@ where
         "unbind" if words.as_slice() == ["unbind", "--confirm"] => Ok(LinkAction::Unbind),
         "bind" => parse_bind_args(&words[1..], locale),
         "trust-key" => parse_trust_key_args(&words[1..], locale),
+        "memory" => match words
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .as_slice()
+        {
+            ["memory", "on"] => Ok(LinkAction::RemoteMemory { enabled: true }),
+            ["memory", "off"] => Ok(LinkAction::RemoteMemory { enabled: false }),
+            _ => {
+                eprintln!(
+                    "{}",
+                    locale.render(&UiMessage::new("cli.link_args").arg("action", "memory"))
+                );
+                Err(2)
+            }
+        },
         "status" | "unbind" => {
             eprintln!(
                 "{}",
@@ -227,6 +246,20 @@ fn execute_action(
             pub_key_hex,
             sig_b64,
         } => run_trust_key(application, &pub_key_hex, &sig_b64, locale),
+        LinkAction::RemoteMemory { enabled } => {
+            let mut policy = application.atlink_policy()?;
+            policy.remote_memory_enabled = enabled;
+            application.set_atlink_policy(policy)?;
+            println!(
+                "{}",
+                locale.text(if enabled {
+                    "cli.link_memory_on"
+                } else {
+                    "cli.link_memory_off"
+                })
+            );
+            Ok(())
+        }
     }
 }
 
@@ -417,6 +450,18 @@ mod tests {
                 replace: true,
                 ..
             } if machine_label == "my-mac"
+        ));
+        assert!(matches!(
+            parse_action(["memory".to_owned(), "on".to_owned()], locale),
+            Ok(LinkAction::RemoteMemory { enabled: true })
+        ));
+        assert!(matches!(
+            parse_action(["memory".to_owned(), "off".to_owned()], locale),
+            Ok(LinkAction::RemoteMemory { enabled: false })
+        ));
+        assert!(matches!(
+            parse_action(["memory".to_owned()], locale),
+            Err(2)
         ));
     }
 }

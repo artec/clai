@@ -227,6 +227,7 @@ impl RunWorker {
                 self.deps.goal_service.disarm();
                 round.result = Err(ApplicationRunFailure {
                     receipt: None,
+                    hint: None,
                     error: format!("goal progress could not commit after the round: {error}"),
                     turns: accounting.turns,
                     usage: accounting.usage,
@@ -240,6 +241,7 @@ impl RunWorker {
             self.deps.goal_service.disarm();
             ApplicationRunFailure {
                 receipt: None,
+                hint: None,
                 error: format!("goal continuation reservation failed: {error}"),
                 turns: accounting.turns,
                 usage: accounting.usage,
@@ -293,6 +295,7 @@ impl RunWorker {
         self.deps.goal_service.disarm();
         ApplicationRunFailure {
             receipt: None,
+            hint: None,
             error,
             turns: self.aggregate_turns,
             usage: self.aggregate_usage.clone(),
@@ -317,6 +320,7 @@ impl RunWorker {
             (result, Ok(())) => result,
             (Ok(done), Err(error)) => Err(ApplicationRunFailure {
                 receipt: None,
+                hint: None,
                 error: format!("run scope cleanup failed: {error}"),
                 turns: done.turns,
                 usage: done.usage,
@@ -410,6 +414,7 @@ impl RunWorker {
             (result, Ok(())) => result,
             (Ok(done), Err(error)) => Err(ApplicationRunFailure {
                 receipt: done.receipt,
+                hint: None,
                 error: format!("target cleanup failed: {error}"),
                 turns: done.turns,
                 usage: done.usage,

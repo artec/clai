@@ -198,9 +198,18 @@ impl OpenAiCompatibleModel {
                 .build();
         }
 
+        // GFB 计时基点：send 阶段失败时按构造还没有任何响应字节，配合
+        // 等待耗时即可判别"网关首字死线掐断"（见 [`gateway_first_byte_cut`]）。
+        let send_started = std::time::Instant::now();
         let response = match super::race_send_with_cancel(move || request.send(encoded), cancel) {
             super::CancelRaceOutcome::Completed(result) => result.map_err(|error| {
-                ModelError::transport(format!("compatible API request failed: {error}"))
+                let mut failure =
+                    ModelError::transport(format!("compatible API request failed: {error}"));
+                if gateway_first_byte_cut(send_started.elapsed(), &error) {
+                    failure =
+                        failure.with_model_hint(crate::model::ModelErrorHint::GatewayFirstByte);
+                }
+                failure
             })?,
             super::CancelRaceOutcome::Cancelled => return Ok(None),
             super::CancelRaceOutcome::HelperLost => {
@@ -507,6 +516,28 @@ fn tool_output_text(result: &ToolResult) -> String {
         Value::String(text) => text.clone(),
         value => serde_json::to_string(value).unwrap_or_else(|_| "null".into()),
     }
+}
+
+/// GFB（gateway first-byte，2026-12-15 实测）：部分套餐网关（火山方舟
+/// plan 端点，掐断点 ~30–35s）在首个响应字节迟迟不到时直接掐断 TLS
+/// 连接而不回 HTTP 错误；重试会重走同样的冷 prefill 再撞同一条线。
+/// 判据全部结构化（不解析显示文本）：send 阶段失败时按构造零响应
+/// 字节，等待 ≥ [`FIRST_BYTE_CUT_AFTER`] 且 io 形状是对端掐断
+///（reset/aborted/unexpected-eof）。ureq 的各超时是独立的
+/// `Error::Timeout` 变体，连接超时不会误入。
+const FIRST_BYTE_CUT_AFTER: Duration = Duration::from_secs(25);
+
+fn gateway_first_byte_cut(elapsed: Duration, error: &ureq::Error) -> bool {
+    elapsed >= FIRST_BYTE_CUT_AFTER
+        && matches!(
+            error,
+            ureq::Error::Io(io) if matches!(
+                io.kind(),
+                std::io::ErrorKind::ConnectionReset
+                    | std::io::ErrorKind::ConnectionAborted
+                    | std::io::ErrorKind::UnexpectedEof
+            )
+        )
 }
 
 pub(crate) fn join_endpoint(endpoint: &str, request_path: &str) -> String {
@@ -1577,6 +1608,24 @@ mod tests {
             println!("{metric}");
         }
         std::fs::remove_dir_all(&root).expect("remove MM-5 profile artifacts");
+    }
+
+    /// GFB（2026-12-15）：首字死线分类判据——只有"长时间静默后对端
+    /// 掐断"才分类。现场实例（会话 fb38f30d，VA plan 入口 ~51 万 token
+    /// 冷上下文）7 次尝试全部在 33–43s 被掐：reset/unexpected-eof 两种
+    /// io 形状 × 长等待全命中；快速失败与其他 io 形状不误入。ureq 的
+    /// 超时是独立 `Error::Timeout` 变体，天然不会走到 Io 臂。
+    #[test]
+    fn gateway_first_byte_cut_requires_long_silent_peer_cut() {
+        let reset = ureq::Error::Io(std::io::Error::from(std::io::ErrorKind::ConnectionReset));
+        let eof = ureq::Error::Io(std::io::Error::from(std::io::ErrorKind::UnexpectedEof));
+        let aborted = ureq::Error::Io(std::io::Error::from(std::io::ErrorKind::ConnectionAborted));
+        let refused = ureq::Error::Io(std::io::Error::from(std::io::ErrorKind::ConnectionRefused));
+        assert!(gateway_first_byte_cut(Duration::from_secs(33), &reset));
+        assert!(gateway_first_byte_cut(Duration::from_secs(43), &eof));
+        assert!(gateway_first_byte_cut(Duration::from_secs(30), &aborted));
+        assert!(!gateway_first_byte_cut(Duration::from_millis(120), &reset));
+        assert!(!gateway_first_byte_cut(Duration::from_secs(33), &refused));
     }
 
     /// M3：手写 base64 的已知向量（无第三方依赖的代价——正确性必须

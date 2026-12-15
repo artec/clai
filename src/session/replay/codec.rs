@@ -36,6 +36,8 @@ pub(super) fn turn_end<'de, D: Deserializer<'de>>(de: D) -> Result<ReplayTurnEnd
             if let Some(message) = value.get("error").and_then(Value::as_str) {
                 return Ok(ReplayTurnEnd::Error {
                     message: message.into(),
+                    // GFB：与 shapes.rs 的 replay_turn_end_json 对称（可选键）。
+                    hint: value.get("hint").and_then(Value::as_str).map(str::to_owned),
                 });
             }
             Err(D::Error::custom("unknown replay turn termination"))

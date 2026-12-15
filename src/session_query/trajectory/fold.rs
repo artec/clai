@@ -118,7 +118,8 @@ impl Projection {
     fn end(&mut self, event: &SessionEvent, turn: Option<u64>, reason: ReplayTurnEnd) {
         let (status, body) = match reason {
             ReplayTurnEnd::Completed => ("succeeded", String::new()),
-            ReplayTurnEnd::Error { message } => ("failed", message),
+            // hint（GFB）是呈现侧提示码，轨迹行不计入。
+            ReplayTurnEnd::Error { message, .. } => ("failed", message),
             ReplayTurnEnd::Aborted { cause } => ("cancelled", cause),
             ReplayTurnEnd::Interrupted => ("cancelled", String::new()),
             ReplayTurnEnd::Blocked => ("blocked", String::new()),

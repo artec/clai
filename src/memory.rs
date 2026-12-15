@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 const FILE_NAME: &str = "memory.json";
 const UNIT: (&str, u64) = ("memory", 1);
@@ -49,6 +49,9 @@ impl MemoryScope {
         })
     }
 }
+
+mod remote;
+pub(crate) use remote::RemoteMemoryWriteError;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -115,20 +118,41 @@ pub(crate) struct MemoryService {
     dir: Dir,
     project_root: PathBuf,
     project_key: String,
+    store: Arc<StoreCell>,
+}
+
+// Host mounts and plugin reloads share a process-wide root lease. Keep just
+// one CAS domain per root, and reload from disk after its last mount closes.
+type StoreCell = OnceLock<Result<Store, String>>;
+struct Store {
     state: Mutex<MemoryFile>,
     diagnostic: Mutex<Option<String>>,
 }
 
-impl MemoryService {
-    pub(crate) fn open(storage_root: &Path, project_root: &Path) -> Result<Self, String> {
-        let root = storage_root
-            .canonicalize()
-            .map_err(|error| format!("cannot canonicalize memory root: {error}"))?;
-        let dir = Dir::open_ambient_dir(&root, cap_std::ambient_authority())
-            .map_err(|error| format!("cannot open memory root: {error}"))?;
+impl Store {
+    fn open(root: &Path, dir: &Dir) -> Result<Arc<StoreCell>, String> {
+        static ROOTS: Mutex<BTreeMap<PathBuf, Weak<StoreCell>>> = Mutex::new(BTreeMap::new());
+        let cell = {
+            let mut roots = ROOTS.lock().map_err(|_| "memory registry poisoned")?;
+            roots.retain(|_, weak| weak.strong_count() > 0);
+            let slot = roots.entry(root.to_owned()).or_default();
+            slot.upgrade().unwrap_or_else(|| {
+                let cell = Arc::new(OnceLock::new());
+                *slot = Arc::downgrade(&cell);
+                cell
+            })
+        };
+        // Never hold the registry lock across disk access or salvage.
+        if let Err(error) = cell.get_or_init(|| Self::load(root, dir)) {
+            return Err(error.clone());
+        }
+        Ok(cell)
+    }
+
+    fn load(root: &Path, dir: &Dir) -> Result<Self, String> {
         let (state, diagnostic) = match json_file::load_limited::<MemoryFile>(
-            &dir,
-            &root,
+            dir,
+            root,
             FILE_NAME,
             UNIT,
             MAX_MEMORY_FILE_BYTES,
@@ -146,6 +170,21 @@ impl MemoryService {
             ),
             Err(error) => return Err(error.message()),
         };
+        Ok(Self {
+            state: Mutex::new(state),
+            diagnostic: Mutex::new(diagnostic),
+        })
+    }
+}
+
+impl MemoryService {
+    pub(crate) fn open(storage_root: &Path, project_root: &Path) -> Result<Self, String> {
+        let root = storage_root
+            .canonicalize()
+            .map_err(|error| format!("cannot canonicalize memory root: {error}"))?;
+        let dir = Dir::open_ambient_dir(&root, cap_std::ambient_authority())
+            .map_err(|error| format!("cannot open memory root: {error}"))?;
+        let store = Store::open(&root, &dir)?;
         let project_root = project_root
             .canonicalize()
             .unwrap_or_else(|_| project_root.to_path_buf());
@@ -156,13 +195,23 @@ impl MemoryService {
             dir,
             project_root,
             project_key,
-            state: Mutex::new(state),
-            diagnostic: Mutex::new(diagnostic),
+            store,
         })
     }
 
+    fn store(&self) -> &Store {
+        self.store
+            .get()
+            .and_then(|s| s.as_ref().ok())
+            .expect("initialized memory store")
+    }
+
     pub(crate) fn take_diagnostic(&self) -> Option<String> {
-        self.diagnostic.lock().expect("memory diagnostic").take()
+        self.store()
+            .diagnostic
+            .lock()
+            .expect("memory diagnostic")
+            .take()
     }
 
     pub(crate) fn add(
@@ -254,6 +303,7 @@ impl MemoryService {
 
     pub(crate) fn get(&self, id: &str) -> Result<Option<MemoryHit>, String> {
         let record = self
+            .store()
             .state
             .lock()
             .map_err(|_| "memory lock poisoned".to_owned())?
@@ -275,6 +325,7 @@ impl MemoryService {
 
     pub(crate) fn list(&self, scope: Option<MemoryScope>) -> Result<Vec<MemoryHit>, String> {
         let mut records = self
+            .store()
             .state
             .lock()
             .map_err(|_| "memory lock poisoned".to_owned())?
@@ -313,6 +364,7 @@ impl MemoryService {
         }
         let query_lower = query.to_lowercase();
         let mut ranked = self
+            .store()
             .state
             .lock()
             .map_err(|_| "memory lock poisoned".to_owned())?
@@ -417,16 +469,16 @@ impl MemoryService {
         mutate: impl FnOnce(&mut MemoryFile) -> Result<T, String>,
     ) -> Result<T, String> {
         let mut state = self
+            .store()
             .state
             .lock()
             .map_err(|_| "memory lock poisoned".to_owned())?;
-        let backup = state.clone();
-        let result = mutate(&mut state)?;
-        validate_memory_file(&state)?;
-        if let Err(error) = json_file::write(&self.dir, &self.root, FILE_NAME, &*state) {
-            *state = backup;
-            return Err(format!("cannot save {FILE_NAME}: {error}"));
-        }
+        let mut candidate = state.clone();
+        let result = mutate(&mut candidate)?;
+        validate_memory_file(&candidate)?;
+        json_file::write(&self.dir, &self.root, FILE_NAME, &candidate)
+            .map_err(|error| format!("cannot save {FILE_NAME}: {error}"))?;
+        *state = candidate;
         Ok(result)
     }
 
@@ -738,6 +790,29 @@ mod tests {
         )
         .unwrap();
         assert!(MemoryService::open(&storage, &project).is_err());
+    }
+
+    #[test]
+    fn memory_parallel_mounts_cannot_restore_old_versions_or_erase_siblings() {
+        let (first, storage, root) = service("memory-parallel");
+        let shared = first.add(MemoryScope::User, "before", None).unwrap();
+        let sibling = root.with_file_name("sibling");
+        std::fs::create_dir_all(&sibling).unwrap();
+        let other = MemoryService::open(&storage, &sibling).unwrap();
+        let mine = first.add(MemoryScope::Project, "mine", None).unwrap();
+        let newer = first.update(&shared.id, 1, "current").unwrap();
+        assert!(other.update(&shared.id, 1, "stale").is_err());
+        assert!(other.delete(&shared.id, 1).is_err());
+        assert_eq!(other.get(&shared.id).unwrap().unwrap().record, newer);
+        let theirs = other.add(MemoryScope::Project, "theirs", None).unwrap();
+        assert!(other.get(&mine.id).is_err());
+        assert!(first.get(&theirs.id).is_err());
+        drop((first, other));
+        let reopened = MemoryService::open(&storage, &root).unwrap();
+        assert_eq!(reopened.get(&mine.id).unwrap().unwrap().record, mine);
+        assert_eq!(reopened.get(&shared.id).unwrap().unwrap().record, newer);
+        let second = MemoryService::open(&storage, &sibling).unwrap();
+        assert_eq!(second.get(&theirs.id).unwrap().unwrap().record, theirs);
     }
 
     #[test]

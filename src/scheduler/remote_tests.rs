@@ -278,7 +278,7 @@ fn remote_schedule_deletion_preserves_rate_limit_and_request_history() {
             .transaction(|doc| {
                 let o = &mut doc.remote_drafts[0];
                 assert_eq!(o.client_request_id, first.client_request_id);
-                o.created_at = now_ms() - hours * 3600_000;
+                o.created_at = now_ms() - hours * 3_600_000;
                 o.deleted_at = Some(o.created_at);
                 Ok(())
             })

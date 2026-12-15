@@ -328,17 +328,35 @@ impl TrustedProjectApplication {
 
     // ----- ATLink 原生反向拨号状态与策略门面（凭据由 atlink-client 独立 0600 落盘）-----
 
-    pub(crate) fn atlink_control_is_current(&self, auth: &atlink_client::backend::ScheduleAuthority) -> bool {
+    pub(crate) fn atlink_control_is_current(
+        &self,
+        auth: &atlink_client::backend::ScheduleAuthority,
+    ) -> bool {
         let dir = self.atlink_state_dir();
         let Ok(b) = atlink_client::BoundIdentity::load_from_dir(&dir) else {
             return false;
         };
         auth.live()
-            && b.hub_url == auth.hub_url && b.agent_id == auth.connection.agent_id
+            && self.atlink_policy().is_ok_and(|p| !p.strict_zero_hub_tcb)
+            && b.hub_url == auth.hub_url
+            && b.agent_id == auth.connection.agent_id
             && b.require_agent_token().is_ok()
             && self.control.is_project_trusted(&self.canonical_root)
             && atlink_client::LocalLedger::open(&dir, &b.ledger_id)
-                .and_then(|l| l.last_committed_lease_epoch()).ok() == Some(auth.connection.lease_epoch)
+                .and_then(|l| l.last_committed_lease_epoch())
+                .ok()
+                == Some(auth.connection.lease_epoch)
+    }
+
+    /// 核验远程记忆中心是否已由主人在本机显式开放、内置记忆可用且当前控制连接仍有效。
+    pub(crate) fn atlink_memory_allowed(
+        &self,
+        auth: &atlink_client::backend::ScheduleAuthority,
+    ) -> bool {
+        self.atlink_policy()
+            .is_ok_and(|p| p.remote_memory_enabled && !p.strict_zero_hub_tcb)
+            && self.builtin_available("builtin.memory")
+            && self.atlink_control_is_current(auth)
     }
 
     pub(crate) fn atlink_state_dir(&self) -> std::path::PathBuf {

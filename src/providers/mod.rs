@@ -792,6 +792,10 @@ impl RetryModel {
         if let Some(hint) = error.retry_hint() {
             annotated = annotated.with_retry_hint(hint);
         }
+        // GFB：定向提示随耗尽包装透传（仅呈现用，不影响重试判定）。
+        if let Some(model_hint) = error.model_hint() {
+            annotated = annotated.with_model_hint(model_hint);
+        }
         annotated
     }
 
@@ -1724,6 +1728,21 @@ mod tests {
             )),
             "unexpected stream events in sink: {sink:?}"
         );
+    }
+
+    /// GFB：定向提示码必须穿过 exhausted 包装（终态呈现依赖它）。
+    #[test]
+    fn exhausted_keeps_the_model_hint_for_presentation() {
+        let error = ModelError::transport("compatible API request failed: cut")
+            .with_model_hint(crate::model::ModelErrorHint::GatewayFirstByte);
+        let annotated = RetryModel::exhausted(error, 4, "");
+        assert_eq!(
+            annotated.model_hint(),
+            Some(crate::model::ModelErrorHint::GatewayFirstByte),
+            "hint must survive the exhausted wrapper"
+        );
+        assert_eq!(annotated.kind(), ModelErrorKind::Transport);
+        assert!(annotated.to_string().contains("4 attempts"));
     }
 
     #[test]

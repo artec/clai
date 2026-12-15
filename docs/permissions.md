@@ -220,6 +220,15 @@ a delayed notification. The attached TUI dismisses its matching dialog. Merely c
 one client's prompt on disconnect does not submit a denial on another client's
 behalf; the server retains the timeout and all-subscribers-lost policy above.
 
+### ATLink remote chat
+
+The [project's away mode](atlink.md#away-mode-for-a-connected-project)
+can further restrict an ATLink chat. The Host applies the current profile
+after the base policy and prepared tool requirements. It preserves denials
+and unavailable decisions. A temporary profile rejects requests that
+still need human approval. The Host checks again after a human response
+so an outstanding approval cannot bypass a newly applied restriction.
+
 ### WeChat approval
 
 When `clat serve --im wechat` is enabled, an explicitly paired WeChat user can

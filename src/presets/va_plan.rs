@@ -70,6 +70,20 @@
 //! 账号 AK/SK V4 签名，凭据存于 设置→授权，腾讯 Hy 同款模式）→ 已
 //! 登记 `vendor_has_five_hour_limit`（激活目标 `va-coding-plan`）。
 //!
+//! 网关首字死线（2026-12-15 实测，Agent 入口）：首个响应字节未在约
+//! 30–35 秒内到达时，plan 网关不回 HTTP 错误而是直接掐断 TLS 连接
+//!（客户端表现为 close_notify/connection reset，重试重走冷 prefill
+//! 必然同样命中）。实测阶梯：tiny 2.1s、~11.6 万 token 冷 prefill
+//! ~10s、~26 万 token（含 11.6 万前缀缓存命中）6.4s 均通过；~46 万
+//! token 冷请求 ~35.3s 被掐；75s 连续流式存活（死线只看首字，不看
+//! 连接时长）。端点带前缀缓存（命中后请求数秒首字），故该坑只咬
+//! 冷 prefill——现场实例即跨厂商中途切换带着 ~51 万 token 上下文
+//!（4/4 于 33–41s 被掐）。开工于目标厂商、或切换前压缩上下文；
+//! 冷上下文 ≲30 万 token 实测安全。Coding 入口存量 Key 401 无法
+//! 复测（providers.md 2026-12-05 已记录该 Key 失效）。该形态已由
+//! `ModelErrorHint::GatewayFirstByte`（send 阶段零响应字节 + ≥25s
+//! 静默 + 对端掐断 io 形状）在终态追加本地化建议（不改重试策略）。
+//!
 //! 使用条款注意（同 Hy Token Plan 的 Terms-of-use note 先例）：官方
 //! 套餐概览声明额度仅在支持的 AI 编程工具中生效，非支持场景使用套餐
 //! Base URL 与 API Key 可能被认定滥用。CLAT 是本地编码 Agent，与官方

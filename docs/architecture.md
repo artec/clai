@@ -587,7 +587,9 @@ frontend transcript. `application/rewind.rs` exposes the eligibility check and
 replacement admission to standalone TUI and the Host. The check binds the
 selected session and user-message sequence to a physical journal revision;
 the Application also rejects unsafe pending-input, workflow and file-review
-states. Only a tail satisfying the session service's rewind rules is eligible.
+states. The session service admits the latest tool-free text turn when the
+user cancelled it or the model run failed. A completed turn, and any turn
+that called a tool, stays ineligible.
 
 For an attached client, `session.rewind.check` returns that revision together
 with the Host selection generation. `session.rewind.send` checks the generation

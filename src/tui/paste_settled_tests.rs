@@ -395,6 +395,7 @@ fn attached_replay_keeps_failure_reason() {
                 time_ms: 0,
                 reason: crate::session::replay::ReplayTurnEnd::Error {
                     message: "intentional failure (ag4 fixture)".into(),
+                    hint: None,
                 },
             }),
         )));
@@ -467,6 +468,7 @@ fn attached_replay_error_redacts_synthetic_credentials() {
                 time_ms: 0,
                 reason: crate::session::replay::ReplayTurnEnd::Error {
                     message: synthetic.into(),
+                    hint: None,
                 },
             }),
         )));
@@ -603,6 +605,7 @@ fn attached_replay_error_redacts_folded_bearer() {
                 time_ms: 0,
                 reason: crate::session::replay::ReplayTurnEnd::Error {
                     message: synthetic.into(),
+                    hint: None,
                 },
             }),
         )));

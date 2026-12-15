@@ -1492,6 +1492,7 @@ mod tests {
             time_ms: 5000,
             reason: crate::session::replay::ReplayTurnEnd::Error {
                 message: "failed".into(),
+                hint: None,
             },
         };
         let mut final_answer = answer(4, 1, "final");
@@ -1630,6 +1631,7 @@ mod tests {
         // 异常失败（Error）的轮次：失败工具卡必须保持外露以便一眼排查。
         let failed_events = make_events(crate::session::replay::ReplayTurnEnd::Error {
             message: "boom".into(),
+            hint: None,
         });
         let mut failed = ConversationModel::from_replay(&failed_events);
         failed.set_rounds_context(false);

@@ -69,14 +69,8 @@ impl PermissionRequest {
 pub type BoxedAskFn =
     Box<dyn Fn(PermissionRequest, &crate::model::CancelToken) -> PermissionDecision + Send + Sync>;
 
-/// An invocation-specific ceiling. It cannot turn a denial into a grant.
-#[derive(Debug, PartialEq, Eq)]
-pub enum PermissionRestriction {
-    Standard,
-    Confirm,
-    OnlyIfAllowed,
-    Deny,
-}
+mod interactive;
+pub use interactive::PermissionRestriction;
 
 pub trait PermissionApprover: Send + Sync {
     fn restriction(&self, _tool: &ToolDefinition, _call: &ToolCall) -> PermissionRestriction {
@@ -197,69 +191,6 @@ impl PermissionPolicy for InteractivePermissionPolicy {
             call,
             prepared.and_then(|prepared| prepared.approval.as_ref()),
         )
-    }
-}
-
-impl InteractivePermissionPolicy {
-    fn resolve(
-        &self,
-        decision: PermissionDecision,
-        tool: &ToolDefinition,
-        call: &ToolCall,
-        approval: Option<&crate::tool::PreparedApproval>,
-    ) -> PermissionDecision {
-        let decision = match approval {
-            Some(approval) if approval.cancel.is_cancelled() => {
-                return PermissionDecision::Deny {
-                    reason: "application authorization is no longer active".into(),
-                };
-            }
-            Some(approval)
-                if matches!(decision, PermissionDecision::Ask { .. })
-                    || (approval.required && decision == PermissionDecision::Allow) =>
-            {
-                PermissionDecision::Ask {
-                    reason: approval.reason.clone(),
-                }
-            }
-            _ => decision,
-        };
-        let decision = match decision {
-            PermissionDecision::Ask { reason } => {
-                let request = PermissionRequest {
-                    tool: tool.name.clone(),
-                    effect: tool.effect,
-                    reason,
-                    arguments: approval.map_or_else(
-                        || call.arguments.clone(),
-                        |approval| approval.arguments.clone(),
-                    ),
-                    call_id: call.id.clone(),
-                };
-                let cancel = approval.map_or(&self.cancel, |approval| &approval.cancel);
-                match self.approver.decide(request, cancel) {
-                    // The approver answers with a final decision only.
-                    PermissionDecision::Ask { .. } => PermissionDecision::Deny {
-                        reason: "approver returned an unresolved decision".into(),
-                    },
-                    decision => decision,
-                }
-            }
-            decision => decision,
-        };
-        if let Some(approval) = approval {
-            if approval.cancel.is_cancelled() {
-                return PermissionDecision::Deny {
-                    reason: "application authorization is no longer active".into(),
-                };
-            }
-            if decision == PermissionDecision::Allow {
-                approval
-                    .permit
-                    .store(true, std::sync::atomic::Ordering::Release);
-            }
-        }
-        decision
     }
 }
 
