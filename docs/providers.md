@@ -765,6 +765,35 @@ the shared Ceramic proxy (see [Web tools](web.md)). The Coding Plan leg is
 wired through the same path-prefix rule but could not be verified: the
 stored `Volcengine` key was rejected with HTTP 401 on `/api/coding/v3`.
 
+**Gateway first-byte deadline** (2026-12-15, measured from a live failure
+on the Agent entry): when the first response byte has not arrived within
+roughly 30–35 seconds the plan gateways drop the TLS connection instead of
+returning an HTTP error — the client sees `peer closed connection without
+sending TLS close_notify`, and every retry re-runs the cold prefill and
+hits the same deadline. Measured ladder with the full conversation
+parameter set (`reasoning_effort` max, `max_tokens` 262,144,
+`include_usage`): tiny answers in ~2s, a ~116K-token cold prefill reaches
+first byte in ~10s, ~260K tokens with a ~116K prefix-cache hit in ~6.4s,
+while a ~460K-token cold request is cut at ~35.3s; a 75-second continuous
+stream survives, so the deadline is about the first byte, not connection
+duration. The production failure was a ~510K-token cold context — a
+mid-session vendor switch, 4/4 attempts cut at 33–41s. The plan endpoint
+does keep a prompt prefix cache, so warm follow-ups stay fast; the cliff
+only bites cold prefills. Practical bounds: keep cold contexts below
+roughly 300K tokens, or start the session on the target vendor. The
+Coding entry could not be re-measured (its stored key 401s, see above).
+
+When this exact signature is detected — a send-stage transport failure
+(zero response bytes received) after at least 25s of silence with a
+peer-cut io shape (connection reset/aborted/unexpected EOF; ureq timeouts
+use a separate variant and are excluded) — the provider tags the failure
+with the stable hint code `ModelErrorHint::GatewayFirstByte`
+(`gateway_first_byte`). Hints are presentation-only and never alter retry
+or recovery decisions; the turn-end notice keeps the raw diagnostic and
+appends a localized line advising a fresh session on the vendor or a
+smaller context. This code rides the journal `turn/end`
+(`reason.error.hint`) and the `prompt.settled` failed outcome (`hint`).
+
 **Terms-of-use note**: the plan overview states the allowance is valid
 only inside supported AI coding tools and that using the plan Base URL and
 API Key elsewhere may be treated as abuse. CLAT is a local coding agent of

@@ -30,11 +30,17 @@ toolchain=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
 [ -n "$toolchain" ] || { echo "cannot read channel from rust-toolchain.toml" >&2; exit 1; }
 
 image=clat-ci-box:${toolchain}
+atlink_src="$PWD/../atlink"
+if [ ! -f "$atlink_src/crates/atlink-client/Cargo.toml" ]; then
+    echo "clat-core 依赖同级 atlink 检出：$atlink_src" >&2
+    exit 1
+fi
 echo "== Linux CI 盒子：${image}（rust:${toolchain}-bookworm 基座），--cpus=${cpus}"
 docker build -q -f scripts/ci-box/Dockerfile --build-arg CHANNEL="$toolchain" -t "$image" scripts/ci-box >/dev/null
 
 python3 scripts/ci-box/source-files.py | docker run --rm -i --cpus "$cpus" \
     -v "$PWD":/src:ro \
+    -v "$atlink_src":/atlink:ro \
     -v clat-ci-box-cargo:/cargo-cache \
     -v clat-ci-box-npm:/npm-cache \
     -v clat-ci-box-target:/target \

@@ -39,11 +39,37 @@ pub struct RetryHint {
     pub retry_after: std::time::Duration,
 }
 
+/// Directional presentation hint attached to a [`ModelError`] (GFB,
+/// 2026-12-15). Hints never drive retry or recovery decisions — they only
+/// let the frontends render an actionable explanation next to the raw
+/// diagnostic. Codes are stable wire identifiers ([`ModelErrorHint::as_str`])
+/// matched in presentation layers; unknown codes fall back to the generic
+/// error notice.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ModelErrorHint {
+    /// The peer cut the connection while CLAT was still waiting for the
+    /// first response byte, after a long silent wait (>= 25s). Measured on
+    /// Volcengine Ark plan gateways (cuts at ~30-35s on large cold
+    /// prefills, 2026-12-15): every retry re-runs the same cold prefill
+    /// and hits the same limit, so the actionable advice is a fresh
+    /// session on that vendor or a smaller context.
+    GatewayFirstByte,
+}
+
+impl ModelErrorHint {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::GatewayFirstByte => "gateway_first_byte",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ModelError {
     message: String,
     kind: ModelErrorKind,
     retry_hint: Option<RetryHint>,
+    hint: Option<ModelErrorHint>,
 }
 
 impl ModelError {
@@ -54,6 +80,7 @@ impl ModelError {
             message: message.into(),
             kind: ModelErrorKind::Other,
             retry_hint: None,
+            hint: None,
         }
     }
 
@@ -62,6 +89,7 @@ impl ModelError {
             message: message.into(),
             kind,
             retry_hint: None,
+            hint: None,
         }
     }
 
@@ -86,12 +114,23 @@ impl ModelError {
         self
     }
 
+    /// Attach a directional presentation hint. Presentation only — never
+    /// consulted by retry or recovery logic.
+    pub fn with_model_hint(mut self, hint: ModelErrorHint) -> Self {
+        self.hint = Some(hint);
+        self
+    }
+
     pub fn kind(&self) -> ModelErrorKind {
         self.kind
     }
 
     pub fn retry_hint(&self) -> Option<RetryHint> {
         self.retry_hint
+    }
+
+    pub fn model_hint(&self) -> Option<ModelErrorHint> {
+        self.hint
     }
 }
 
@@ -102,3 +141,25 @@ impl fmt::Display for ModelError {
 }
 
 impl std::error::Error for ModelError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn model_hint_code_is_a_stable_wire_identifier() {
+        assert_eq!(
+            ModelErrorHint::GatewayFirstByte.as_str(),
+            "gateway_first_byte"
+        );
+        let error = ModelError::transport("cut").with_model_hint(ModelErrorHint::GatewayFirstByte);
+        assert_eq!(error.model_hint(), Some(ModelErrorHint::GatewayFirstByte));
+        // Kind stays the retry-relevant classification; hint rides along.
+        assert_eq!(error.kind(), ModelErrorKind::Transport);
+        assert_eq!(
+            ModelError::transport("cut").model_hint(),
+            None,
+            "hint must be opt-in"
+        );
+    }
+}

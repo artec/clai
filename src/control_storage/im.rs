@@ -106,6 +106,8 @@ struct AtlinkState {
     detail_level: String,
     #[serde(default, skip_serializing_if = "is_false")]
     strict_zero_hub_tcb: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    remote_memory_enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     machine_label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -117,6 +119,7 @@ impl AtlinkState {
         !self.receiving
             && self.detail_level.is_empty()
             && !self.strict_zero_hub_tcb
+            && !self.remote_memory_enabled
             && self.machine_label.is_none()
             && self.bound_at.is_none()
     }
@@ -830,12 +833,14 @@ pub(crate) fn atlink_policy(file: &ImFile) -> crate::im::atlink::AtlinkPolicy {
     crate::im::atlink::AtlinkPolicy {
         detail_level,
         strict_zero_hub_tcb: file.atlink.strict_zero_hub_tcb,
+        remote_memory_enabled: file.atlink.remote_memory_enabled,
     }
 }
 
 pub(crate) fn set_atlink_policy(file: &mut ImFile, policy: crate::im::atlink::AtlinkPolicy) {
     file.atlink.detail_level = crate::im::atlink::detail_level_as_str(policy.detail_level).into();
     file.atlink.strict_zero_hub_tcb = policy.strict_zero_hub_tcb;
+    file.atlink.remote_memory_enabled = policy.remote_memory_enabled;
 }
 
 pub(crate) fn atlink_metadata(file: &ImFile) -> (Option<String>, Option<String>) {

@@ -18,7 +18,7 @@ impl Document {
         }
         self.remote_drafts.retain(|o| {
             o.deleted_at
-                .is_none_or(|t| t.saturating_add(48 * 3600_000) > now)
+                .is_none_or(|t| t.saturating_add(48 * 3_600_000) > now)
         });
         let hash = digest(p);
         if let Some((idx, o)) =
@@ -42,7 +42,7 @@ impl Document {
             || self
                 .remote_drafts
                 .iter()
-                .filter(|o| o.created_at > now.saturating_sub(3600_000))
+                .filter(|o| o.created_at > now.saturating_sub(3_600_000))
                 .count()
                 >= 20
         {

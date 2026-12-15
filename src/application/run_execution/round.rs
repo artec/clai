@@ -304,9 +304,15 @@ impl ExecutionOutcome {
                 reason: TurnEndCancelCause::User,
             },
             (Some(Ok(_)), None, None) => TurnEndReason::Completed,
-            (Some(Err(failure)), None, None) => TurnEndReason::Error {
-                error: json!({"message":failure.error.to_string()}),
-            },
+            (Some(Err(failure)), None, None) => {
+                // GFB：定向提示码随终态入 journal（reason 自由 JSON，回放
+                // 适配器按 /error/hint 还原）。
+                let mut error = json!({"message":failure.error.to_string()});
+                if let Some(hint) = failure.error.model_hint() {
+                    error["hint"] = json!(hint.as_str());
+                }
+                TurnEndReason::Error { error }
+            }
             (None, None, None) => TurnEndReason::Error {
                 error: json!({"message":"run worker panicked"}),
             },
@@ -316,6 +322,7 @@ impl ExecutionOutcome {
         let Some(result) = self.outcome else {
             return Err(ApplicationRunFailure {
                 receipt: None,
+                hint: None,
                 error: match (self.panic_text, journal_error) {
                     (Some(text), Some(error)) => format!("{text}; {error}"),
                     (Some(text), None) => text,
@@ -338,10 +345,13 @@ impl ExecutionOutcome {
                 cancelled: self.cancelled,
             })
             .map_err(|failure| {
+                // GFB：提示码先于 into_parts 取出（消费性 API）。
+                let hint = failure.error.model_hint().map(|hint| hint.as_str());
                 let (message, turns, usage, _) = failure.error.into_parts();
                 ApplicationRunFailure {
                     receipt: None,
                     error: message,
+                    hint,
                     turns,
                     usage,
                 }
@@ -349,6 +359,7 @@ impl ExecutionOutcome {
         let base = match (base, self.process_cleanup_error) {
             (Ok(done), Some(error)) => Err(ApplicationRunFailure {
                 receipt: None,
+                hint: None,
                 error: format!("process cleanup failed: {error}"),
                 turns: done.turns,
                 usage: done.usage,
@@ -367,24 +378,28 @@ fn merge_terminal(
         (base, None, None) => base,
         (Ok(done), Some(error), _) => Err(ApplicationRunFailure {
             receipt: None,
+            hint: None,
             error,
             turns: done.turns,
             usage: done.usage,
         }),
         (Ok(done), None, Some(text)) => Err(ApplicationRunFailure {
             receipt: None,
+            hint: None,
             error: format!("{text} (run had completed: {})", done.output),
             turns: done.turns,
             usage: done.usage,
         }),
         (Err(failure), Some(error), _) => Err(ApplicationRunFailure {
             receipt: None,
+            hint: None,
             error: format!("{}; {error}", failure.error),
             turns: failure.turns,
             usage: failure.usage,
         }),
         (Err(failure), None, Some(text)) => Err(ApplicationRunFailure {
             receipt: None,
+            hint: None,
             error: format!("{text}; {}", failure.error),
             turns: failure.turns,
             usage: failure.usage,

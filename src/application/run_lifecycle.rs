@@ -410,6 +410,9 @@ pub struct ApplicationRunFailure {
     /// 前端不得把消息重新入箱。
     pub receipt: Option<Box<crate::message::AdmissionReceipt>>,
     pub error: String,
+    /// GFB：定向提示码（`ModelErrorHint::as_str`；None = 无定向解释）。
+    /// 前端据此选择本地化的可行动文案，未知码回退通用错误通知。
+    pub hint: Option<&'static str>,
     pub turns: usize,
     pub usage: Usage,
 }

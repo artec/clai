@@ -399,6 +399,9 @@ pub struct RunOutput {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RunError {
     pub(crate) model_kind: Option<crate::model::ModelErrorKind>,
+    /// GFB：定向呈现提示（provider 侧结构化判定，随终态透传；仅呈现，
+    /// 不参与重试/恢复判定）。
+    pub(crate) model_hint: Option<crate::model::ModelErrorHint>,
     message: String,
     turns: usize,
     usage: Usage,
@@ -409,6 +412,7 @@ impl RunError {
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             model_kind: None,
+            model_hint: None,
             message: message.into(),
             turns: 0,
             usage: Usage::default(),
@@ -424,6 +428,7 @@ impl RunError {
     ) -> Self {
         Self {
             model_kind: None,
+            model_hint: None,
             message: message.into(),
             turns,
             usage,
@@ -441,6 +446,10 @@ impl RunError {
 
     pub fn items(&self) -> &[ModelItem] {
         &self.items
+    }
+
+    pub fn model_hint(&self) -> Option<crate::model::ModelErrorHint> {
+        self.model_hint
     }
 
     pub fn into_parts(self) -> (String, usize, Usage, Vec<ModelItem>) {

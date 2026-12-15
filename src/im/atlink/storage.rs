@@ -16,6 +16,8 @@ pub(crate) const DEFAULT_ATLINK_HUB_URL: &str = "https://link.at.cn";
 pub(crate) struct AtlinkPolicy {
     pub(crate) detail_level: DetailLevel,
     pub(crate) strict_zero_hub_tcb: bool,
+    /// 是否由主人在本机显式开放手机端查看与编辑项目记忆（默认关闭）。
+    pub(crate) remote_memory_enabled: bool,
 }
 
 impl Default for AtlinkPolicy {
@@ -23,6 +25,7 @@ impl Default for AtlinkPolicy {
         Self {
             detail_level: DetailLevel::Summary,
             strict_zero_hub_tcb: false,
+            remote_memory_enabled: false,
         }
     }
 }

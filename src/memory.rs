@@ -50,6 +50,9 @@ impl MemoryScope {
     }
 }
 
+mod remote;
+pub(crate) use remote::RemoteMemoryWriteError;
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MemoryRecord {

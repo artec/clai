@@ -170,6 +170,17 @@ gated_tests() {
     if [[ -z "${CLAT_CUA_FINDER_PID+x}" ]]; then
         filters+=(--skip cua_live_macos_finder_action_value_is_optional)
     fi
+    # These ignored tests drive a real ailiao Hub. Without the fixture they
+    # unwrap missing CLAT_TEST_HUB / CLAT_TEST_FINISH and fail the gate.
+    if [[ -z "${CLAT_TEST_HUB+x}" || -z "${CLAT_TEST_FINISH+x}" ]]; then
+        echo "Skipping ATLink live Hub fixtures (CLAT_TEST_HUB and CLAT_TEST_FINISH are unset)."
+        filters+=(
+            --skip away_live_hub
+            --skip memory_live_hub
+            --skip publication_periods_hub
+            --skip publication_live_hub
+        )
+    fi
     cargo test --lib -- --ignored "${filters[@]}"
 }
 

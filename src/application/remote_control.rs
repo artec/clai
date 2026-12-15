@@ -348,6 +348,17 @@ impl TrustedProjectApplication {
                 == Some(auth.connection.lease_epoch)
     }
 
+    /// 核验远程记忆中心是否已由主人在本机显式开放、内置记忆可用且当前控制连接仍有效。
+    pub(crate) fn atlink_memory_allowed(
+        &self,
+        auth: &atlink_client::backend::ScheduleAuthority,
+    ) -> bool {
+        self.atlink_policy()
+            .is_ok_and(|p| p.remote_memory_enabled && !p.strict_zero_hub_tcb)
+            && self.builtin_available("builtin.memory")
+            && self.atlink_control_is_current(auth)
+    }
+
     pub(crate) fn atlink_state_dir(&self) -> std::path::PathBuf {
         crate::im::atlink::state_dir_for_storage_root(self.control.root_path())
     }

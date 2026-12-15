@@ -170,7 +170,7 @@ fn verify_workspaces(
         sessions
             .iter()
             .filter(|s| !s.id.as_str().starts_with("briefing-"))
-            .map(|s| s.turns as u64)
+            .map(|s| s.turns)
             .sum::<u64>(),
         5
     );

@@ -67,6 +67,7 @@ fn merge(result: ApplicationRunResult, error: Option<String>) -> ApplicationRunR
         (result, None) => result,
         (Ok(done), Some(error)) => Err(ApplicationRunFailure {
             receipt: done.receipt,
+            hint: None,
             error,
             turns: done.turns,
             usage: done.usage,

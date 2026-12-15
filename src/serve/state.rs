@@ -1006,7 +1006,8 @@ impl ServeShared {
             ),
             Some(Err(failure)) => (
                 failure.receipt.clone(),
-                super::shapes::settled_failed(&failure.error),
+                // GFB：失败 settled 帧携带定向提示码（呈现层据此选文案）。
+                super::shapes::settled_failed_with_hint(&failure.error, failure.hint),
             ),
             None => (
                 None,

@@ -143,6 +143,7 @@ fn tick(
                     active,
                     Err(crate::ApplicationRunFailure {
                         receipt: None,
+                        hint: None,
                         error: "automatic Run worker exited without a result".into(),
                         turns: 0,
                         usage: Default::default(),
@@ -234,6 +235,7 @@ fn start(shared: &Arc<ServeShared>) -> Result<Option<Running>, crate::Applicatio
         Err(error) => {
             let failure = Err(crate::ApplicationRunFailure {
                 receipt: error.admission_receipt().cloned().map(Box::new),
+                hint: None,
                 error: error.to_string(),
                 turns: 0,
                 usage: Default::default(),

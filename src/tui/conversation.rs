@@ -1166,6 +1166,10 @@ impl ConversationModel {
             }
             ReplayEvent::TurnEnded { reason, .. } => {
                 self.push_turn_end_message(turn_end_notice_message(reason));
+                // GFB：定向提示行紧随错误行（未知码无第二行）。
+                if let Some(hint) = turn_end_hint_message(reason) {
+                    self.push_turn_end_message(hint);
+                }
             }
             ReplayEvent::PermissionChecked { tool, decision, .. } => {
                 self.permission_notice(tool, decision)
@@ -2149,9 +2153,23 @@ fn turn_end_notice_message(reason: &ReplayTurnEnd) -> UiMessage {
         ReplayTurnEnd::Blocked => UiMessage::new("tui.turn_blocked"),
         ReplayTurnEnd::MaxTokens => UiMessage::new("tui.turn_max_tokens"),
         ReplayTurnEnd::Interrupted => UiMessage::new("tui.turn_interrupted"),
-        ReplayTurnEnd::Error { message } => {
+        ReplayTurnEnd::Error { message, .. } => {
             UiMessage::new("tui.turn_error").arg("detail", diagnostic_notice_text(message))
         }
+    }
+}
+
+/// GFB（2026-12-15）：终态携带的定向提示码 → 额外一行可行动建议
+///（`tui.turn_hint_*`）。错误行照常先行（原始诊断保持可见），提示行
+/// 紧随其后；未知码返回 None（呈现层不猜测，沿用通用错误通知）。
+fn turn_end_hint_message(reason: &ReplayTurnEnd) -> Option<UiMessage> {
+    match reason {
+        ReplayTurnEnd::Error {
+            hint: Some(code), ..
+        } if code == "gateway_first_byte" => {
+            Some(UiMessage::new("tui.turn_hint_gateway_first_byte"))
+        }
+        _ => None,
     }
 }
 
@@ -2180,6 +2198,18 @@ pub(crate) fn settled_outcome_notice(payload: &serde_json::Value) -> UiMessage {
         Some("cancelled") => UiMessage::new("tui.turn_cancelled"),
         _ => UiMessage::new("tui.turn_settled"),
     }
+}
+
+/// GFB：settled 帧 outcome 的定向提示码 → 额外提示行（与回放腿的
+/// [`turn_end_hint_message`] 同码表；未知码 None）。
+pub(crate) fn settled_outcome_hint(payload: &serde_json::Value) -> Option<UiMessage> {
+    let outcome = &payload["outcome"];
+    if outcome["type"].as_str() == Some("failed")
+        && outcome["hint"].as_str() == Some("gateway_first_byte")
+    {
+        return Some(UiMessage::new("tui.turn_hint_gateway_first_byte"));
+    }
+    None
 }
 
 /// 诊断文本进转录前的统一管线（E4，返工 F1/r3/r4）：
@@ -3447,6 +3477,33 @@ mod tests {
         }
     }
 
+    /// GFB：定向提示码的选择纪律——只有已知码产出第二行提示，未知码
+    /// 与无码保持通用错误通知（呈现层不猜测）。settled 腿同码表。
+    #[test]
+    fn turn_end_hint_selects_only_the_known_gateway_first_byte_code() {
+        let hinted = ReplayTurnEnd::Error {
+            message: "cut".into(),
+            hint: Some("gateway_first_byte".into()),
+        };
+        let plain = ReplayTurnEnd::Error {
+            message: "cut".into(),
+            hint: None,
+        };
+        let unknown = ReplayTurnEnd::Error {
+            message: "cut".into(),
+            hint: Some("mystery".into()),
+        };
+        assert!(turn_end_hint_message(&hinted).is_some());
+        assert!(turn_end_hint_message(&plain).is_none());
+        assert!(turn_end_hint_message(&unknown).is_none());
+        let settled = serde_json::json!({
+            "outcome": {"type": "failed", "error": "cut", "hint": "gateway_first_byte"}
+        });
+        assert!(settled_outcome_hint(&settled).is_some());
+        let no_hint = serde_json::json!({"outcome": {"type": "failed", "error": "cut"}});
+        assert!(settled_outcome_hint(&no_hint).is_none());
+    }
+
     /// G7（停止原因全覆盖）：每个终态变体（含上游未知 kind 的兜底
     /// Error）都产出非空通知——没有静默的停止。
     #[test]
@@ -3464,10 +3521,12 @@ mod tests {
             ReplayTurnEnd::Interrupted,
             ReplayTurnEnd::Error {
                 message: "boom".into(),
+                hint: None,
             },
             // 回放适配器对未知 kind 的兜底形态。
             ReplayTurnEnd::Error {
                 message: "unsupported turn-end kind: future".into(),
+                hint: None,
             },
         ];
         for reason in &reasons {

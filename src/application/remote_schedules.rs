@@ -239,13 +239,11 @@ impl TrustedProjectApplication {
         let remaining = u64::from(b.max_runs.saturating_sub(r.used.runs))
             .min(b.max_tokens.saturating_sub(r.used.tokens) / b.run_tokens)
             .min(b.max_seconds.saturating_sub(r.used.seconds) / u64::from(b.run_seconds));
-        let remaining = if b.run_paid_web_calls > 0 {
-            remaining.min(u64::from(
-                b.max_paid_web_calls.saturating_sub(r.used.paid_web_calls) / b.run_paid_web_calls,
-            ))
-        } else {
-            remaining
-        };
+        let paid = u64::from(b.max_paid_web_calls.saturating_sub(r.used.paid_web_calls));
+        let remaining = paid
+            .checked_div(u64::from(b.run_paid_web_calls))
+            .map(|quota| remaining.min(quota))
+            .unwrap_or(remaining);
         json!({"id":r.id,"revision":r.revision,"title":title,"phase":r.phase,"time":time,
             "remainingRuns":remaining,"budget":b,"nextAtMs":r.next_at,"blocked":blocked,
             "canDelete":draft,"canPause":!draft && r.phase==RulePhase::Enabled})

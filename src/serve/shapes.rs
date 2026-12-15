@@ -295,7 +295,14 @@ fn replay_turn_end_json(reason: &ReplayTurnEnd) -> Value {
         ReplayTurnEnd::MaxTokens => Value::String("max_tokens".into()),
         ReplayTurnEnd::Interrupted => Value::String("interrupted".into()),
         ReplayTurnEnd::Aborted { cause } => object(vec![("aborted", Value::String(cause.clone()))]),
-        ReplayTurnEnd::Error { message } => object(vec![("error", Value::String(message.clone()))]),
+        // GFB：hint 为可选键——无 hint 的既有形状逐字节不变（金样纪律）。
+        ReplayTurnEnd::Error { message, hint } => {
+            let mut fields = vec![("error", Value::String(message.clone()))];
+            if let Some(hint) = hint {
+                fields.push(("hint", Value::String(hint.clone())));
+            }
+            object(fields)
+        }
     }
 }
 
@@ -366,12 +373,19 @@ pub(crate) fn settled_cancelled(turns: usize, usage: &Usage) -> Value {
 }
 
 pub(crate) fn settled_failed(error: &str) -> Value {
+    settled_failed_with_hint(error, None)
+}
+
+/// GFB：失败 settled 帧可选携带定向提示码（`ModelErrorHint::as_str`）；
+/// None 时输出与 [`settled_failed`] 逐字节一致（金样纪律）。
+pub(crate) fn settled_failed_with_hint(error: &str, hint: Option<&str>) -> Value {
+    let mut fields = vec![("error", Value::String(error.to_owned()))];
+    if let Some(hint) = hint {
+        fields.push(("hint", Value::String(hint.to_owned())));
+    }
     object(vec![
         ("prompt_rpc_id", Value::Null),
-        (
-            "outcome",
-            event_object("failed", vec![("error", Value::String(error.to_owned()))]),
-        ),
+        ("outcome", event_object("failed", fields)),
     ])
 }
 
@@ -813,6 +827,11 @@ mod tests {
                 "turn_error",
                 r#"{"type":"turn_ended","seq":10,"turn":4,"time_ms":3300,"reason":{"error":"model failed"}}"#,
             ),
+            // GFB：带定向提示码的失败终态（无 hint 行见上，形状不变）。
+            (
+                "turn_error_hint",
+                r#"{"type":"turn_ended","seq":13,"turn":6,"time_ms":6100,"reason":{"error":"gateway cut","hint":"gateway_first_byte"}}"#,
+            ),
             (
                 "compaction",
                 r#"{"type":"compaction","seq":11,"turn":4,"time_ms":4000,"summary_text":"earlier turns summarized","disclosure":null}"#,
@@ -926,6 +945,16 @@ mod tests {
                 time_ms: 3300,
                 reason: ReplayTurnEnd::Error {
                     message: "model failed".into(),
+                    hint: None,
+                },
+            },
+            ReplayEvent::TurnEnded {
+                seq: 13,
+                turn: 6,
+                time_ms: 6100,
+                reason: ReplayTurnEnd::Error {
+                    message: "gateway cut".into(),
+                    hint: Some("gateway_first_byte".into()),
                 },
             },
             ReplayEvent::Compaction {
@@ -1006,6 +1035,15 @@ mod tests {
         assert_eq!(
             with_prompt_rpc_id(settled_failed("model error"), "prompt-1").to_string(),
             r#"{"prompt_rpc_id":"prompt-1","outcome":{"type":"failed","error":"model error"}}"#
+        );
+        // GFB：带提示码的失败 settled 帧（无 hint 时形状与上面逐字节一致）。
+        assert_eq!(
+            with_prompt_rpc_id(
+                settled_failed_with_hint("model error", Some("gateway_first_byte")),
+                "prompt-1"
+            )
+            .to_string(),
+            r#"{"prompt_rpc_id":"prompt-1","outcome":{"type":"failed","error":"model error","hint":"gateway_first_byte"}}"#
         );
         assert_eq!(
             with_message_outline(

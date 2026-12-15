@@ -56,3 +56,6 @@ impl TrustedProjectApplication {
         SkillFiles::remove(root, user, name, revision).map_err(ApplicationError::new)
     }
 }
+
+#[path = "remote_skills.rs"]
+mod remote_skills;
