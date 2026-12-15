@@ -140,3 +140,51 @@ fn away_live_hub() {
     cleanup_tree(&storage);
     cleanup_tree(&root);
 }
+
+struct FileProbe;
+
+impl TestModelScript for FileProbe {
+    fn stream(
+        &self,
+        request: ModelRequest<'_>,
+        events: &mut dyn ModelEventSink,
+    ) -> Result<ModelResponse, ModelError> {
+        let found = request.items.iter().any(|item| {
+            let ModelItem::User { content } = item else {
+                return false;
+            };
+            content
+                .iter()
+                .any(|p| matches!(p, ContentPart::Text(t) if t.contains("only-in-upload-7e4d")))
+        });
+        let text = if found {
+            "Verified attachment 7e4d"
+        } else {
+            "No bytes received"
+        };
+        events.emit(ModelEvent::TextDelta { delta: text.into() });
+        events.emit(ModelEvent::ResponseCompleted {
+            finish_reason: FinishReason::Completed,
+        });
+        Ok(response(text, FinishReason::Completed))
+    }
+}
+
+#[test]
+#[ignore = "requires isolated Hub fixture"]
+fn attachment_live_hub() {
+    let marker = PathBuf::from(std::env::var_os("CLAT_TEST_FINISH").unwrap());
+    let (storage, root, shared) =
+        build_test_shared("file-live", TestBehavior::Scripted(Arc::new(FileProbe)));
+    let dir = shared.app.lock().unwrap().atlink_state_dir();
+    bind_fixture(&dir, &loopback_url());
+    let locale = RemoteLocale::fixed(LocaleContext::new(Locale::Simplified));
+    link::start_with_options(&shared, locale, true).unwrap();
+    wait_for(&marker, "done");
+    link::stop(&shared);
+    shared.shutdown_flag().store(true, Ordering::Release);
+    shared.drain_workers();
+    drop(shared);
+    cleanup_tree(&storage);
+    cleanup_tree(&root);
+}

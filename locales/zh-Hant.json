@@ -5126,6 +5126,7 @@
   "worktree.fork_format": "請先將原對話更新至目前的 CLAT 對話格式，再建立分叉。",
   "worktree.switch_failed": "無法開啟 {path} 的工作樹，已返回原專案。 {detail}",
   "worktree.git_unavailable": "管理工作樹需要 Git。請確認 Git 已安裝且位於 PATH 中。",
+  "atlink.attachment_unavailable": "無法讀取附件，請重新上傳後再試。",
   "atlink.perm_allow_once": "僅此次允許",
   "atlink.perm_reject_once": "拒絕",
   "atlink.perm_summary": "{action}（{effect}）：{reason}",

@@ -779,8 +779,17 @@ stream survives, so the deadline is about the first byte, not connection
 duration. The production failure was a ~510K-token cold context — a
 mid-session vendor switch, 4/4 attempts cut at 33–41s. The plan endpoint
 does keep a prompt prefix cache, so warm follow-ups stay fast; the cliff
-only bites cold prefills. Practical bounds: keep cold contexts below
-roughly 300K tokens, or start the session on the target vendor. The
+only bites large uncached prefills. **The 1M window itself is intact** —
+follow-up probes on `minimax-m4` (2026-12-15, after quota reset) showed
+~289K tokens of pure cold input answers in 5.1s, and an incremental
+prefix-cached session (~110–245K fresh tokens per step) succeeded at
+399K input with the full `max_tokens=262,144` budget (661K total, 3.8s),
+then 578K (5.1s), 780K (6.1s) and 1,026,035 tokens (7.5s — past 1,000,000,
+matching the 1,048,576 window); `reasoning_effort` low vs max also took
+effect (493 vs 2,419 reasoning tokens). Practical bounds: keep a single
+request's **uncached** input below roughly 300K tokens — a session grown
+warm on the VA entry is fine up to the full 1M window, and switching
+vendors mid-session should stay below ~300K or move to a fresh session. The
 Coding entry could not be re-measured (its stored key 401s, see above).
 
 When this exact signature is detected — a send-stage transport failure

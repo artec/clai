@@ -105,3 +105,21 @@ Reading a report leaves the selected session untouched. Follow-ups use a
 separate session bound to that report. The computer must be online and able
 to verify the original full text, including any portion omitted from the
 phone preview. Ordinary chat, approvals and report history stay separate.
+
+## Receiving files from a paired room
+
+A compatible Hub and computer must both enable `cn.at/attachments`. Strict
+zero-Hub-trust mode disables it. Confirm the upload in the room to give the
+bound computer a one-use download for that delivery. Sending the message
+again requires a new upload. The computer contacts only its configured Hub
+and checks the size and SHA-256 digest before passing data to the session.
+
+Small UTF-8 text and JSON files (up to 64 KiB) enter the conversation as
+untrusted input. Supported images go through normal image admission. Other
+files use a temporary copy for the turn and require permitted tools to read.
+The maximum upload is 8 MiB. Session history and model requests may retain
+content already shared, even after the temporary file expires.
+
+The paired 艾聊 Hub can offer the complete shared reply to an attachment
+as `reply.md`. The card requires a fresh download grant. A path mentioned
+in a reply never authorizes a download from the computer.

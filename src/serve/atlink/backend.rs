@@ -14,8 +14,8 @@ use atlink_client::{
 };
 use atlink_core::SessionMetadata;
 use atlink_core::wire::ext::{
-    CAP_ACTIVITY_PUBLISH, CAP_ATTACHMENTS, CAP_AWAY, CAP_BRIEFINGS_FOLLOWUP, CAP_CONNECTORS, CAP_MEMORY,
-    CAP_SCHEDULES_DRAFT, CAP_SKILLS,
+    CAP_ACTIVITY_PUBLISH, CAP_ATTACHMENTS, CAP_AWAY, CAP_BRIEFINGS_FOLLOWUP, CAP_CONNECTORS,
+    CAP_MEMORY, CAP_SCHEDULES_DRAFT, CAP_SKILLS,
 };
 use atlink_core::wire::{
     CAP_DELIVERY_FINALIZED, CAP_FRAME_CHUNK, CAP_PROJECTS_LIST, CAP_SESSION_RESUME,
@@ -300,11 +300,24 @@ impl AgentBackend for ClatAtlinkBackend {
         let (completion_tx, completion_rx) = mpsc::channel();
 
         let input = crate::application::remote_attachments::receive(
-            &shared.app, &params, prompt_text, &delivery_id,
+            &shared.app,
+            &params,
+            prompt_text,
+            &delivery_id,
         );
         let input = match input {
             Ok(input) => input,
-            Err(e) => {shared.release_run_claim();return Err(e);}
+            Err(_) => {
+                // A bare RPC error leaves the Hub waiting for a terminal receipt.
+                shared.release_run_claim();
+                emit_event(TurnStreamEvent::TextDelta(
+                    self.locale
+                        .current()
+                        .text("atlink.attachment_unavailable")
+                        .to_owned(),
+                ));
+                return Ok("cancelled".to_owned());
+            }
         };
         let started = start_clat_run(
             &shared,

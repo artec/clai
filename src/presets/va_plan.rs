@@ -77,12 +77,19 @@
 //! ~10s、~26 万 token（含 11.6 万前缀缓存命中）6.4s 均通过；~46 万
 //! token 冷请求 ~35.3s 被掐；75s 连续流式存活（死线只看首字，不看
 //! 连接时长）。端点带前缀缓存（命中后请求数秒首字），故该坑只咬
-//! 冷 prefill——现场实例即跨厂商中途切换带着 ~51 万 token 上下文
-//!（4/4 于 33–41s 被掐）。开工于目标厂商、或切换前压缩上下文；
-//! 冷上下文 ≲30 万 token 实测安全。Coding 入口存量 Key 401 无法
-//! 复测（providers.md 2026-12-05 已记录该 Key 失效）。该形态已由
-//! `ModelErrorHint::GatewayFirstByte`（send 阶段零响应字节 + ≥25s
-//! 静默 + 对端掐断 io 形状）在终态追加本地化建议（不改重试策略）。
+//! 单次未缓存大 prefill——现场实例即跨厂商中途切换带着 ~51 万 token
+//! 上下文（4/4 于 33–41s 被掐），而同一 49 万会话切 Kimi Coding
+//! Plan 5–6s 首字通过（排除客户端/请求体问题）。**1M 窗未被改小**
+//!（同日配额重置后复测）：~28.9 万纯冷 5.1s 通过；前缀缓存逐段推进
+//!（每步新增 ~11–24.5 万 tok）下，39.9 万输入 + max_tokens=262144
+//!（合计 66.1 万）3.8s、57.8 万 5.1s、78 万 6.1s、102.6 万 7.5s 全
+//! 200；effort low/max 亦实测生效（reasoning 493 vs 2419）。故 30 万
+//! 是**单次未缓存新增**的安全线，不是会话总窗上限——VA 上逐步积累
+//! 的热会话可用满 1M 窗；跨厂商切换保持 ≲30 万或新开会话。Coding
+//! 入口存量 Key 401 无法复测（providers.md 2026-12-05 已记录该 Key
+//! 失效）。该形态已由 `ModelErrorHint::GatewayFirstByte`（send 阶段
+//! 零响应字节 + ≥25s 静默 + 对端掐断 io 形状）在终态追加本地化建议
+//!（不改重试策略）。
 //!
 //! 使用条款注意（同 Hy Token Plan 的 Terms-of-use note 先例）：官方
 //! 套餐概览声明额度仅在支持的 AI 编程工具中生效，非支持场景使用套餐
@@ -274,7 +281,11 @@ pub(super) const VA_KIMI_K28_PREVIEW: ModelPreset = va_coding_preset(
 /// 视频）→ officially-declared。官方深度思考参数表无 minimax 行
 ///（2026-12-09 核验）→ 按原厂 MiniMax 口径（reasoning_effort 枚举
 /// low..max、默认 max，M Plan / OC 网关同款）pin 中档 `high`
-///（默认 max pin 中档纪律，Kimi 直连先例）。伴生同 VA 统一轻档。
+///（默认 max pin 中档纪律，Kimi 直连先例；2026-12-15 实测 effort
+/// low/max reasoning 493 vs 2419 生效）。**规格实测背书**（2026-12-15）：
+/// 前缀缓存逐段推进下 102.6 万输入通过、39.9 万输入 + 262144 输出预算
+/// 通过——1,048,576 窗与 262,144 输出未被平台改小（详见模块首字死线
+/// 注记）。伴生同 VA 统一轻档。
 pub(super) const VA_MINIMAX_M4: ModelPreset = va_coding_preset(
     "va-minimax-m4",
     Some("va-doubao-seed-2.1-lite"),

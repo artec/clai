@@ -63,7 +63,10 @@ fn shared_session_streams_live_to_local_sse_and_continues_existing_session() {
     // 1. 先检查 initialize 能力声明（不含任何私密字段，且声明列项目与列会话能力）
     let init = backend.initialize(json!({ "protocolVersion": 1 })).unwrap();
     assert_eq!(init["agentInfo"]["name"], "clat");
-    assert_eq!(init["agentCapabilities"]["_meta"]["cn.at/attachments"], true);
+    assert_eq!(
+        init["agentCapabilities"]["_meta"]["cn.at/attachments"],
+        true
+    );
     assert_eq!(init["agentCapabilities"]["loadSession"], true);
     assert_eq!(
         init["agentCapabilities"]["_meta"][atlink_core::wire::CAP_PROJECTS_LIST],
@@ -717,6 +720,36 @@ fn memory_is_off_by_default_and_disabled_under_strict_tcb() {
     )
     .unwrap();
     assert!(!offered(), "开启仅独立审批钥匙后必须关闭远程记忆能力");
+    drop(backend);
+    drop(shared);
+    cleanup_tree(&storage);
+    cleanup_tree(&root);
+}
+
+#[test]
+fn invalid_attachment_finishes_without_running_or_blocking_the_next_turn() {
+    let (storage, root, shared) = build_test_shared("file-refused", TestBehavior::Success);
+    let (tx, _rx) = mpsc::channel();
+    let locale = RemoteLocale::fixed(LocaleContext::new(Locale::Simplified));
+    let mut backend = ClatAtlinkBackend::new(shared.clone(), locale, tx);
+    let mut text = String::new();
+    let reason = backend
+        .run_prompt(
+            json!({"deliveryId":"bad","prompt":[{"type":"text","text":"not runnable"}],
+            "_meta":{"cn.at/attachments":{"pull":{"retrievalId":"never-echo-me"}}}}),
+            &mut |event| {
+                if let TurnStreamEvent::TextDelta(part) = event {
+                    text.push_str(&part)
+                }
+            },
+            &mut |_| panic!("unexpected tool permission"),
+        )
+        .unwrap();
+    assert_eq!(reason, "cancelled");
+    assert!(!text.is_empty() && !text.contains("never-echo-me"));
+    assert!(shared.app.lock().unwrap().current_session_id().is_none());
+    assert!(shared.try_claim_run("next", 1));
+    shared.release_run_claim();
     drop(backend);
     drop(shared);
     cleanup_tree(&storage);
