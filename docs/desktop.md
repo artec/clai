@@ -712,59 +712,61 @@ Visual focus rings are hidden; DOM focus, text carets and keyboard navigation re
 
 On macOS, the menu bar icon follows the local shared Host after Desktop has
 launched in the current login session. It stays visible when you quit Desktop
-and disappears after the Host stops. Left-click it to open CLAT. Right-click
-to see whether the Host is idle or has work pending, its running version,
-and the configured providers’ allowances above recent conversations.
-Opening the menu refreshes provider allowances in the background. A provider
-that answered within the last ten seconds is not queried again for the same
-account, so reopening the menu within that time shows the earlier answer.
-On macOS, existing allowance values update in place while the menu is open.
-Allowance rows stay read-only and the menu layout stays fixed until the next
-opening, when added or removed rows and pending layout changes take effect.
-A provider that could not be read, a replaced key or another console account is
-queried again at once. CLAT’s own checks, such as the refresh after a run, are
-not affected and always query immediately. Vendor names and order follow the
-Models settings page. The tray shows the five-hour window
-when available, with that window’s reported reset countdown. Otherwise it shows
-the lowest remaining percentage with its associated countdown. Providers with a
-wallet, such as DeepSeek, show their balance and currency. Query timestamps are
-available in the conversation rail’s allowance card.
-For native menu regression testing on macOS, start with at least one configured
-provider. Right-click the status icon, keep the menu open through a refresh, then
-dismiss and reopen it. The same menu process must survive both openings, and the
-visible allowance row must retain its provider name and remaining value. Move
-the pointer across the allowance rows during a refresh. They must stay
-inactive, and the neighbouring commands must still respond at their positions.
-With automatic update checks enabled, a newer desktop package for this Mac
-appears on the second row, next to the running Host version. The update is
-based on the installed desktop version. The helper stays with the Host and
-does not contact the release index. When the TUI or Desktop has found a newer
-formal release, it records that signed result. The row appears when the record
-is a newer installable package for this Mac, including while the menu stays
-open. Clicking the row opens **About & updates** at the current download or
-installation stage. Download and installation use the desktop updater's normal
-checks and confirmations. **Quit CLAT** in this menu
-stops the displayed Host and closes the desktop window if it is open. It asks for
+and disappears after the Host stops. On Windows, the same panel is the CLAT
+tray icon in the taskbar. Either mouse button opens that panel beside the icon.
+Click the icon again, or click outside the panel, to close it. The panel is one
+page on both systems: **CLAT** and the running Host version at the top left, a
+settings gear at the top right, **Allowance** and **Recent** tabs, **Open main
+window** at the bottom left, and a power icon with **Quit** at the bottom right.
+
+Opening the panel refreshes provider allowances in the background, and a visible
+panel updates in place when the answer arrives. A provider that answered within
+the last ten seconds is not queried again for the same account, so reopening
+within that time shows the earlier answer. A provider that could not be read, a
+replaced key or another console account is queried again at once. CLAT’s own
+checks, such as the refresh after a run, are not affected and always query
+immediately. Vendor names and order follow the Models settings page. Each row
+shows a provider mark, the remaining percentage as a bar, and the reset
+countdown as a short line in the same color. The five-hour window is preferred
+when the provider reports one; otherwise the row uses the lowest remaining
+percentage. Below 15% the bar, the percentage and the countdown line turn amber.
+A wallet such as DeepSeek shows its balance and currency on a full or empty bar,
+without a percentage or a countdown. Query timestamps stay on the conversation
+rail’s allowance card.
+
+For a manual check on macOS, start with at least one configured provider. Open
+the status icon, keep the panel open through a refresh, then dismiss and open it
+again. The same helper process must survive both openings, and the visible row
+must keep its provider name and remaining value. Allowance rows are not buttons.
+With automatic update checks enabled, a newer desktop package for this Mac is
+shown on the Host version line. The update is based on the installed desktop
+version. The helper stays with the Host and does not contact the release index.
+When the TUI or Desktop has found a newer formal release, it records that signed
+result. The line appears when the record is a newer installable package for this
+Mac, including while the panel stays open. Clicking it opens **About & updates**
+at the current download or installation stage. Download and installation use the
+desktop updater's normal checks and confirmations. **Quit** in this panel stops
+the displayed Host and closes the desktop window if it is open. It asks for
 confirmation when work is running, naming the project and the work. Confirming
 interrupts running conversations, closes open terminal processes, and stops
 unfinished background jobs and scheduled runs. Saved conversations and project
 files are not deleted. Older Hosts use their reported readiness for this check
 and keep the shorter confirmation. Closing or quitting from the desktop app
 itself lets the Host keep running.
-The menu runs in a windowless helper with its own app identity, so closing or
-updating the desktop app can leave the Host and menu running. When a different
-desktop build opens, its helper takes over the menu without stopping the Host.
+The panel runs in a windowless helper with its own app identity, so closing or
+updating the desktop app can leave the Host and panel running. When a different
+desktop build opens, its helper takes over the icon without stopping the Host.
 
-On Windows, left-clicking the CLAT tray icon shows the main window.
-Right-clicking opens the tray menu, with provider allowances above recent
-conversations. Quit CLAT follows the normal exit checks.
+On Windows, both clicks open the same panel. **Quit** follows the normal desktop
+exit checks and does not stop the shared Host by itself. Some third-party docks
+forward a click without an icon rectangle; the panel still opens beside the pointer.
 
 When the local Host uses Computer Use, macOS shows a separate screen icon. Click
-it or open Computer Use in the CLAT menu to see whether the Agent is listing
-apps, reading an interface, waiting for a change or taking an action. From there,
-open the conversation or stop Computer Use for that turn. Other conversation
-work can continue, and saved app access applies to later turns. On Windows,
-hover over the existing CLAT tray icon to see the current activity.
+it to see whether the Agent is listing apps, reading an interface, waiting for a
+change or taking an action. From there, open the conversation or stop Computer
+Use for that turn. Other conversation work can continue, and saved app access
+applies to later turns. On Windows, hover over the existing CLAT tray icon to see
+the current activity.
 The status can remain for two seconds after an operation, and clears when the
 turn ends, Computer Use is stopped, access is revoked, or the Host disconnects.
 
@@ -779,19 +781,18 @@ The view follows the Computer Use activity and closes when you leave the
 conversation. Frames stay in local memory and are excluded from conversation
 history and model requests.
 
-Both native menus provide Recent and Settings. Recent
-contains the last three conversations opened in this desktop client across all
-projects, labeled with conversation title and project name. Opening a conversation
-moves it to the top; a title update does not change the order. The list is retained
-in private desktop preferences, independently of session modification times and
-Agent execution. Newly enabled history accumulates as conversations are opened.
-Recent is a disabled group heading; the conversation entries below it are clickable.
-The native bridge records opened conversations through explicitly permitted Tauri
-commands; bridge failures are reported in desktop settings instead of being ignored.
+The panel’s Recent tab lists the last three conversations opened in this desktop
+client across all projects, labeled with conversation title and project name.
+Opening a conversation moves it to the top; a title update does not change the
+order. The list is retained in private desktop preferences, independently of
+session modification times and Agent execution. Newly enabled history accumulates
+as conversations are opened. The native bridge records opened conversations
+through explicitly permitted Tauri commands; bridge failures are reported in
+desktop settings instead of being ignored.
 
 Selecting a recent conversation uses the existing project/session navigation and
-trust checks. Settings opens the existing settings view. Native menu labels
-follow the desktop language preference.
+trust checks. The gear opens the existing settings view. **Open main window**
+shows the desktop workbench. Panel labels follow the desktop language preference.
 
 Terminal settings query the viewing device font library through the guarded
 `desktop_fonts` command, backed by Core Text on macOS and DirectWrite on Windows.

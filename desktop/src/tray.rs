@@ -1,17 +1,14 @@
 //! Native client navigation history, separate from Host execution and session facts.
 use crate::app::Desktop;
 pub(super) mod allowance;
-#[cfg(target_os = "macos")]
-pub(super) mod macos;
+pub(super) mod panel;
+pub(super) mod panel_rows;
+#[cfg(windows)]
+pub(super) mod windows_click;
 use clat_core::client_ports::presentation::{UiMessage, load_ui_preferences, save_ui_preferences};
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
-#[cfg(windows)]
-use tauri::menu::PredefinedMenuItem;
-use tauri::{
-    Emitter, Manager,
-    menu::{Menu, MenuItem},
-};
+use tauri::{Emitter, Manager};
 
 pub(super) const OPEN_UPDATE: &str = "tray-update";
 
@@ -92,50 +89,6 @@ pub(super) fn load_at(path: &std::path::Path) -> Vec<Recent> {
         .take(3)
         .collect()
 }
-#[cfg(windows)]
-pub fn menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
-    let menu = Menu::new(app)?;
-    menu.append(&MenuItem::with_id(
-        app,
-        "tray-recent-label",
-        crate::localization::text(app, "desktop.tray_recent"),
-        false,
-        None::<&str>,
-    )?)?;
-    let rows = app.state::<State>().rows.lock().expect("recents").clone();
-    let locale = crate::localization::context(app);
-    for row in &rows {
-        append_recent(app, &menu, &locale, row)?;
-    }
-    menu.append(&PredefinedMenuItem::separator(app)?)?;
-    menu.append(&MenuItem::with_id(
-        app,
-        "tray-settings",
-        crate::localization::text(app, "desktop.tray_settings"),
-        true,
-        None::<&str>,
-    )?)?;
-    menu.append(&PredefinedMenuItem::separator(app)?)?;
-    menu.append(&MenuItem::with_id(
-        app,
-        "tray-quit",
-        crate::localization::text(app, "desktop.menu_quit"),
-        true,
-        None::<&str>,
-    )?)?;
-    let desktop = app.state::<Desktop>();
-    let host = desktop.host.lock().expect("host state").clone();
-    if allowance::bind(
-        app,
-        &menu,
-        locale,
-        0,
-        host.as_ref().map(|host| host.instance_id()),
-    )? {
-        allowance::refresh(app);
-    }
-    Ok(menu)
-}
 fn recent_title(
     locale: &clat_core::client_ports::presentation::LocaleContext,
     row: &Recent,
@@ -157,30 +110,6 @@ pub(super) fn project_name(row: &Recent) -> String {
         .to_string_lossy()
         .into_owned()
 }
-pub(super) fn append_recent(
-    app: &tauri::AppHandle,
-    menu: &Menu<tauri::Wry>,
-    locale: &clat_core::client_ports::presentation::LocaleContext,
-    row: &Recent,
-) -> tauri::Result<()> {
-    menu.append(&MenuItem::with_id(
-        app,
-        item_id(row),
-        recent_title(locale, row),
-        true,
-        None::<&str>,
-    )?)?;
-    // Windows native menus do not expose per-line typography; retain a muted second row.
-    #[cfg(windows)]
-    menu.append(&MenuItem::with_id(
-        app,
-        format!("{}-project", item_id(row)),
-        project_name(row),
-        false,
-        None::<&str>,
-    )?)?;
-    Ok(())
-}
 pub(super) fn item_id(row: &Recent) -> String {
     use std::hash::{Hash, Hasher};
     let mut hash = std::collections::hash_map::DefaultHasher::new();
@@ -191,15 +120,19 @@ pub(super) fn item_id(row: &Recent) -> String {
 pub fn refresh(app: &tauri::AppHandle) -> tauri::Result<()> {
     #[cfg(windows)]
     {
-        let handle = app.clone();
-        app.run_on_main_thread(move || {
-            if let Some(tray) = handle.tray_by_id("clat")
-                && let Ok(menu) = menu(&handle)
-            {
-                let _ = tray.set_menu(Some(menu));
-                crate::computer_use::refresh_windows(&handle);
-            }
-        })?;
+        let instance = app.try_state::<Desktop>().and_then(|desktop| {
+            desktop
+                .host
+                .lock()
+                .expect("host state")
+                .as_ref()
+                .map(|host| host.instance_id().to_owned())
+        });
+        if allowance::attach(app, instance.as_deref()) {
+            allowance::refresh(app);
+        }
+        panel::publish(app);
+        crate::computer_use::refresh_windows(app);
     }
     #[cfg(target_os = "macos")]
     let _ = app;

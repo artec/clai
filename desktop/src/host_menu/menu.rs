@@ -1,17 +1,10 @@
 use super::{Settings, activity, discovery, open, stop};
 use crate::computer_use::Live;
 use crate::tray::{self, Recent};
-use clat_core::client_ports::{
-    host::HostClient,
-    presentation::{Locale, LocaleContext, UiMessage},
-};
+use clat_core::client_ports::{host::HostClient, presentation::Locale};
 use serde_json::Value;
 use std::sync::Mutex;
-use tauri::{
-    Manager,
-    menu::{Menu, MenuItem, PredefinedMenuItem},
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-};
+use tauri::{Manager, tray::TrayIconBuilder};
 
 const ID: &str = "clat-host";
 
@@ -71,28 +64,6 @@ impl View {
             recent: tray::load_at(&config.preferences),
         })
     }
-
-    fn status(&self) -> &'static str {
-        match self.runtime.as_ref() {
-            None => "desktop.tray_host_unknown",
-            Some(runtime) if runtime.busy => "desktop.tray_host_busy",
-            Some(_) => "desktop.tray_host_idle",
-        }
-    }
-
-    fn version(&self, locale: &LocaleContext) -> Option<String> {
-        let runtime = self.runtime.as_ref()?;
-        let key = if self.update.is_some() {
-            "desktop.tray_host_update"
-        } else {
-            "desktop.tray_host_version"
-        };
-        let mut label = UiMessage::new(key).arg("version", runtime.version.clone());
-        if let Some(update) = &self.update {
-            label = label.arg("update", update.clone());
-        }
-        Some(locale.render(&label))
-    }
 }
 
 fn available_update(release: Option<&Value>, installed: &str, target: &str) -> Option<String> {
@@ -101,155 +72,86 @@ fn available_update(release: Option<&Value>, installed: &str, target: &str) -> O
         .map(|(version, _)| version)
 }
 
-fn build(
-    app: &tauri::AppHandle,
-    view: &View,
-    live: Option<&Live>,
-) -> tauri::Result<(Menu<tauri::Wry>, usize)> {
-    let locale = LocaleContext::new(view.locale);
-    let menu = Menu::new(app)?;
-    let item = |id: &str, title: &str, enabled| -> tauri::Result<()> {
-        menu.append(&MenuItem::with_id(app, id, title, enabled, None::<&str>)?)
-    };
-    item("host-state", locale.text(view.status()), false)?;
-    if let Some(version) = view.version(&locale) {
-        item(tray::OPEN_UPDATE, &version, view.update.is_some())?;
-    }
-    menu.append(&PredefinedMenuItem::separator(app)?)?;
-    let allowance_start = menu.items()?.len();
-    if let Some(live) = live {
-        menu.append(&activity::submenu(app, &locale, live)?)?;
-        menu.append(&PredefinedMenuItem::separator(app)?)?;
-    }
-    if !view.recent.is_empty() {
-        item(
-            "tray-recent-label",
-            locale.text("desktop.tray_recent"),
-            false,
-        )?;
-        let first_recent = menu.items()?.len();
-        for row in &view.recent {
-            tray::append_recent(app, &menu, &locale, row)?;
-        }
-        let projects = view.recent.iter().map(tray::project_name).collect();
-        tray::macos::style(app, &menu, projects, first_recent)?;
-        menu.append(&PredefinedMenuItem::separator(app)?)?;
-    }
-    item("tray-settings", locale.text("desktop.tray_settings"), true)?;
-    if let Some(runtime) = &view.runtime {
-        item(
-            &format!("host-stop:{}", runtime.instance),
-            locale.text("desktop.menu_quit"),
-            true,
-        )?;
-    }
-    Ok((menu, allowance_start))
-}
-
-fn refresh(
-    app: &tauri::AppHandle,
-    config: &Settings,
-    view: Option<&View>,
-    live: Option<&Live>,
-) -> tauri::Result<()> {
-    let tray = app.tray_by_id(ID);
+fn sync_icon(app: &tauri::AppHandle, view: Option<&View>) -> tauri::Result<()> {
     let Some(view) = view else {
-        crate::tray::allowance::clear(app);
-        remember(app, None);
-        return tray.map_or(Ok(()), |tray| tray.set_visible(false));
+        crate::tray::allowance::attach(app, None);
+        crate::tray::panel::hide(app);
+        return app
+            .tray_by_id(ID)
+            .map_or(Ok(()), |tray| tray.set_visible(false));
     };
-    let live = live.filter(|live| {
-        view.runtime
-            .as_ref()
-            .is_some_and(|runtime| runtime.instance == live.host.instance_id())
-    });
-    let (menu, allowance_start) = build(app, view, live)?;
-    let prefetch = crate::tray::allowance::bind(
-        app,
-        &menu,
-        LocaleContext::new(view.locale),
-        allowance_start,
-        view.runtime
-            .as_ref()
-            .map(|runtime| runtime.instance.as_str()),
-    )?;
-    if prefetch {
+    ensure_icon(app)?;
+    if let Some(tray) = app.tray_by_id(ID) {
+        let _ = tray.set_menu(None::<tauri::menu::Menu<tauri::Wry>>);
+        tray.set_visible(true)?;
+    }
+    let instance = view
+        .runtime
+        .as_ref()
+        .map(|runtime| runtime.instance.as_str());
+    if crate::tray::allowance::attach(app, instance) {
         crate::tray::allowance::refresh(app);
     }
-    remember(app, Some(&menu));
-    if let Some(tray) = tray {
-        tray.set_menu(Some(menu))?;
-        return tray.set_visible(true);
+    crate::tray::panel::publish(app);
+    Ok(())
+}
+
+fn ensure_icon(app: &tauri::AppHandle) -> tauri::Result<()> {
+    if app.tray_by_id(ID).is_some() {
+        return Ok(());
     }
-    let config = config.clone();
     TrayIconBuilder::with_id(ID)
-        .menu(&menu)
         .icon(tauri::include_image!("icons/clat-stat.png"))
         .icon_as_template(false)
         .tooltip("CLAT")
         .show_menu_on_left_click(false)
-        .on_tray_icon_event(move |tray, event| {
-            if opens_desktop(&event) {
-                activate(tray.app_handle(), &config, "tray-open");
+        .on_tray_icon_event(|tray, event| {
+            if let tauri::tray::TrayIconEvent::Click {
+                button,
+                button_state,
+                rect,
+                ..
+            } = &event
+                && crate::tray::panel::is_panel_click(*button, *button_state)
+            {
+                crate::tray::panel::toggle(tray.app_handle(), rect);
             }
         })
         .build(app)?;
     Ok(())
 }
 
-fn remember(app: &tauri::AppHandle, menu: Option<&Menu<tauri::Wry>>) {
-    if let Some(state) = app.try_state::<State>() {
-        *state.menu.lock().expect("host menu") = menu.cloned();
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Presentation {
-    Title,
-    Rebuild,
-}
-
-fn same_except_update(current: &View, next: &View) -> bool {
-    current.runtime == next.runtime
-        && current.locale == next.locale
-        && current.recent == next.recent
-        && current.update != next.update
-}
-
-fn presentation(current: &Option<View>, next: &Option<View>, open: bool) -> Presentation {
-    match (open, current, next) {
-        (true, Some(current), Some(next)) if same_except_update(current, next) => {
-            Presentation::Title
-        }
-        _ => Presentation::Rebuild,
-    }
-}
-
-fn apply_open_version(menu: &Mutex<Option<Menu<tauri::Wry>>>, view: &View) -> bool {
-    let item = {
-        let guard = menu.lock().expect("host menu");
-        let Some(menu) = guard.as_ref() else {
-            return false;
-        };
-        let Some(kind) = menu.get(tray::OPEN_UPDATE) else {
-            return false;
-        };
-        kind.as_menuitem().cloned()
-    };
-    let Some(item) = item else {
-        return false;
-    };
-    let Some(title) = view.version(&LocaleContext::new(view.locale)) else {
-        return false;
-    };
-    item.set_text(title).is_ok() && item.set_enabled(view.update.is_some()).is_ok()
-}
-
 #[derive(Default)]
 pub(super) struct State {
     host: Mutex<Option<View>>,
     live: Mutex<Option<Live>>,
-    menu: Mutex<Option<Menu<tauri::Wry>>>,
+}
+
+pub(crate) struct PanelContext {
+    pub version: Option<String>,
+    pub busy: Option<bool>,
+    pub update: Option<String>,
+    pub instance: Option<String>,
+    pub recents: Vec<Recent>,
+    pub locale: Locale,
+}
+
+pub(crate) fn panel_context(app: &tauri::AppHandle) -> Option<PanelContext> {
+    let view = app
+        .try_state::<State>()?
+        .host
+        .lock()
+        .expect("host tray")
+        .clone()?;
+    let runtime = view.runtime.as_ref();
+    Some(PanelContext {
+        version: runtime.map(|runtime| runtime.version.clone()),
+        busy: runtime.map(|runtime| runtime.busy),
+        update: view.update,
+        instance: runtime.map(|runtime| runtime.instance.clone()),
+        recents: view.recent,
+        locale: view.locale,
+    })
 }
 
 pub(super) fn host_changed(app: &tauri::AppHandle, config: &Settings, view: Option<View>) {
@@ -258,19 +160,8 @@ pub(super) fn host_changed(app: &tauri::AppHandle, config: &Settings, view: Opti
     if *current == view {
         return;
     }
-    // Replacing the menu while it is open dismisses the popup.
-    let open = app
-        .try_state::<super::Recheck>()
-        .is_some_and(|recheck| recheck.is_open());
-    if presentation(&current, &view, open) == Presentation::Title
-        && let Some(next) = view.as_ref()
-        && apply_open_version(&state.menu, next)
-    {
-        *current = view;
-        return;
-    }
     let live = state.live.lock().expect("computer use tray");
-    let done = refresh(app, config, view.as_ref(), live.as_ref());
+    let done = sync_icon(app, view.as_ref());
     if current.as_ref().map(|view| view.locale) != view.as_ref().map(|view| view.locale) {
         let _ = activity::refresh(app, &config.locale(), live.as_ref());
     }
@@ -283,20 +174,9 @@ pub(super) fn activity_changed(app: &tauri::AppHandle, config: &Settings, live: 
     let state = app.state::<State>();
     let view = state.host.lock().expect("host tray");
     let mut current = state.live.lock().expect("computer use tray");
-    let _ = refresh(app, config, view.as_ref(), live.as_ref());
+    let _ = sync_icon(app, view.as_ref());
     let _ = activity::refresh(app, &config.locale(), live.as_ref());
     *current = live;
-}
-
-fn opens_desktop(event: &TrayIconEvent) -> bool {
-    matches!(
-        event,
-        TrayIconEvent::Click {
-            button: MouseButton::Left,
-            button_state: MouseButtonState::Up,
-            ..
-        }
-    )
 }
 
 pub(super) fn activate(app: &tauri::AppHandle, config: &Settings, id: &str) {
@@ -327,29 +207,6 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn host_menu_opens_desktop_only_on_left_button_release() {
-        let click = |button, button_state| TrayIconEvent::Click {
-            id: ID.into(),
-            position: tauri::PhysicalPosition::new(0.0, 0.0),
-            rect: tauri::Rect::default(),
-            button,
-            button_state,
-        };
-        assert!(opens_desktop(&click(
-            MouseButton::Left,
-            MouseButtonState::Up
-        )));
-        for (button, state) in [
-            (MouseButton::Left, MouseButtonState::Down),
-            (MouseButton::Right, MouseButtonState::Down),
-            (MouseButton::Right, MouseButtonState::Up),
-            (MouseButton::Middle, MouseButtonState::Up),
-        ] {
-            assert!(!opens_desktop(&click(button, state)));
-        }
-    }
-
-    #[test]
     fn host_menu_uses_only_observed_instance_and_version() {
         let status = json!({"instance_id":"live","product_version":"2.2.0","ready":false});
         let runtime = Runtime::parse("live", &status).unwrap();
@@ -370,43 +227,6 @@ mod tests {
         assert!(available_update(Some(&valid), "2.3.0", target).is_none());
         assert!(available_update(Some(&valid), "2.2.0", "darwin-x86_64").is_none());
         assert!(available_update(None, "2.2.0", target).is_none());
-    }
-
-    fn view(update: Option<&str>, locale: Locale) -> View {
-        View {
-            runtime: Some(Runtime {
-                instance: "live".into(),
-                version: "2.4.4".into(),
-                busy: false,
-            }),
-            update: update.map(str::to_owned),
-            locale,
-            recent: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn host_menu_updates_only_the_version_row_while_open() {
-        let current = view(None, Locale::English);
-        let newer = view(Some("2.5.0"), Locale::English);
-        assert_eq!(
-            presentation(&Some(current.clone()), &Some(newer.clone()), true),
-            Presentation::Title
-        );
-        assert_eq!(
-            presentation(&Some(current.clone()), &Some(newer.clone()), false),
-            Presentation::Rebuild
-        );
-        let mut translated = newer.clone();
-        translated.locale = Locale::Simplified;
-        assert_eq!(
-            presentation(&Some(current.clone()), &Some(translated), true),
-            Presentation::Rebuild
-        );
-        assert_eq!(
-            presentation(&Some(current), &None, true),
-            Presentation::Rebuild
-        );
     }
 
     #[test]

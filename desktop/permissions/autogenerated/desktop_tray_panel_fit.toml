@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-desktop-tray-panel-fit"
+description = "Enables the desktop_tray_panel_fit command without any pre-configured scope."
+commands.allow = ["desktop_tray_panel_fit"]
+
+[[permission]]
+identifier = "deny-desktop-tray-panel-fit"
+description = "Denies the desktop_tray_panel_fit command without any pre-configured scope."
+commands.deny = ["desktop_tray_panel_fit"]

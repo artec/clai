@@ -261,35 +261,26 @@ const WINDOWS_TRAY_ICON: tauri::image::Image<'static> =
 
 #[cfg(windows)]
 fn create_tray(app: &tauri::App) -> tauri::Result<()> {
-    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-    let menu = crate::tray::menu(app.handle())?;
-    let tray = TrayIconBuilder::with_id("clat")
-        .menu(&menu)
-        .on_menu_event(|app, event| {
-            let id = event.id().as_ref();
-            if id.starts_with("tray-") {
-                crate::tray::activate(app, id);
-            }
-        })
+    use tauri::tray::TrayIconBuilder;
+    TrayIconBuilder::with_id("clat")
         .icon(WINDOWS_TRAY_ICON)
         .icon_as_template(false)
         .tooltip("CLAT")
-        .show_menu_on_left_click(false);
-    tray.on_tray_icon_event(|tray, event| {
-        if matches!(
-            event,
-            TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
+        .show_menu_on_left_click(false)
+        .on_tray_icon_event(|tray, event| {
+            if let tauri::tray::TrayIconEvent::Click {
+                button,
+                button_state,
+                rect,
                 ..
+            } = &event
+                && crate::tray::panel::is_panel_click(*button, *button_state)
+            {
+                crate::tray::panel::toggle(tray.app_handle(), rect);
             }
-        ) {
-            show(tray.app_handle());
-        } else if crate::tray::allowance::opens_menu(&event) {
-            crate::tray::allowance::refresh(tray.app_handle());
-        }
-    })
-    .build(app)?;
+        })
+        .build(app)?;
+    crate::tray::windows_click::install(app.handle());
     Ok(())
 }
 
@@ -376,6 +367,9 @@ pub fn run() {
             crate::computer_use::desktop_computer_use_preview,
             crate::tray::desktop_remember_conversation,
             crate::tray::desktop_take_tray_intent,
+            crate::tray::panel::desktop_tray_panel_snapshot,
+            crate::tray::panel::desktop_tray_panel_fit,
+            crate::tray::panel::desktop_tray_panel_act,
             crate::window_frame::desktop_window,
             crate::background::desktop_background
         ])

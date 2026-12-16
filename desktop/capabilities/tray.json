@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "desktop-tray",
+  "description": "The status panel may read its snapshot and dispatch the existing tray actions",
+  "windows": ["tray-panel"],
+  "permissions": [
+    "core:event:allow-listen",
+    "allow-desktop-tray-panel-snapshot",
+    "allow-desktop-tray-panel-fit",
+    "allow-desktop-tray-panel-act"
+  ]
+}

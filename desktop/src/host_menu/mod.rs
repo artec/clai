@@ -3,6 +3,8 @@ mod activity;
 mod instance;
 mod menu;
 
+pub(crate) use menu::panel_context;
+
 use clat_core::client_ports::{host::HostClient, presentation::UiMessage, upgrade::discovery};
 use serde_json::Value;
 use std::{
@@ -75,10 +77,16 @@ pub(super) fn run() {
     let watcher = instance.clone();
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![
+            crate::tray::panel::desktop_tray_panel_snapshot,
+            crate::tray::panel::desktop_tray_panel_fit,
+            crate::tray::panel::desktop_tray_panel_act,
+        ])
         .on_menu_event(move |app, event| menu::activate(app, &menu_config, event.id().as_ref()))
         .setup(move |app| {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             app.manage(StopLock::default());
+            app.manage(config.clone());
             app.manage(menu::State::default());
             app.manage(Recheck::default());
             app.manage(crate::tray::allowance::State::default());
@@ -226,6 +234,21 @@ fn bundle_version(plist: &Path) -> Option<String> {
     let value = String::from_utf8(output.stdout).ok()?.trim().to_owned();
     semver::Version::parse(&value).ok()?;
     Some(value)
+}
+
+pub(crate) fn installed(app: &tauri::AppHandle) -> bool {
+    app.try_state::<Settings>().is_some()
+}
+
+pub(crate) fn locale(
+    app: &tauri::AppHandle,
+) -> clat_core::client_ports::presentation::LocaleContext {
+    app.state::<Settings>().locale()
+}
+
+pub(crate) fn dispatch(app: &tauri::AppHandle, id: &str) {
+    let config = app.state::<Settings>().inner().clone();
+    menu::activate(app, &config, id);
 }
 
 impl Settings {

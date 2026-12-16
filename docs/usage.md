@@ -4672,9 +4672,9 @@ saved key. Custom profiles remain available below. Leaving Settings clears
 unsubmitted keys. The project page's alternate-tab links are browser-only; Desktop
 uses same-window project switching.
 
-Tray recents display the conversation title above its project. macOS uses the
-standard native subtitle when available (a styled second line on macOS 13); Windows
-uses a separate muted project row. Only the conversation row activates navigation.
+The status panel’s Recent tab shows the conversation title above its project on
+macOS and Windows. Choosing a conversation opens it; the title and project are
+not separate actions.
 
 
 ### Project display names and pinning

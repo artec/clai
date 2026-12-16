@@ -2342,8 +2342,9 @@ Catalog labels are rebound without replacing decorated control nodes.
 `settings-models.js` groups the existing `model.settings.get` preset catalog and
 uses `model.preset.select` for explicit activation; it owns no vendor table, key
 store or model policy. Preset selection fields are action arguments, separate from
-the unsaved custom-profile editor. Native tray typography lives in the macOS client
-adapter; menu actions, recent identity and persisted ordering remain in `tray.rs`.
+the unsaved custom-profile editor. The menu-bar and tray status panel is the shared
+`desktop/ui/tray-panel` page. Recent identity and persisted ordering remain in
+`tray.rs`; allowance rows are shaped for that page.
 
 
 ### Contextual help ownership

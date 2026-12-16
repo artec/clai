@@ -5,25 +5,11 @@ use clat_core::client_ports::{
     presentation::{LocaleContext, UiMessage},
 };
 use tauri::{
-    menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu},
+    menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem},
     tray::TrayIconBuilder,
 };
 
 const ID: &str = "clat-computer-use";
-
-pub(super) fn submenu(
-    app: &tauri::AppHandle,
-    locale: &LocaleContext,
-    live: &Live,
-) -> tauri::Result<Submenu<tauri::Wry>> {
-    let rows = actions(app, locale, live)?;
-    Submenu::with_items(
-        app,
-        locale.text("desktop.computer_use"),
-        true,
-        &rows.iter().map(|item| item as _).collect::<Vec<_>>(),
-    )
-}
 
 fn actions(
     app: &tauri::AppHandle,

@@ -1286,7 +1286,7 @@ query guard.
 
 The desktop browser suite mocks native commands; native Rust updater tests use
 throwaway signing fixtures and a disposable dummy bundle. Neither proves real
-WKWebView/Windows IME, multi-screen behavior, native menu interaction or NSIS
+WKWebView/Windows IME, multi-screen behavior, the status panel or NSIS
 installation. Record macOS, Windows and installer acceptance separately.
 
 The only intended TUI golden change is the added local language shortcut in help.

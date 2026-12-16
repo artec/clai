@@ -6,10 +6,6 @@ publish = false
 license-file = "../LICENSE"
 description = "CLAT Desktop: a thin native client of the shared Host"
 
-[[test]]
-name = "tray_allowance_tracking"
-harness = false
-
 [dependencies]
 clat-core = { path = "../crates/core", default-features = false }
 serde = { version = "1", features = ["derive"] }
@@ -37,7 +33,14 @@ tauri-build = { version = "=2.7.4", features = [] }
 base64 = "0.22"
 tauri = { version = "=2.12.5", features = ["test"] }
 
-# Native attributed menu titles reuse the Objective-C crates already used by Tauri.
+# Computer Use and the menu-bar helper reuse the Objective-C crates already used by Tauri.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "=0.6.4"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSApplication", "NSAttributedString", "NSBitmapImageRep", "NSImageRep", "NSColor", "NSControl", "NSFont", "NSMenu", "NSMenuItem", "NSRunningApplication", "NSTextField", "NSView", "objc2-core-graphics"] }
