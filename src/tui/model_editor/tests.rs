@@ -472,8 +472,9 @@ fn cycling_preset_applies_official_deepseek_parameters() {
         Some("kimi-for-coding")
     );
     // Kimi 之后是 MiniMax M Plan（2026-12-03 排位令：紧随 Kimi；双
-    // 入口缺省国内腿、effort pin high、无 thinking 对象）。
-    for expected in ["minimax-m4", "minimax-m3.1-flash"] {
+    // 入口缺省国内腿、effort pin high、无 thinking 对象；2026-12-16
+    // 负责人令加三方 DeepSeek-Flash——预设 id 撞直连 → minimax- 前缀）。
+    for expected in ["minimax-m4", "minimax-m3.1-flash", "minimax-deepseek-flash"] {
         editor.handle_key(key(KeyCode::Right));
         assert_eq!(editor.preset.map(|preset| preset.id), Some(expected));
     }
@@ -481,6 +482,7 @@ fn cycling_preset_applies_official_deepseek_parameters() {
     assert_eq!(config.endpoint, "https://api.minimax.cn/v1");
     assert_eq!(config.extra_body["reasoning_effort"], "high");
     assert!(config.extra_body.get("thinking").is_none());
+    assert_eq!(config.model, "DeepSeek-Flash");
     editor.handle_key(key(KeyCode::Right));
     // MiniMax 之后是 Qwen Token Plan（六模型，2026-11-28 扩容）。
     assert_eq!(editor.preset.map(|preset| preset.id), Some("qwen4-max"));
@@ -496,7 +498,7 @@ fn cycling_preset_applies_official_deepseek_parameters() {
     // 按模型分支）、开图（官方 Text+Image）。
     assert_eq!(
         editor.preset.map(|preset| preset.id),
-        Some("deepseek-v4.1-flash-1017")
+        Some("deepseek-v4.1-flash-1214")
     );
     let (config, _) = editor.build().unwrap();
     assert_eq!(
@@ -534,7 +536,7 @@ fn cycling_preset_applies_official_deepseek_parameters() {
     // 无档位信息的编辑器不过滤，走表全量（id 带 hy- 前缀防撞名，
     // kimi-k3 退役 id 不复活）。
     for expected in [
-        "hy-deepseek-v4.1-flash-1017",
+        "hy-deepseek-v4.1-flash-1214",
         "hy-glm-5.4",
         "hy-glm-5.3",
         "hy-glm-5.3-flash",
@@ -970,7 +972,9 @@ fn picker_digits_quick_select_models_and_custom() {
         picker.handle_key(picker_key(KeyCode::Char('4'))),
         PickerAction::Continue
     ));
-    assert_eq!(picker.row_count(), 2);
+    // MiniMax M Plan 组：M4 / M3.1 Flash / DeepSeek-Flash（2026-12-16
+    // 负责人令 +1）。
+    assert_eq!(picker.row_count(), 3);
     let PickerAction::SelectPreset(preset) = picker.handle_key(picker_key(KeyCode::Char('1')))
     else {
         panic!("expected SelectPreset");

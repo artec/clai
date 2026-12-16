@@ -720,7 +720,7 @@ fn qwen_endpoint_third_party_models_keep_the_default_effort_spelling() {
     ] {
         // 快照 id（预设的 model）与稳定 id 同样命中。
         for model in [
-            "deepseek-v4.1-flash-1017",
+            "deepseek-v4.1-flash-1214",
             "deepseek-v4.1-flash",
             "deepseek-v4-pro-0813",
             "glm-5.3",
@@ -746,7 +746,7 @@ fn qwen_endpoint_third_party_models_keep_the_default_effort_spelling() {
     apply_thinking_level(
         &mut direct,
         ModelVendor::DeepSeek,
-        "deepseek-v4.1-flash-1017",
+        "deepseek-v4.1-flash-1214",
         ThinkingLevel::High,
     );
     assert_eq!(direct["reasoning_effort"], "high");
@@ -983,6 +983,12 @@ fn minimax_m_plan_maps_three_levels_directly() {
     );
     assert_eq!(
         model_thinking_levels(vendor, "MiniMax-M3.1-Flash"),
+        &[ThinkingLevel::Low, ThinkingLevel::High, ThinkingLevel::Max]
+    );
+    // 三方 DeepSeek-Flash（2026-12-16）：同枚举直通；默认 high（非
+    // 官方模型的 max）、none 合法可关思考——CLAT 无 Off 档不涉及。
+    assert_eq!(
+        model_thinking_levels(vendor, "DeepSeek-Flash"),
         &[ThinkingLevel::Low, ThinkingLevel::High, ThinkingLevel::Max]
     );
     assert_eq!(ThinkingLevel::Low.wire_effort(vendor), "low");

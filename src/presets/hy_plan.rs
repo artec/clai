@@ -5,17 +5,17 @@
 //! - **两个独立套餐共用同一 API Key 与端点**
 //!   `https://tokenhub.tencentmaas.com/plan/v3`：Hy（混元系，现有
 //!   hy4/hy4-flash 预设）与通用 Common（多厂商聚合）。通用名单 =
-//!   Hy 系全部 + 第三方模型——本模块十条（2026-12-09 负责人令：M3
+//!   Hy 系全部 + 第三方模型——本模块九条（2026-12-09 负责人令：M3
 //!   原位替换为 M4、新增 Step 5；不含下线/直供/GLM-5.2/MiMo 等未
 //!   点名条目）；
 //! - **预设 id 加 `hy-` 前缀**（OC-Go 先例）：网关模型 id 与直连
-//!   预设撞名（`deepseek-v4.1-flash-1017`/`glm-5.4`/`glm-5.3`/
+//!   预设撞名（`deepseek-v4.1-flash-1214`/`glm-5.4`/`glm-5.3`/
 //!   `glm-5.3-flash`），且腾讯侧 Kimi id（`kimi-k3.1-pro`/`kimi-k3`）
 //!   与已退役的 `kimi-k3` 仅一步之遥——统一前缀让 `preset_by_id`
 //!   各方可达、退役 id 不复活（静默兜底警告仍有效）、持久化引用
 //!   互不串道。`model` 字段仍用网关原始 id；
 //! - **全部挂 Common 档**（`min_plan_tier: Some("common")`）：官方
-//!   Hy 套餐名单只有混元系，第三方八模型仅通用套餐在列；hy4/
+//!   Hy 套餐名单只有混元系，第三方九模型仅通用套餐在列；hy4/
 //!   hy4-flash 两套餐都在列（保持无门槛）；
 //! - **思考参数零下发**（TC-0 探针结论对该端点的延续，hy4 先例）：
 //!   plan/v3 上 `reasoning_effort` 无可复现效果（2026-12-09 复测：
@@ -32,7 +32,7 @@
 
 use super::{ModelPreset, ModelProtocol, OFFICIAL_VISION_CAPS, PresetCapabilities, TEXT_CAPS};
 
-/// 共用钉值的 const 构造器（opencode_preset 同款九参形态）：十条
+/// 共用钉值的 const 构造器（opencode_preset 同款九参形态）：九条
 /// 仅 id/名称/能力/模型 id/窗口与输出不同，端点级参数全部钉死。
 #[allow(clippy::too_many_arguments)]
 const fn hy_common_preset(
@@ -70,15 +70,16 @@ const fn hy_common_preset(
     }
 }
 
-/// DeepSeek V4.1 Flash 快照（腾讯网关原 id）：规格钉原厂口径
-/// （上下文 1,000,000 / 输出 393,216，与直连/百炼同值）；官方页
-/// "输入模态 Text、Image" → officially-declared。
+/// DeepSeek V4.1 Flash 快照（腾讯网关原 id；2026-12-16 负责人令由
+/// 1017 换新：腾讯通用表已列 `deepseek-v4.1-flash-1214`（1017 仍在
+/// 列），DeepSeek 官方 1214 规格与 1017 零变化——上下文 1,000,000 /
+/// 输出 393,216 / Text+Image（官方页 1214 行核验），钉值原样平移）。
 pub(super) const HY_DEEPSEEK_V41_FLASH: ModelPreset = hy_common_preset(
-    "hy-deepseek-v4.1-flash-1017",
+    "hy-deepseek-v4.1-flash-1214",
     OFFICIAL_VISION_CAPS,
     "DeepSeek V4.1 Flash (Hy Common)",
     "DeepSeek multimodal flash snapshot on the Hy common plan (reads images)",
-    "deepseek-v4.1-flash-1017",
+    "deepseek-v4.1-flash-1214",
     1_000_000,
     384 * 1024,
 );

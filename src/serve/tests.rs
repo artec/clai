@@ -5446,7 +5446,7 @@ fn model_preset_hy_tier_http_route_switches_roster() {
         let expected = if tier == "hy" { 2 } else { 11 };
         assert_eq!(hy_presets.len(), expected, "{tier}: {hy_presets:?}");
         assert_eq!(
-            hy_presets.contains(&"hy-deepseek-v4.1-flash-1017"),
+            hy_presets.contains(&"hy-deepseek-v4.1-flash-1214"),
             tier == "common",
             "{tier}: common-plan preset visibility follows the tier"
         );

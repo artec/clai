@@ -1618,10 +1618,30 @@ fn default_run_persists_session_and_continue_appends_to_it() {
 fn continue_without_session_and_unknown_session_fail() {
     let (storage_root, project_root, project) = setup("exec-session-errors");
     prepare_storage(&project, &storage_root, TestBehavior::Success);
+    // F2（病历簿 11-28/12-12 条款）：prepare_storage 关闭后的 flock 释放有
+    // 内核可见性窗口，裸 exec() 会撞自家残留锁——闭包内逐次重建 io，
+    // 锁误拒转 Err 触发冷重开轮询（command_after_close 同款形状）。
+    let run_after_close = |options: ExecArgs| {
+        crate::test_support::reopen_after_close(|| {
+            let (io, _) = ExecIo::capture(&[]);
+            let outcome = exec(
+                &project,
+                &storage_root,
+                TestBehavior::Success,
+                options.clone(),
+                io,
+            );
+            if let ExecOutcome::Failure(message) = &outcome
+                && *message == "another CLAT process holds this storage root; close it first"
+            {
+                return Err(message.clone());
+            }
+            Ok(outcome)
+        })
+    };
     let mut options = args(Some("hi"));
     options.continue_session = true;
-    let (io, _) = ExecIo::capture(b"");
-    match exec(&project, &storage_root, TestBehavior::Success, options, io) {
+    match run_after_close(options) {
         ExecOutcome::Failure(message) => {
             assert!(message.contains("no session"), "{message}")
         }
@@ -1629,8 +1649,7 @@ fn continue_without_session_and_unknown_session_fail() {
     }
     let mut options = args(Some("hi"));
     options.session = Some("9999".into());
-    let (io, _) = ExecIo::capture(b"");
-    match exec(&project, &storage_root, TestBehavior::Success, options, io) {
+    match run_after_close(options) {
         ExecOutcome::Failure(message) => {
             assert!(message.contains("session 9999"), "{message}")
         }

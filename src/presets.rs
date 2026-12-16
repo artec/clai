@@ -23,7 +23,7 @@ pub(crate) use entry::{
 pub use entry::{QWEN_TOKEN_PLAN_ALIYUN_ENDPOINT, QWEN_TOKEN_PLAN_QIANWEN_ENDPOINT};
 pub use entry::{preset_accepts_endpoint, qwen_entry_for_key, qwen_token_plan_entry};
 mod m_plan;
-use m_plan::{MINIMAX_M3_1_FLASH, MINIMAX_M4};
+use m_plan::{MINIMAX_DEEPSEEK_FLASH, MINIMAX_M3_1_FLASH, MINIMAX_M4};
 mod opencode;
 use opencode::{
     OC_CLAUDE_HAIKU_5_5, OC_DEEPSEEK_V4_PRO, OC_DEEPSEEK_V41_FLASH, OC_GEMINI_4_ARGON, OC_GLM_53,
@@ -183,13 +183,16 @@ fn is_preset_seeded_ua(value: Option<&str>) -> bool {
 /// <https://api-docs.deepseek.com> (Models & Pricing, 2026-08;
 /// 目录注记刷新 2026-09-10, SF-1;2026-11-03 目录复核)：
 ///
-/// - 2026-11-03 复核（官方 Models & Pricing 页）：`deepseek-flash`
-///   底层快照为 DeepSeek-V4.1-Flash-1017（2026-10-17 起），模型 id /
-///   端点 / 1M 窗 / 384K 输出 / 视觉均零变化，本预设不动；旧 id
-///   `deepseek-v4-flash` / `…-vision-exp` 在服务端已转为
-///   V4.1-Flash-1017 的别名（按 Flash 计价），不再是"请求失败"；
-///   计价新增峰谷结构（工作日 01:00-04:00、06:00-10:00 UTC 为峰，
-///   周末与中国法定假日全天谷）——均不影响预设钉值
+/// - 2026-12-16 复核（官方 Models & Pricing 页 + 1214 发布公告
+///   news261214）：`deepseek-flash` 底层快照现为
+///   DeepSeek-V4.1-Flash-1214（2026-12-14 发布，"It is now served by
+///   DeepSeek-V4.1-Flash-1214, and the calling method remains
+///   unchanged"），模型 id / 端点 / 1M 窗 / 384K 输出 / 视觉均零变化
+///   （官方页 1214 行：context 1M / MAXIMUM 384K / Vision ✓），本预设
+///   id/model 不动；旧 id `deepseek-v4-flash` / `…-vision-exp` 在服务
+///   端已转为 V4.1-Flash 的别名（按 Flash 计价），不再是"请求失败"；
+///   1214 相对 1017 是长程 agent/并行工具调用增强（官方公告），规格
+///   钉值无变化——均不影响预设钉值
 ///
 /// - model ids `deepseek-flash` (DeepSeek V4.1 Flash, 2026-09-10 发布)
 ///   and `deepseek-v4-pro` (DeepSeek-V4-Pro-0813)。2026-09-10 官方公告：
@@ -308,7 +311,8 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
     // V4.1 Flash 标记多模态 → OFFICIAL_VISION_CAPS（VP-2 先例通道：
     // 官方文档声明 → officially-declared）。旧 id 的持久化引用不做
     // 任何回退处理（零用户教法：直接更新；旧 id 失效即失效）。
-    // 2026-11-03 目录复核：底层快照 V4.1-Flash-1017（10-17），id 与
+    // 2026-12-16 目录复核：底层快照 V4.1-Flash-1214（官方 "It is now
+    // served by DeepSeek-V4.1-Flash-1214"），id `deepseek-flash` 与
     // 全部参数零变化，本条目不动（见模块文档复核注记）。
     ModelPreset {
         id: "deepseek-flash",
@@ -528,11 +532,14 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
     KIMI_FOR_CODING,
     // MiniMax M Plan（2026-12-03 负责人令；同日排位令：紧随 Kimi
     // Coding Plan）：官方订阅双入口（国内 api.minimax.cn/v1 / 国际
-    // api.minimax.io/v1，GLM bigmodel/zai 同款二选一）。两款语言模型
-    // 全档可用（档位核验见 m_plan.rs）→ 无档位门槛。钉值与接入纪律
-    // 见 presets/m_plan.rs。
+    // api.minimax.io/v1，GLM bigmodel/zai 同款二选一）。三款语言模型
+    // 全档可用（2026-12-16 DeepSeek V4.1 Flash 加入复核，档位核验见
+    // m_plan.rs）→ 无档位门槛。钉值与接入纪律见 presets/m_plan.rs。
     MINIMAX_M4,
     MINIMAX_M3_1_FLASH,
+    // DeepSeek V4.1 Flash（2026-12-16 负责人令）：三方托管新条目，
+    // id 撞直连 deepseek-flash → minimax- 前缀（m_plan.rs 例外注记）。
+    MINIMAX_DEEPSEEK_FLASH,
     // 2026-11-28 负责人令：厂商顺序调整——Kimi Coding Plan 紧随
     // GLM Coding Plan，Qwen Token Plan 居后（preset_vendors 按
     // 表内首次出现顺序去重，搬移本块即改序）。
@@ -620,18 +627,19 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
         user_agent: None,
         min_plan_tier: None,
     },
-    // DeepSeek V4.1 Flash 快照（Token Plan 托管，2026-11-28 负责人令）：
-    // 百炼在 Token Plan 上代管的第三方 DeepSeek 系列（快照 id
-    // `deepseek-v4.1-flash-1017`，2026-10-19 Token Plan 产品动态明确
-    // 收录并限时夜间 5 折——alibabacloud.com/help/zh/model-studio/
-    // token-plan-product-updates）。全部钉值以百炼官方模型文档为准
-    // （help.aliyun.com/zh/model-studio/deepseek-v4-1-flash，
-    // 2026-11-28 核验；调用参考 help.aliyun.com/zh/model-studio/
+    // DeepSeek V4.1 Flash 快照（Token Plan 托管，2026-11-28 负责人令；
+    // 2026-12-16 负责人令换新快照）：百炼在 Token Plan 上代管的第三方
+    // DeepSeek 系列。快照演变——`deepseek-v4.1-flash-1017`（2026-10-19
+    // Token Plan 产品动态收录）→ **`deepseek-v4.1-flash-1214`**
+    // （2026-12-14 发布；百炼官方模型页已列、Token Plan 同步开放，
+    // help.aliyun.com/zh/model-studio/deepseek-v4-1-flash 2026-12-16
+    // 核验；1017 仍在列但按令替换到最新）。全部钉值以百炼官方模型
+    // 文档为准（同页；调用参考 help.aliyun.com/zh/model-studio/
     // deepseek-api）：
-    // - context 1,000,000 / output 393,216（官方页"上下文长度
-    //   1000000 / 最大输出长度 393216"——与 DeepSeek 直连 flash 预设
-    //   384×1024 同值；"共393,216"共用上限口径只见于 v4-pro/-0731，
-    //   本模型页无此注记）；
+    // - context 1,000,000 / output 393,216（官方页 1214 行"上下文
+    //   长度 1000000 / 最大输出长度 393216"——与 1017 行及 DeepSeek
+    //   直连 flash 预设 384×1024 同值，替换零钉值变化；1214 另支持
+    //   前缀续写（1017 不支持），CLAT 不用该特性，预设无涉；
     // - 思考：服务端默认开启，`reasoning_effort` 档位是 DeepSeek
     //   拼写 low/high/max（默认 high）——**不是** Qwen 自家的
     //   low/medium/xhigh；Shift+Tab 档位映射见
@@ -639,9 +647,9 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
     //   开关是 Qwen 风格 `enable_thinking`（CLAT 无 Off 档，不发）；
     //   不发 DeepSeek/GLM 风格 thinking 对象（未定义参数不发给严格
     //   网关，同 Kimi/Qwen 预设纪律）；
-    // - 图片输入：官方页"输入模态 Text、Image"（deepseek-api 页同证
-    //   "deepseek-v4.1-flash 与 deepseek-v4.1-flash-1017 支持文本和
-    //   图片输入"）→ OFFICIAL_VISION_CAPS；tool_result 携图无官方
+    // - 图片输入：官方页 1214 行"输入模态 Text、Image"（deepseek-api
+    //   页同证 v4.1-flash 系列支持文本和图片输入）→
+    //   OFFICIAL_VISION_CAPS；tool_result 携图无官方
     //   证据 → 仍 [Text]；
     // - 流式 usage：官方示例代码携带 stream_options.include_usage 并
     //   生效 → include_usage=true；上下文缓存隐式（官方页"上下文缓存
@@ -652,14 +660,14 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
     //   v4-flash / v3.2）——入口单选照常可用，qianwen 入口若报模型
     //   不存在请切回 aliyun。
     ModelPreset {
-        id: "deepseek-v4.1-flash-1017",
+        id: "deepseek-v4.1-flash-1214",
         utility_model: Some("qwen3.8-flash"),
         capabilities: OFFICIAL_VISION_CAPS,
         name: "DeepSeek V4.1 Flash",
         description: "DeepSeek multimodal flash snapshot hosted on Qwen Token Plan (reads images)",
         vendor: "Qwen Token Plan",
         protocol: ModelProtocol::OpenAiCompatible,
-        model: "deepseek-v4.1-flash-1017",
+        model: "deepseek-v4.1-flash-1214",
         endpoint: "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
         request_path: "/chat/completions",
         output_limit: 384 * 1024,
@@ -1594,6 +1602,28 @@ mod tests {
         assert_eq!(flash.reasoning_effort, Some("high"));
         assert!(flash.min_plan_tier.is_none());
 
+        // DeepSeek V4.1 Flash（2026-12-16 负责人令）：官方 id
+        // `DeepSeek-Flash`（模型列表行明示底层 1214 快照）；预设 id 撞
+        // 直连 `deepseek-flash` → `minimax-` 前缀；1M 窗 / 384K 输出
+        // （官方矩阵三方行"最大 384K"）；effort 五档默认 high → pin
+        // 同值；Text+Image 官方声明；四档全开无门槛；伴生官方轻档。
+        let deepseek = preset_by_id("minimax-deepseek-flash").expect("preset exists");
+        assert_eq!(deepseek.model, "DeepSeek-Flash");
+        assert_eq!(deepseek.context_window, 1_000_000);
+        assert_eq!(deepseek.output_limit, 384 * 1024);
+        assert_eq!(deepseek.reasoning_effort, Some("high"));
+        assert_eq!(deepseek.utility_model, Some("minimax-m3.1-flash"));
+        assert!(deepseek.min_plan_tier.is_none());
+        assert!(deepseek.owned_capabilities().accepts_image_input());
+        assert_eq!(deepseek.endpoint, "https://api.minimax.cn/v1");
+        // 撞名防线：直连 DeepSeek flash 预设不受影响、id 各方可达。
+        assert_eq!(
+            preset_by_id("deepseek-flash")
+                .expect("direct DeepSeek flash")
+                .model,
+            "deepseek-flash"
+        );
+
         // 双入口互认：预设接受两个官方入口（切换不落 Custom）。
         assert!(preset_accepts_endpoint(m4, "https://api.minimax.cn/v1"));
         assert!(preset_accepts_endpoint(m4, "https://api.minimax.io/v1"));
@@ -1799,10 +1829,10 @@ mod tests {
     /// - qwen4-max：1M context / 131,072 output
     ///   （help.aliyun.com/zh/model-studio/qwen4-max，2026-11-18 核验；
     ///   思考模式思维链 262,144 同 3.8-max 口径）
-    /// - deepseek-v4.1-flash-1017：1M context / 393,216 output
+    /// - deepseek-v4.1-flash-1214：1M context / 393,216 output
     ///   （help.aliyun.com/zh/model-studio/deepseek-v4-1-flash，
-    ///   2026-11-28 核验："上下文长度 1000000 / 最大输出长度 393216"；
-    ///   与 DeepSeek 直连 flash 同值）
+    ///   2026-12-16 核验 1214 行："上下文长度 1000000 / 最大输出长度
+    ///   393216"，与 1017 行及 DeepSeek 直连 flash 同值）
     /// - k3.1-pro / kimi-for-coding：1M context / 131,072 output
     ///   （Coding 端点模型清单 + K3.1 Pro quickstart，2026-11-03 核验；
     ///   K3 时代钉值 2026-08 沿用未变）
@@ -1834,7 +1864,7 @@ mod tests {
         assert_eq!(qwen.output_limit, 131_072);
 
         // Token Plan 托管的 DeepSeek 快照：官方页 1M / 393,216（384×1024）。
-        let qwen_deepseek = preset_by_id("deepseek-v4.1-flash-1017").expect("qwen deepseek");
+        let qwen_deepseek = preset_by_id("deepseek-v4.1-flash-1214").expect("qwen deepseek");
         assert_eq!(qwen_deepseek.context_window, 1_000_000);
         assert_eq!(qwen_deepseek.output_limit, 384 * 1024);
 
@@ -1872,7 +1902,7 @@ mod tests {
         // deepseek/glm×3/k3.1-pro/k3 与直连预设同值，minimax 同
         // OpenCode 网关快照口径，m3.1-flash 官方 1M/131K）。
         for (id, context, output) in [
-            ("hy-deepseek-v4.1-flash-1017", 1_000_000, 384 * 1024),
+            ("hy-deepseek-v4.1-flash-1214", 1_000_000, 384 * 1024),
             ("hy-glm-5.4", 1_000_000, 128 * 1024),
             ("hy-glm-5.3", 1_000_000, 128 * 1024),
             ("hy-glm-5.3-flash", 1_000_000, 131_072),
@@ -2108,7 +2138,7 @@ mod tests {
         assert_eq!(presets_by_vendor("Qwen Token Plan")[2].id, "qwen3.8-flash");
         assert_eq!(
             presets_by_vendor("Qwen Token Plan")[3].id,
-            "deepseek-v4.1-flash-1017"
+            "deepseek-v4.1-flash-1214"
         );
         assert_eq!(
             presets_by_vendor("Qwen Token Plan")[4].id,
@@ -2155,11 +2185,15 @@ mod tests {
             presets_by_vendor("VA Coding Plan")[0].id,
             "va-doubao-seed-2.1-pro"
         );
-        assert_eq!(presets_by_vendor("MiniMax M Plan").len(), 2);
+        assert_eq!(presets_by_vendor("MiniMax M Plan").len(), 3);
         assert_eq!(presets_by_vendor("MiniMax M Plan")[0].id, "minimax-m4");
         assert_eq!(
             presets_by_vendor("MiniMax M Plan")[1].id,
             "minimax-m3.1-flash"
+        );
+        assert_eq!(
+            presets_by_vendor("MiniMax M Plan")[2].id,
+            "minimax-deepseek-flash"
         );
         assert_eq!(presets_by_vendor("Hy Token Plan")[0].id, "hy4");
         // 2026-11-07 GA 原地升级：旧 hy4-preview id 不复现（SF-1 同款
@@ -2168,11 +2202,11 @@ mod tests {
         assert_eq!(presets_by_vendor("Hy Token Plan")[1].id, "hy4-flash");
         assert!(preset_by_id("hy3").is_none());
         // 通用套餐八预设（2026-11-28）：hy- 前缀防撞名——直连
-        // deepseek-v4.1-flash-1017（Qwen Token Plan）、glm-5.4/5.3/
+        // deepseek-v4.1-flash-1214（Qwen Token Plan）、glm-5.4/5.3/
         // 5.3-flash（GLM Coding Plan）、k3.1-pro/k3（Kimi Coding）
         // 各归各家；退役 kimi-k3 不复活（静默兜底警告有效）。
         for (index, id) in [
-            "hy-deepseek-v4.1-flash-1017",
+            "hy-deepseek-v4.1-flash-1214",
             "hy-glm-5.4",
             "hy-glm-5.3",
             "hy-glm-5.3-flash",
@@ -2189,7 +2223,7 @@ mod tests {
             assert_eq!(preset_by_id(id).unwrap().min_plan_tier, Some("common"));
         }
         assert!(preset_by_id("kimi-k3").is_none());
-        assert!(preset_by_id("deepseek-v4.1-flash-1017").is_some());
+        assert!(preset_by_id("deepseek-v4.1-flash-1214").is_some());
         assert!(preset_by_id("glm-5.4").is_some());
     }
 
@@ -2205,7 +2239,7 @@ mod tests {
             ("qwen3.8-flash", None),
             // Token Plan 托管 DeepSeek 快照（2026-11-28）：伴生同 vendor
             // 同端点家族的 qwen3.8-flash（resolve_default 校验一致性）。
-            ("deepseek-v4.1-flash-1017", Some("qwen3.8-flash")),
+            ("deepseek-v4.1-flash-1214", Some("qwen3.8-flash")),
             // 2026-11-28 扩容：前旗舰回柜与两条新托管快照，伴生同族。
             ("qwen3.8-max", Some("qwen3.8-flash")),
             ("deepseek-v4-pro-0813", Some("qwen3.8-flash")),
@@ -2219,7 +2253,7 @@ mod tests {
             ("hy4-flash", None),
             // Hy 通用套餐八预设（2026-11-28）：伴生统一同端点轻档
             // hy4-flash（resolve_default 校验 vendor/endpoint 一致）。
-            ("hy-deepseek-v4.1-flash-1017", Some("hy4-flash")),
+            ("hy-deepseek-v4.1-flash-1214", Some("hy4-flash")),
             ("hy-glm-5.4", Some("hy4-flash")),
             ("hy-glm-5.3", Some("hy4-flash")),
             ("hy-glm-5.3-flash", Some("hy4-flash")),
@@ -2278,7 +2312,7 @@ mod tests {
     /// DeepSeek 快照 2026-11-28）：全预设 capability matrix 完备且
     /// sourced——verified 开图 = officially-declared（deepseek-flash
     /// （SF-1 继承 vision-exp 视觉位）/ qwen4-max / qwen3.8-flash /
-    /// deepseek-v4.1-flash-1017（百炼官方页 Text+Image 输入）/ k3.1-pro /
+    /// deepseek-v4.1-flash-1214（百炼官方页 Text+Image 输入）/ k3.1-pro /
     /// kimi-for-coding / hy4 / hy4-flash 与 OC-Go 网关十条）加
     /// glm-5.3-flash / glm-5.4 为 MM-0 探针实证，无中间态
     ///（unverified 档已退役）；其余全部纯文本。漏配新预设时哨兵断言红。
@@ -2307,14 +2341,14 @@ mod tests {
                     | "qwen4-max"
                     | "qwen3.8-max"
                     | "qwen3.8-flash"
-                    | "deepseek-v4.1-flash-1017"
+                    | "deepseek-v4.1-flash-1214"
                     | "k3.1-pro"
                     | "k3.1-pro-highspeed"
                     | "k3"
                     | "kimi-for-coding"
                     | "hy4"
                     | "hy4-flash"
-                    | "hy-deepseek-v4.1-flash-1017"
+                    | "hy-deepseek-v4.1-flash-1214"
                     | "hy-glm-5.4"
                     | "hy-glm-5.3-flash"
                     | "hy-k3.1-pro"
@@ -2347,10 +2381,13 @@ mod tests {
                     | "va-kimi-k3.1-pro"
                     | "va-kimi-k2.8-preview"
                     | "va-minimax-m4"
-                    // MiniMax M Plan（2026-12-03）：双模型官方声明
-                    // "原生多模态"（模型概览表 + API 图片理解示例）。
+                    // MiniMax M Plan（2026-12-03）：官方模型官方声明
+                    // "原生多模态"（模型概览表 + API 图片理解示例）；
+                    // 三方 DeepSeek-Flash 官方矩阵行"文本、图片"
+                    //（2026-12-16，同款 officially-declared）。
                     | "minimax-m4"
                     | "minimax-m3.1-flash"
+                    | "minimax-deepseek-flash"
             );
             assert_eq!(
                 caps.accepts_image_input(),
@@ -2368,7 +2405,7 @@ mod tests {
             "kimi-for-coding",
             "qwen3.8-flash",
             "qwen3.8-max",
-            "deepseek-v4.1-flash-1017",
+            "deepseek-v4.1-flash-1214",
             "k3.1-pro-highspeed",
             "k3",
             "hy4-flash",
@@ -2426,18 +2463,18 @@ mod tests {
             "qwen3.8-flash",
             // Token Plan 托管 DeepSeek 快照（2026-11-28）：百炼官方页
             // "输入模态 Text、Image"。
-            "deepseek-v4.1-flash-1017",
+            "deepseek-v4.1-flash-1214",
             // Kimi 家族增量（2026-11-28）：官方 Kimi Code 模型表把
             // k3.1-pro-highspeed 与 k3 一并列入图片+视频输入。
             "k3.1-pro-highspeed",
             "k3",
-            // Hy 通用套餐开图（2026-11-28）：deepseek-1017（官方
-            // Text+Image）、kimi-k3.1-pro/k3（官方声明）、minimax-m3/
+            // Hy 通用套餐开图（2026-11-28）：deepseek 快照（官方
+            // Text+Image；1214 与 1017 行同声明）、kimi-k3.1-pro/k3（官方声明）、minimax-m3/
             // m3.1-flash（官方声明）→ officially-declared 腿（tool_
             // result 无携图证据仍 [Text]）；glm-5.4/5.3-flash（探针
             // 矩阵沿用，tool_result 携图）归下方探针实证腿；
             // hy-glm-5.3 纯文本不入列。
-            "hy-deepseek-v4.1-flash-1017",
+            "hy-deepseek-v4.1-flash-1214",
             "hy-k3.1-pro",
             "hy-k3",
             "hy-minimax-m4",
@@ -2528,8 +2565,8 @@ mod tests {
     /// 最后一腿），此测试红。
     #[test]
     fn applies_official_qwen_hosted_deepseek_flash_parameters() {
-        let preset = preset_by_id("deepseek-v4.1-flash-1017").expect("preset exists");
-        assert_eq!(preset.model, "deepseek-v4.1-flash-1017");
+        let preset = preset_by_id("deepseek-v4.1-flash-1214").expect("preset exists");
+        assert_eq!(preset.model, "deepseek-v4.1-flash-1214");
         assert_eq!(preset.vendor, "Qwen Token Plan");
         // canonical 端点 = aliyun（Token Plan 官方动态所指入口），同
         // key 槽同双入口；utility 伴生 = 同家族 qwen3.8-flash。
@@ -2870,7 +2907,7 @@ mod vp2c_tests {
             QWEN_TOKEN_PLAN_QIANWEN_ENDPOINT
         ));
         // 托管 DeepSeek 快照同族：双入口端点都接受（apply 归一化同款）。
-        let qwen_deepseek = preset_by_id("deepseek-v4.1-flash-1017").expect("preset");
+        let qwen_deepseek = preset_by_id("deepseek-v4.1-flash-1214").expect("preset");
         assert!(preset_accepts_endpoint(
             qwen_deepseek,
             QWEN_TOKEN_PLAN_ALIYUN_ENDPOINT

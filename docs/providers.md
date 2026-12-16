@@ -49,15 +49,16 @@ The preset catalog configures the OpenAI-compatible adapter:
 | Kimi for Coding · Kimi Coding Plan | `kimi-for-coding` | 1M | 128K | `high` |
 | MiniMax M4 · MiniMax M Plan | `minimax-m4` | 1M | 256K | `high` |
 | MiniMax M3.1 Flash · MiniMax M Plan | `minimax-m3.1-flash` | 1M | 512K | `high` |
+| DeepSeek V4.1 Flash · MiniMax M Plan | `minimax-deepseek-flash` | 1M | 384K | `high` |
 | Qwen4 Max Token Plan | `qwen4-max` | 1M | 128K | `medium` |
 | Qwen3.8 Max Token Plan | `qwen3.8-max` | 1M | 128K | `medium` |
 | Qwen3.8 Flash Token Plan | `qwen3.8-flash` | 1M | 128K | `medium` |
-| DeepSeek V4.1 Flash · Qwen Token Plan | `deepseek-v4.1-flash-1017` | 1M | 384K | `high` |
+| DeepSeek V4.1 Flash · Qwen Token Plan | `deepseek-v4.1-flash-1214` | 1M | 384K | `high` |
 | DeepSeek V4.0 Pro · Qwen Token Plan | `deepseek-v4-pro-0813` | 1M | 384K | `high` |
 | GLM 5.3 · Qwen Token Plan | `qwen-glm-5.3` | 1M | 128K | `high` |
 | Hy 4 · Hy Token Plan | `hy4` | 1M | 64K | — (always on) |
 | Hy 4 Flash · Hy Token Plan | `hy4-flash` | 1M | 64K | — (always on) |
-| DeepSeek V4.1 Flash · Hy Common | `hy-deepseek-v4.1-flash-1017` | 1M | 384K | — (always on) |
+| DeepSeek V4.1 Flash · Hy Common | `hy-deepseek-v4.1-flash-1214` | 1M | 384K | — (always on) |
 | GLM 5.4 · Hy Common | `hy-glm-5.4` | 1M | 128K | — (always on) |
 | GLM 5.3 · Hy Common | `hy-glm-5.3` | 1M | 128K | — (always on) |
 | GLM 5.3 Flash · Hy Common | `hy-glm-5.3-flash` | 1M | 128K | — (always on) |
@@ -94,9 +95,9 @@ The preset catalog configures the OpenAI-compatible adapter:
 Vision capability is hardcoded per preset, never probed at runtime: the
 vendor-declared
 image-input routes are `deepseek-flash`, `qwen4-max`,
-`qwen3.8-max`, `qwen3.8-flash`, `deepseek-v4.1-flash-1017`, `k3.1-pro`,
+`qwen3.8-max`, `qwen3.8-flash`, `deepseek-v4.1-flash-1214`, `k3.1-pro`,
 `k3.1-pro-highspeed`, `k3`, `kimi-for-coding`, `hy4`, `hy4-flash`,
-`hy-deepseek-v4.1-flash-1017`, `hy-k3.1-pro`, `hy-k3`,
+`hy-deepseek-v4.1-flash-1214`, `hy-k3.1-pro`, `hy-k3`,
 `hy-minimax-m4`, `hy-minimax-m3.1-flash`, and `hy-step-5` (the Hy Common third-party
 routes follow each model's own official documentation) — plus
 `glm-5.3-flash` and `glm-5.4` (both verified for image tool results; 5.4
@@ -114,7 +115,9 @@ VA Coding Plan vision routes (`va-doubao-seed-2.1-pro`,
 `va-kimi-k3.1-pro`, `va-kimi-k2.8-preview`) follow the plan's official
 supported-models table (input-modality column, 2026-12-03), as does
 `va-minimax-m4` (Agent Plan table, 2026-12-09), as do the two
-MiniMax M Plan routes (`minimax-m4`, `minimax-m3.1-flash`; official
+MiniMax M Plan routes (`minimax-m4`, `minimax-m3.1-flash`; the hosted
+`minimax-deepseek-flash` follows its official matrix row (text+image);
+official
 multimodal declarations plus the documented `image_url` examples). The vendor-declared
 visual presets
 use a conservative per-request policy of eight images, at most 4 MiB per image;
@@ -290,10 +293,12 @@ nonexistent `qwen4-flash` are deliberately not presetted; `qwen3.8-flash`
 remains the utility companion. Saved configurations referencing
 `qwen3.8-max` simply stop resolving to a preset.
 
-Hosted third-party note (2026-11-28): the plan also serves other families,
-presetted alongside the Qwen pair on the same key slot — the DeepSeek
-snapshots `deepseek-v4.1-flash-1017` (the 2026-10-19 Token Plan product
-update, night half-price) and `deepseek-v4-pro-0813` (display names carry
+Hosted third-party note (2026-11-28; snapshot refreshed 2026-12-16):
+the plan also serves other families, presetted alongside the Qwen pair
+on the same key slot — the DeepSeek snapshots `deepseek-v4.1-flash-1214`
+(replaced from `-1017` per owner mandate after Bailian listed the
+2026-12-14 snapshot; identical pinned specs, `1017` remains listed
+server-side) and `deepseek-v4-pro-0813` (display names carry
 no snapshot dates, per owner ruling — the date lives only in the model
 id), plus `qwen-glm-5.3` (the Bailian-hosted GLM-5.3; the `qwen-` prefix
 keeps it clear of the GLM Coding Plan preset of the same wire id). Their
@@ -414,8 +419,10 @@ The official docs define the two as
 independent subscriptions sharing one API key and endpoint; the radio
 therefore switches only the selection surface, not the endpoint: the Hy
 plan's roster is the Hunyuan pair, while the Common plan additionally
-carries nine third-party presets (`hy-deepseek-v4.1-flash-1017`,
-`hy-glm-5.4`, `hy-glm-5.3`, `hy-glm-5.3-flash`, `hy-k3.1-pro`, `hy-k3`,
+carries nine third-party presets (`hy-deepseek-v4.1-flash-1214` —
+switched from `-1017` per owner mandate on 2026-12-16 after the official
+Common table listed the 1214 snapshot, `hy-glm-5.4`, `hy-glm-5.3`,
+`hy-glm-5.3-flash`, `hy-k3.1-pro`, `hy-k3`,
 `hy-minimax-m4`, `hy-minimax-m3.1-flash`, `hy-step-5`; the 2026-12-09
 owner order replaced MiniMax M3 in place with M4 and added StepFun's
 Step 5 — both newly listed on the official Common-plan table; ids carry
@@ -819,7 +826,7 @@ Cline, …); the integration was explicitly confirmed by the owner on
 
 ### MiniMax M Plan
 
-Two presets ride the MiniMax M Plan subscription gateway, mirroring the GLM
+Three presets ride the MiniMax M Plan subscription gateway, mirroring the GLM
 Coding Plan **dual-entry** model: one preset table, two official
 OpenAI-compatible entries that each issue their own key —
 `https://api.minimax.cn/v1` (China, default) and `https://api.minimax.io/v1`
@@ -829,25 +836,36 @@ changes and restarts, and each entry keeps its own API-key memory slot
 (`MiniMax` / `MiniMaxIo`). The subscription key does not work on the
 pay-as-you-go API and vice versa.
 
-The language-model roster is `MiniMax-M4` (flagship) and
-`MiniMax-M3.1-Flash` (light tier, also M4's utility companion). The official
-FAQ (2026-12-03) states all four plan tiers — Go/Explore/Build/Scale —
-include both language models; tiers differ only in quota multiples, video
-model access (out of CLAT's scope) and window semantics, so no preset carries
-a plan gate and there is no tier selector. Both models declare native
-multimodal input with documented `image_url` examples, so the presets carry
-the officially-declared vision matrix. Context is the officially documented
-1,000,000 for both; output pins the API reference ceilings — 262,144 for M4
-and 524,288 for M3.1-Flash (their 131,072 recommendation is guidance, not a
-limit).
+The language-model roster is `MiniMax-M4` (flagship),
+`MiniMax-M3.1-Flash` (light tier, also M4's utility companion) and the
+hosted `DeepSeek-Flash` (2026-12-16 owner mandate; the official model list
+identifies it as "DeepSeek V4.1 Flash (1214)" — the same snapshot the
+Bailian and Tencent entries just moved to). The official docs state all
+four plan tiers — Go/Explore/Build/Scale — include all three language
+models; tiers differ only in quota multiples, video model access (out of
+CLAT's scope) and window semantics (Go–Build: M4 and DeepSeek V4.1 Flash
+draw the weekly window only, M3.1-Flash both windows; Scale: weekly only),
+so no preset carries a plan gate and there is no tier selector. The
+preset id carries the `minimax-` prefix (`minimax-deepseek-flash`)
+because the raw id lower-cases onto the direct DeepSeek `deepseek-flash`
+preset; the `model` field keeps the official casing. The two MiniMax models declare native
+multimodal input with documented `image_url` examples, and the hosted
+DeepSeek row declares text+image input, so all three presets carry the
+officially-declared vision matrix. Context is the officially documented
+1,000,000 for all three; output pins the API reference ceilings — 262,144
+for M4, 524,288 for M3.1-Flash and 384K (393,216) for DeepSeek-Flash (the
+131,072 recommendation is guidance, not a limit).
 
 Reasoning is a top-level `reasoning_effort` with the official enum
-low/medium/high/xhigh/max (default max); thinking cannot be disabled —
-`none` and `thinking: {"type":"disabled"}` both return 400 — and the
-`reasoning_split` output-format switch is not sent. CLAT's Low/High/Max
-levels are all native enum values, so Shift+Tab maps them directly with no
-per-model branches. Presets pin `high` (the pin-middle policy for a
-max-default vendor). Streaming usage is requested with
+low/medium/high/xhigh/max (default max for the MiniMax models; thinking
+cannot be disabled — `none` and `thinking: {"type":"disabled"}` both
+return 400); the hosted DeepSeek-Flash shares the enum but defaults to
+`high` and accepts `none` (closable thinking). CLAT has no Off level, so
+the difference never changes the wire. The `reasoning_split` output-format
+switch is not sent. CLAT's Low/High/Max levels are all native enum values,
+so Shift+Tab maps them directly with no per-model branches. Presets pin
+`high` (the pin-middle policy for a max-default vendor; DeepSeek-Flash's
+default is already `high`). Streaming usage is requested with
 `stream_options.include_usage` and `usage.prompt_tokens_details.cached_tokens`
 feeds the status-bar cache percentage. `temperature`/`top_p` are server-fixed
 and left unset.

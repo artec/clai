@@ -81,7 +81,7 @@ impl ThinkingLevel {
 /// 自家的 low/medium/xhigh——纯厂商映射会把 High/Max 档发成端点
 /// 不认识的 medium/xhigh。已核验两族（help.aliyun.com/zh/model-studio，
 /// 2026-11-28）：DeepSeek 系列（deepseek-api：low/high/max 默认
-/// high，含 deepseek-v4.1-flash-1017 / deepseek-v4-pro-0813 快照）、
+/// high，含 deepseek-v4.1-flash-1214 / deepseek-v4-pro-0813 快照）、
 /// GLM 系列（glm-5-3：low/high/max 三档深度思考）。前缀枚举按
 /// 证据走；后续新家族（kimi/minimax 上百炼）探针核验后再入表。
 fn bailian_third_party_ladder(vendor: ModelVendor, model: &str) -> bool {
@@ -112,10 +112,12 @@ fn bailian_third_party_ladder(vendor: ModelVendor, model: &str) -> bool {
 /// 默认思考开启，Kimi 系官方明示"不使用 thinking 参数"）。
 /// MiniMax（M Plan，2026-12-03 接入）：订阅网关国内/国际双入口
 /// （api.minimax.cn / api.minimax.io）提供思考档位——官方 OpenAI
-/// 兼容腿 `reasoning_effort` 枚举 low/medium/high/xhigh/max（默认
-/// max；不接受 none——传 none 返回 400，思考不可关闭，
+/// 兼容腿 `reasoning_effort` 枚举 low/medium/high/xhigh/max（官方
+/// 模型默认 max；不接受 none——传 none 返回 400，思考不可关闭，
 /// `thinking: {"type":"disabled"}` 同样 400）。CLAT 三档 low/high/max
-/// 都是官方原生取值，直通发送。
+/// 都是官方原生取值，直通发送。三方 DeepSeek-Flash（2026-12-16）同
+/// 枚举但默认 `high` 且 none 合法（可关思考）——CLAT 无 Off 档，
+/// 行为不变仍直通三档。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ModelVendor {
     DeepSeek,
@@ -226,7 +228,9 @@ pub fn thinking_levels(vendor: ModelVendor) -> &'static [ThinkingLevel] {
         ModelVendor::Volcengine => &[],
         // MiniMax M Plan：官方枚举 low/medium/high/xhigh/max，CLAT 三档
         // low/high/max 全是原生取值（厂商默认 wire 映射即直通）——
-        // 两款语言模型（M4/M3.1-Flash）档位表相同，无需逐模型分支。
+        // 三款语言模型（M4/M3.1-Flash/DeepSeek-Flash）档位表相同
+        //（DeepSeek-Flash 默认 high、none 合法可关，CLAT 无 Off 档不
+        // 涉及），无需逐模型分支。
         ModelVendor::MiniMax => &[ThinkingLevel::Low, ThinkingLevel::High, ThinkingLevel::Max],
         ModelVendor::Other => &[],
     }
@@ -435,7 +439,9 @@ pub(crate) fn supports_internal_thinking_off(config: &ModelConfig) -> bool {
         // VA Coding Plan 未做关思考真机验证（官方归并表列 doubao 系
         // `none`→关闭，但未实测不盲发），fail-closed。
         ModelVendor::Volcengine => false,
-        // MiniMax 官方明示 effort none → 400（思考不可关闭），永不盲发。
+        // MiniMax 官方模型明示 effort none → 400（思考不可关闭），永不
+        // 盲发；三方 DeepSeek-Flash 的 none 合法（可关思考），但 CLAT
+        // 无 Off 档、永不发 none，行为一致。
         ModelVendor::MiniMax => false,
         ModelVendor::Other => false,
     }

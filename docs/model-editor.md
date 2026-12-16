@@ -62,15 +62,16 @@ The shipped catalog is the source used by both the picker and runtime:
 | Kimi for Coding | `kimi-for-coding` | `https://api.kimi.com/coding/v1` | 1M (any tier) | 128K |
 | MiniMax M4 | `minimax-m4` | `https://api.minimax.cn/v1` | 1M | 256K |
 | MiniMax M3.1 Flash | `minimax-m3.1-flash` | `https://api.minimax.cn/v1` | 1M | 512K |
+| DeepSeek V4.1 Flash | `minimax-deepseek-flash` | `https://api.minimax.cn/v1` | 1M | 384K |
 | Qwen4 Max | `qwen4-max` | `https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1` | 1M | 128K |
 | Qwen3.8 Max | `qwen3.8-max` | `https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1` | 1M | 128K |
 | Qwen3.8 Flash | `qwen3.8-flash` | `https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1` | 1M | 128K |
-| DeepSeek V4.1 Flash | `deepseek-v4.1-flash-1017` | `https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1` | 1M | 384K |
+| DeepSeek V4.1 Flash | `deepseek-v4.1-flash-1214` | `https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1` | 1M | 384K |
 | DeepSeek V4.0 Pro | `deepseek-v4-pro-0813` | `https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1` | 1M | 384K |
 | GLM 5.3 | `qwen-glm-5.3` | `https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1` | 1M | 128K |
 | Hy 4 | `hy4` | `https://tokenhub.tencentmaas.com/plan/v3` | 1M | 64K |
 | Hy 4 Flash | `hy4-flash` | `https://tokenhub.tencentmaas.com/plan/v3` | 1M | 64K |
-| DeepSeek V4.1 Flash · Hy Common | `hy-deepseek-v4.1-flash-1017` | `https://tokenhub.tencentmaas.com/plan/v3` | 1M | 384K |
+| DeepSeek V4.1 Flash · Hy Common | `hy-deepseek-v4.1-flash-1214` | `https://tokenhub.tencentmaas.com/plan/v3` | 1M | 384K |
 | GLM 5.4 · Hy Common | `hy-glm-5.4` | `https://tokenhub.tencentmaas.com/plan/v3` | 1M | 128K |
 | GLM 5.3 · Hy Common | `hy-glm-5.3` | `https://tokenhub.tencentmaas.com/plan/v3` | 1M | 128K |
 | GLM 5.3 Flash · Hy Common | `hy-glm-5.3-flash` | `https://tokenhub.tencentmaas.com/plan/v3` | 1M | 128K |
@@ -155,10 +156,10 @@ before overriding those fields.
 GLM 5.3 Flash carries probe-verified native image input (including image tool
 results); GLM 5.4 reuses that same vision matrix. The officially-declared vision
 presets — `deepseek-flash`, `qwen4-max`, `qwen3.8-max`, `qwen3.8-flash`,
-`deepseek-v4.1-flash-1017`, `k3.1-pro`,
+`deepseek-v4.1-flash-1214`, `k3.1-pro`,
 `k3.1-pro-highspeed`, `k3`,
 `kimi-for-coding`, `hy4`, `hy4-flash`,
-`hy-deepseek-v4.1-flash-1017`, `hy-k3.1-pro`, `hy-k3`,
+`hy-deepseek-v4.1-flash-1214`, `hy-k3.1-pro`, `hy-k3`,
 `hy-minimax-m3`, and `hy-minimax-m3.1-flash` — plus GLM 5.3 Flash and GLM 5.4 (and their Hy Common twins `hy-glm-5.3-flash` / `hy-glm-5.4`) all enable
 the image attachments described in
 [Using CLAT](usage.md#image-attachments), as do the thirteen OpenCode Go vision
@@ -171,9 +172,10 @@ presets (`opencode-deepseek-v4.1-flash`, `opencode-kimi-k3.1-pro`,
 metadata), as do the seven VA Coding Plan vision routes
 (`va-doubao-seed-2.1-pro`, `va-doubao-seed-2.1-lite`, `va-glm-5.3-flash`,
 `va-deepseek-v4.1-flash`, `va-kimi-k3.1-pro`, `va-kimi-k2.8-preview`; the
-plan's official supported-models table), as do `minimax-m4` and
+plan's official supported-models table), as do `minimax-m4`,
 `minimax-m3.1-flash` (official multimodal declarations plus documented
-`image_url` examples). All other presets
+`image_url` examples) and the M Plan hosted `minimax-deepseek-flash`
+(official matrix row: text+image input). All other presets
 remain text-only
 in CLAT. This does not restrict images handled wholly inside configured MCP
 tools. DeepSeek note (2026-09-10): the official V4.1 Flash release retired
@@ -184,7 +186,7 @@ configurations referencing the old ids simply stop resolving to a preset.
 Most presets also declare a companion utility model used only for automatic
 session naming, manual prompt suggestions and automatic Web/Desktop next steps: `deepseek-v4-pro` uses
 `deepseek-flash`, `glm-5.3` and `glm-5.4` use `glm-5.3-flash`,
-`qwen4-max`, `qwen3.8-max`, `qwen3.8-flash`, `deepseek-v4.1-flash-1017`,
+`qwen4-max`, `qwen3.8-max`, `qwen3.8-flash`, `deepseek-v4.1-flash-1214`,
 `deepseek-v4-pro-0813` and `qwen-glm-5.3` use `qwen3.8-flash`,
 `k3.1-pro`, `k3.1-pro-highspeed` and `k3` use `kimi-for-coding`, and
 `hy4` and the eight Hy Common presets use `hy4-flash`. The OpenCode Go

@@ -221,10 +221,10 @@ fn hy_tier_gates_the_common_plan_roster_and_guards_downgrade() {
         .collect();
     // 2026-12-09：M3 原位换 M4、新增 Step 5 后通用档 11 条（混元 2 + 第三方 9）。
     assert_eq!(hy_presets.len(), 11);
-    assert!(hy_presets.contains(&"hy-deepseek-v4.1-flash-1017"));
+    assert!(hy_presets.contains(&"hy-deepseek-v4.1-flash-1214"));
     application
         .select_model_preset(
-            "hy-deepseek-v4.1-flash-1017",
+            "hy-deepseek-v4.1-flash-1214",
             Some("hy-test-key".into()),
             None,
         )
@@ -251,7 +251,7 @@ fn hy_tier_gates_the_common_plan_roster_and_guards_downgrade() {
     assert_eq!(hy_presets, vec!["hy4", "hy4-flash"]);
     assert!(
         application
-            .select_model_preset("hy-deepseek-v4.1-flash-1017", None, None)
+            .select_model_preset("hy-deepseek-v4.1-flash-1214", None, None)
             .is_err()
     );
     application.close().unwrap();
