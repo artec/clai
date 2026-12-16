@@ -81,18 +81,27 @@ article + article { border-top: 1px solid var(--line); }
 .badge.va { background: #ea580c; }
 .badge.opencode { background: #166534; }
 .badge.generic { background: #6b7280; }
-.metric, .reset { display: grid; gap: 8px; align-items: center; }
-.metric { grid-template-columns: auto minmax(0, 1fr) auto; }
-.metric.no-window, .reset { grid-template-columns: minmax(0, 1fr) auto; }
-.window, .value, .when { font-size: 12px; font-variant-numeric: tabular-nums; font-weight: 600; }
+.metric { display: grid; gap: 8px; align-items: center; grid-template-columns: auto minmax(0, 1fr) auto; }
+.metric.no-window { grid-template-columns: minmax(0, 1fr) auto; }
+.metric.has-when { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+.metric.no-window.has-when { grid-template-columns: minmax(0, 1fr) auto auto; }
+.window, .value, .when { font-size: 12px; font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
 .tone-ok { color: var(--ok); }
 .tone-low { color: var(--low); }
 .tone-flat { color: var(--flat); }
-.bar, .line { display: block; height: 4px; border-radius: 99px; background: var(--track); overflow: hidden; }
-.line { height: 2px; }
-.bar > span, .line > span { display: block; height: 100%; border-radius: inherit; background: currentColor; }
-.tone-ok .bar > span, .tone-ok .line > span { background: var(--ok); }
-.tone-low .bar > span, .tone-low .line > span { background: var(--low); }
+.meter { position: relative; display: flex; align-items: center; height: 10px; }
+.bar { display: block; width: 100%; height: 4px; border-radius: 99px; background: var(--track); overflow: hidden; }
+.bar > span { display: block; height: 100%; border-radius: inherit; background: currentColor; }
+.tick {
+  position: absolute;
+  top: 50%;
+  width: 2px;
+  height: 10px;
+  border-radius: 99px;
+  background: currentColor;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 0 1px var(--bg);
+}
 .empty { margin: 18px 0; color: var(--muted); font-size: 13px; }
 .recent { width: 100%; text-align: left; border: 0; background: transparent; color: inherit; border-radius: 8px; padding: 8px; cursor: pointer; }
 .recent strong, .recent small { display: block; }

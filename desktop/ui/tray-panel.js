@@ -34,20 +34,27 @@ function labeled(className, text, tone) {
   return node;
 }
 
-function meter(kind, ratio, tone) {
+function meter(ratio, tone, mark) {
+  const wrap = document.createElement("span");
+  wrap.className = "meter tone-" + tone;
   const track = document.createElement("span");
-  track.className = kind + " tone-" + tone;
+  track.className = "bar";
   const fill = document.createElement("span");
   const width = Math.max(0, Math.min(100, ratio));
   fill.style.width = width + "%";
   track.append(fill);
-  if (kind === "bar") {
-    track.setAttribute("role", "meter");
-    track.setAttribute("aria-valuemin", "0");
-    track.setAttribute("aria-valuemax", "100");
-    track.setAttribute("aria-valuenow", String(Math.round(width)));
+  track.setAttribute("role", "meter");
+  track.setAttribute("aria-valuemin", "0");
+  track.setAttribute("aria-valuemax", "100");
+  track.setAttribute("aria-valuenow", String(Math.round(width)));
+  wrap.append(track);
+  if (Number.isFinite(mark)) {
+    const tick = document.createElement("span");
+    tick.className = "tick";
+    tick.style.left = Math.max(1, Math.min(99, mark * 100)) + "%";
+    wrap.append(tick);
   }
-  return track;
+  return wrap;
 }
 
 function allowanceRow(row) {
@@ -61,18 +68,16 @@ function allowanceRow(row) {
   item.append(head);
   if (row.percent != null) {
     const metric = document.createElement("div");
-    metric.className = "metric" + (row.window ? "" : " no-window");
+    metric.className = "metric" + (row.window ? "" : " no-window") + (row.countdown ? " has-when" : "");
     if (row.window) metric.append(labeled("window", row.window, row.tone));
-    metric.append(meter("bar", row.percent, row.tone), labeled("value", row.value, row.tone));
+    metric.append(
+      meter(row.percent, row.tone, row.line),
+      labeled("value", row.value, row.tone),
+    );
+    if (row.countdown) metric.append(labeled("when", row.countdown, row.tone));
     item.append(metric);
   } else {
     item.append(labeled("value", row.value, "flat"));
-  }
-  if (row.countdown) {
-    const reset = document.createElement("div");
-    reset.className = "reset";
-    reset.append(meter("line", (row.line ?? 1) * 100, row.tone), labeled("when", row.countdown, row.tone));
-    item.append(reset);
   }
   return item;
 }
