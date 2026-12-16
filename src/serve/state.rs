@@ -1181,4 +1181,3 @@ fn acquire_permit<T>(
         }
     }
 }
-

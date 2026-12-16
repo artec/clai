@@ -4064,6 +4064,7 @@ const PUBLIC_WEB_DESTINATIONS: &[&str] = &[
     "https://www.typescriptlang.org/",
     "https://github.com/WhiteBr1ck/agy-powertools",
     "https://github.com/xai-org/grok-build",
+    "https://github.com/lobehub/lobe-icons",
 ];
 
 #[test]

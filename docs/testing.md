@@ -388,6 +388,21 @@ the native windows-latest CI result after the owner's commit and push.
 remote release verification (its only flag is `--cpus N`). During
 development, select only the affected platform tests; do not launch the full
 container gate for every platform-related edit.
+
+**Peel on the host, box as the single final verdict (2026-12-16).** Before
+launching the container on a fresh tree, run the host fast battery to green
+first, stopping at the first red: `scripts/gates.sh --precommit` (fmt,
+whole-tree clippy, xwin clippy, locale catalogs), then targeted tests for the
+changed modules — for `web/` asset or open-source-notice changes that
+includes the destination-guard tests. Only then launch the box, once, as the
+final Linux verdict. If the box reds on a layer the battery already proved
+green, record it in the CI case register as a host/box parity finding (a real
+defect class, not process noise). If it reds on a reproducible layer,
+reproduce, fix and verify the fix on the host with the same gate face before
+relaunching — never relaunch on an unverified fix. The box is a fail-fast
+serial gate: an unpeeled tree pays one container round trip per hidden layer
+(the 2026-12-16 release prep spent three — fmt drift, a doc-comment lint and
+a destination-whitelist miss — all host-detectable in minutes).
 The container source export uses Git's tracked files and visible untracked
 files, preserving current modifications and deletions. Ignored historical
 worktree copies and build outputs are excluded before the Git-less container

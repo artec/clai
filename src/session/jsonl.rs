@@ -576,10 +576,10 @@ mod tests {
     /// exact header generation, all four embedded stream record variants,
     /// retry attempts, provenance range expansion, and `series` reason.
     /// DSHU-1: session-jsonl oracle re-pinned to `dsh-v0.3.0-rc.2`
-    /// (`3c8592f541`). Live sections pin the current V4 writer (`toHeaderLine`
-    /// + `eventLines` + `scanLog`); `v4Origins` pins the new origin value
-    /// domain (`side`/`rewind`); `legacyV2` preserves the rc.1-minted V2
-    /// bytes verbatim because rc.2 no longer writes V2.
+    /// (`3c8592f541`). Live sections pin the current V4 writer
+    /// (`toHeaderLine` + `eventLines` + `scanLog`); `v4Origins` pins the new
+    /// origin value domain (`side`/`rewind`); `legacyV2` preserves the
+    /// rc.1-minted V2 bytes verbatim because rc.2 no longer writes V2.
     #[test]
     fn matches_current_dsh_v4_session_oracle_and_legacy_v2() {
         use sha2::{Digest as _, Sha256};

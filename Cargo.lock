@@ -782,7 +782,7 @@ dependencies = [
 
 [[package]]
 name = "clat"
-version = "2.5.1"
+version = "2.5.2"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -814,7 +814,7 @@ dependencies = [
 
 [[package]]
 name = "clat-core"
-version = "2.5.1"
+version = "2.5.2"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -867,7 +867,7 @@ dependencies = [
 
 [[package]]
 name = "clat-desktop"
-version = "2.5.1"
+version = "2.5.2"
 dependencies = [
  "base64 0.22.1",
  "block2",
@@ -949,7 +949,7 @@ dependencies = [
 
 [[package]]
 name = "clat-wasm-net"
-version = "2.5.1"
+version = "2.5.2"
 dependencies = [
  "brotli-decompressor 5.0.0",
  "bytes",
@@ -6768,7 +6768,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tokenplan-quota"
-version = "2.5.1"
+version = "2.5.2"
 dependencies = [
  "base64 0.22.1",
  "hmac",
