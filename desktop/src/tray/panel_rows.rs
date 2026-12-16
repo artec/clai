@@ -12,6 +12,12 @@ const LOW_BELOW: f64 = 15.0;
 pub struct Row {
     pub icon: String,
     pub name: String,
+    pub meters: Vec<Meter>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Meter {
     pub tone: String,
     pub value: String,
     pub percent: Option<f64>,
@@ -41,37 +47,68 @@ fn one(locale: LocaleContext, row: &AccountAllowance, now: u64) -> Row {
         .model_catalog_vendor()
         .map(|(_, name)| name)
         .unwrap_or(row.provider.as_str());
-    let mut view = Row {
+    let sources = if !row.windows.is_empty() {
+        row.windows.as_slice()
+    } else if let Some(item) = &row.item {
+        std::slice::from_ref(item)
+    } else {
+        &[]
+    };
+    let meters = if sources.is_empty() {
+        vec![blank()]
+    } else {
+        sources
+            .iter()
+            .map(|item| {
+                meter_of(
+                    locale,
+                    &item.value,
+                    item.unit.as_deref(),
+                    item.window_hours,
+                    item.reset_at,
+                    now,
+                )
+            })
+            .collect()
+    };
+    Row {
         icon: icon_key(&row.provider).into(),
         name: name.into(),
+        meters,
+    }
+}
+
+fn blank() -> Meter {
+    Meter {
         tone: "flat".into(),
         value: "—".into(),
         percent: None,
         window: None,
         countdown: None,
         line: None,
-    };
-    let Some(item) = &row.item else {
-        return view;
-    };
-    if item.unit.as_deref() == Some("%") {
-        fill_percent(
-            locale,
-            &mut view,
-            &item.value,
-            item.window_hours,
-            item.reset_at,
-            now,
-        );
+    }
+}
+
+fn meter_of(
+    locale: LocaleContext,
+    value: &str,
+    unit: Option<&str>,
+    window_hours: Option<u64>,
+    reset_at: Option<u64>,
+    now: u64,
+) -> Meter {
+    let mut view = blank();
+    if unit == Some("%") {
+        fill_percent(locale, &mut view, value, window_hours, reset_at, now);
     } else {
-        fill_amount(&mut view, &item.value, item.unit.as_deref());
+        fill_amount(&mut view, value, unit);
     }
     view
 }
 
 fn fill_percent(
     locale: LocaleContext,
-    view: &mut Row,
+    view: &mut Meter,
     raw: &str,
     window_hours: Option<u64>,
     reset_at: Option<u64>,
@@ -96,7 +133,7 @@ fn fill_percent(
     }
 }
 
-fn fill_amount(view: &mut Row, raw: &str, unit: Option<&str>) {
+fn fill_amount(view: &mut Meter, raw: &str, unit: Option<&str>) {
     view.value = match unit {
         Some(unit) => format!("{raw} {unit}"),
         None => raw.to_owned(),
@@ -212,12 +249,13 @@ mod tests {
             &[row("glm", "8", Some("%"), Some(5), Some(reset))],
             now,
         );
-        assert_eq!(rows[0].tone, "low");
-        assert_eq!(rows[0].value, "8%");
-        assert_eq!(rows[0].percent, Some(8.0));
-        assert_eq!(rows[0].window.as_deref(), Some("5h"));
-        assert_eq!(rows[0].line, Some(0.5));
-        assert!(rows[0].countdown.is_some());
+        let meter = &rows[0].meters[0];
+        assert_eq!(meter.tone, "low");
+        assert_eq!(meter.value, "8%");
+        assert_eq!(meter.percent, Some(8.0));
+        assert_eq!(meter.window.as_deref(), Some("5h"));
+        assert_eq!(meter.line, Some(0.5));
+        assert!(meter.countdown.is_some());
         assert_eq!(tone(0.0), "low");
         assert_eq!(tone(34.0), "ok");
         assert_eq!(tone(100.0), "ok");
@@ -231,18 +269,18 @@ mod tests {
             0,
         );
         assert_eq!(rows[0].icon, "deepseek");
-        assert_eq!(rows[0].value, "17.58 CNY");
-        assert_eq!(rows[0].percent, Some(100.0));
-        assert_eq!(rows[0].tone, "ok");
-        assert!(rows[0].countdown.is_none());
-        assert!(rows[0].line.is_none());
+        assert_eq!(rows[0].meters[0].value, "17.58 CNY");
+        assert_eq!(rows[0].meters[0].percent, Some(100.0));
+        assert_eq!(rows[0].meters[0].tone, "ok");
+        assert!(rows[0].meters[0].countdown.is_none());
+        assert!(rows[0].meters[0].line.is_none());
         let empty = shape(
             locale(),
             &[row("deepseek", "0", Some("CNY"), None, None)],
             0,
         );
-        assert_eq!(empty[0].percent, Some(0.0));
-        assert_eq!(empty[0].tone, "low");
+        assert_eq!(empty[0].meters[0].percent, Some(0.0));
+        assert_eq!(empty[0].meters[0].tone, "low");
     }
 
     #[test]
@@ -279,7 +317,34 @@ mod tests {
             &[serde_json::from_value(serde_json::json!({"provider":"glm","item":null})).unwrap()],
             now,
         );
-        assert_eq!(missing[0].value, "—");
-        assert!(missing[0].percent.is_none());
+        assert_eq!(missing[0].meters[0].value, "—");
+        assert!(missing[0].meters[0].percent.is_none());
+    }
+
+    #[test]
+    fn a_provider_shows_its_five_hour_and_seven_day_windows() {
+        let now = 1_000_000_u64;
+        let item = |value: &str, window: u64| {
+            serde_json::json!({
+                "kind": "quota",
+                "value": value,
+                "unit": "%",
+                "window_hours": window,
+                "reset_at": now + window * 3_600_000 / 2,
+            })
+        };
+        let row = serde_json::from_value(serde_json::json!({
+            "provider": "glm",
+            "item": item("8", 5),
+            "windows": [item("8", 5), item("34", 168)],
+        }))
+        .unwrap();
+        let rows = shape(locale(), &[row], now);
+        assert_eq!(rows[0].meters.len(), 2);
+        assert_eq!(rows[0].meters[0].window.as_deref(), Some("5h"));
+        assert_eq!(rows[0].meters[0].tone, "low");
+        assert_eq!(rows[0].meters[1].window.as_deref(), Some("7d"));
+        assert_eq!(rows[0].meters[1].tone, "ok");
+        assert_eq!(rows[0].meters[1].value, "34%");
     }
 }

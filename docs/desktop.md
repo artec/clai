@@ -728,9 +728,10 @@ checks, such as the refresh after a run, are not affected and always query
 immediately. Vendor names and order follow the Models settings page. Each row
 shows a provider mark, the remaining percentage as a bar, and the reset
 countdown as a vertical mark on that bar, with the remaining time beside it.
-The five-hour window is preferred
-when the provider reports one; otherwise the row uses the lowest remaining
-percentage. Below 15% the bar, the percentage, the mark and the remaining time turn amber.
+A provider that reports both a five-hour window and a seven-day window shows
+both. A provider that reports neither keeps its other percentage windows, or
+its balance when it has no percentage. Below 15% the bar, the percentage, the
+mark and the remaining time turn amber.
 A wallet such as DeepSeek shows its balance and currency on a full or empty bar,
 without a percentage or a countdown. Query timestamps stay on the conversation
 rail’s allowance card.

@@ -11,7 +11,11 @@ mod tray_reuse;
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct AccountAllowance {
     pub provider: String,
+    /// The window the rest of CLAT still treats as the account's reading.
     pub item: Option<AllowanceItem>,
+    /// Every 5-hour and 7-day window the status panel can show.
+    #[serde(default)]
+    pub windows: Vec<AllowanceItem>,
 }
 
 impl AccountAllowance {
@@ -172,12 +176,14 @@ impl AccountAllowances {
         // 同厂商存在多条路由时，仅当全部路由均可读且产生有效值才允许缓存，避免部分失败被静默复用 10 秒。
         let all_available =
             !values.is_empty() && values.iter().all(|value| value.status == "available");
+        let windows = display_windows(&values);
         let item = summary(values);
         let cacheable = all_available && item.is_some();
         (
             AccountAllowance {
                 provider: provider.into(),
                 item,
+                windows,
             },
             cacheable,
         )
@@ -275,6 +281,68 @@ fn summary(values: impl IntoIterator<Item = ProviderAllowance>) -> Option<Allowa
     quota.map(|(_, item)| item).or(balance)
 }
 
+/// 5-hour and 7-day windows are both shown. A provider with neither keeps its
+/// other percentage windows, or its balance when it has no percentage.
+fn display_windows(values: &[ProviderAllowance]) -> Vec<AllowanceItem> {
+    let mut paired = Vec::new();
+    let mut other = Vec::new();
+    let mut balance = None;
+    for item in values
+        .iter()
+        .filter(|value| value.status == "available")
+        .flat_map(|value| value.items.iter())
+    {
+        let Ok(number) = item.value.parse::<f64>() else {
+            continue;
+        };
+        if !number.is_finite() {
+            continue;
+        }
+        match (item.kind.as_str(), item.unit.as_deref()) {
+            ("quota", Some("%")) if (0.0..=100.0).contains(&number) => {
+                let bucket = if matches!(item.window_hours, Some(5) | Some(168)) {
+                    &mut paired
+                } else {
+                    &mut other
+                };
+                remember(bucket, item);
+            }
+            ("money", Some(unit)) if !unit.is_empty() && balance.is_none() => {
+                balance = Some(item.clone());
+            }
+            _ => {}
+        }
+    }
+    let mut shown = if paired.is_empty() { other } else { paired };
+    shown.sort_by_key(|item| item.window_hours.unwrap_or(u64::MAX));
+    if shown.is_empty() {
+        balance.into_iter().collect()
+    } else {
+        shown
+    }
+}
+
+fn remember(bucket: &mut Vec<AllowanceItem>, item: &AllowanceItem) {
+    if let Some(found) = bucket
+        .iter_mut()
+        .find(|old| old.window_hours == item.window_hours)
+    {
+        if tighter(item, found) {
+            *found = item.clone();
+        }
+    } else {
+        bucket.push(item.clone());
+    }
+}
+
+fn tighter(item: &AllowanceItem, current: &AllowanceItem) -> bool {
+    let rank = |row: &AllowanceItem| {
+        let percent = row.value.parse::<f64>().unwrap_or(f64::MAX).to_bits();
+        (percent, row.reset_at.unwrap_or(u64::MAX))
+    };
+    rank(item) < rank(current)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -325,11 +393,39 @@ mod tests {
     }
 
     #[test]
+    fn tray_panel_keeps_both_the_five_hour_and_seven_day_windows() {
+        let allowance = |windows: &[(u64, &str)]| ProviderAllowance {
+            status: "available".into(),
+            items: windows
+                .iter()
+                .map(|(window, percent)| AllowanceItem {
+                    kind: "quota".into(),
+                    value: (*percent).into(),
+                    unit: Some("%".into()),
+                    window_hours: Some(*window),
+                    reset_at: Some(1),
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let both = display_windows(&[allowance(&[(5, "99"), (168, "68"), (720, "43")])]);
+        assert_eq!(
+            both.iter()
+                .map(|item| item.window_hours)
+                .collect::<Vec<_>>(),
+            vec![Some(5), Some(168)]
+        );
+        let only_month = display_windows(&[allowance(&[(720, "43")])]);
+        assert_eq!(only_month[0].window_hours, Some(720));
+    }
+
+    #[test]
     fn account_allowance_vendor_names_and_order_follow_model_catalog() {
         let vendor = |provider: &str| {
             AccountAllowance {
                 provider: provider.into(),
                 item: None,
+                windows: Vec::new(),
             }
             .model_catalog_vendor()
             .unwrap()
@@ -794,6 +890,7 @@ mod tests {
                 window_hours: Some(5),
                 ..Default::default()
             }),
+            windows: Vec::new(),
         };
         tray_reuse::store_at(&first.root, "tencent", id_first, &sample, base);
         assert_eq!(

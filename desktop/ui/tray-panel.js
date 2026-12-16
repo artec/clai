@@ -57,6 +57,32 @@ function meter(ratio, tone, mark) {
   return wrap;
 }
 
+let countdownWidth = "";
+
+function when(text, tone) {
+  const node = document.createElement("span");
+  node.className = "when" + (text && tone ? " tone-" + tone : "");
+  node.dataset.max = countdownWidth;
+  const label = document.createElement("span");
+  label.textContent = text;
+  node.append(label);
+  return node;
+}
+
+function metricRow(reading) {
+  const metric = document.createElement("div");
+  metric.className = "metric";
+  metric.append(labeled("window", reading.window || "", reading.tone));
+  if (reading.percent == null) {
+    metric.append(document.createElement("span"));
+  } else {
+    metric.append(meter(reading.percent, reading.tone, reading.line));
+  }
+  const tone = reading.percent == null ? "flat" : reading.tone;
+  metric.append(labeled("value", reading.value, tone), when(reading.countdown || "", reading.tone));
+  return metric;
+}
+
 function allowanceRow(row) {
   const item = document.createElement("article");
   const head = document.createElement("div");
@@ -66,19 +92,11 @@ function allowanceRow(row) {
   name.textContent = row.name;
   head.append(badge(row.icon), name);
   item.append(head);
-  if (row.percent != null) {
-    const metric = document.createElement("div");
-    metric.className = "metric" + (row.window ? "" : " no-window") + (row.countdown ? " has-when" : "");
-    if (row.window) metric.append(labeled("window", row.window, row.tone));
-    metric.append(
-      meter(row.percent, row.tone, row.line),
-      labeled("value", row.value, row.tone),
-    );
-    if (row.countdown) metric.append(labeled("when", row.countdown, row.tone));
-    item.append(metric);
-  } else {
-    item.append(labeled("value", row.value, "flat"));
-  }
+  const meters = document.createElement("div");
+  meters.className = "meters";
+  const readings = row.meters && row.meters.length ? row.meters : [{ value: "—", tone: "flat" }];
+  for (const reading of readings) meters.append(metricRow(reading));
+  item.append(meters);
   return item;
 }
 
@@ -115,6 +133,7 @@ function showTab(name) {
 async function render() {
   const snapshot = await invoke("desktop_tray_panel_snapshot");
   const texts = snapshot.texts;
+  countdownWidth = texts.countdownWidth || "";
   allowanceTab.textContent = texts.allowance;
   recentTab.textContent = texts.recent;
   settings.setAttribute("aria-label", texts.settings);

@@ -9,7 +9,7 @@ use tauri::{
 };
 
 pub(crate) const LABEL: &str = "tray-panel";
-const WIDTH: f64 = 320.0;
+const WIDTH: f64 = 360.0;
 const HEIGHT: f64 = 420.0;
 const MIN_HEIGHT: f64 = 168.0;
 const MAX_HEIGHT: f64 = 560.0;
@@ -228,6 +228,7 @@ pub struct Texts {
     empty_allowance: String,
     empty_recent: String,
     loading: String,
+    countdown_width: String,
 }
 
 struct Context {
@@ -291,7 +292,14 @@ fn texts(locale: LocaleContext) -> Texts {
         empty_allowance: line("desktop.tray_panel_empty_allowance"),
         empty_recent: line("desktop.tray_panel_empty_recent"),
         loading: line("desktop.tray_panel_loading"),
+        countdown_width: countdown_width(locale),
     }
+}
+
+fn countdown_width(locale: LocaleContext) -> String {
+    let days = locale.render(&UiMessage::new("rail.days").arg("count", 7_u64));
+    let hours = locale.render(&UiMessage::new("rail.hours").arg("count", 24_u64));
+    format!("{days} {hours}")
 }
 
 fn subtitle(
