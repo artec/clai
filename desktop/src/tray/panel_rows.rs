@@ -171,15 +171,32 @@ fn window_text(locale: LocaleContext, hours: u64) -> String {
     locale.render(&UiMessage::new(key).arg("count", count))
 }
 
+pub(super) fn activity_end(messages: u64, activity_ms: i64) -> Option<i64> {
+    (messages > 0 && activity_ms > 0).then_some(activity_ms)
+}
+
+pub(super) fn elapsed(locale: LocaleContext, at_ms: i64, now_ms: u64) -> String {
+    let elapsed = now_ms.saturating_sub(u64::try_from(at_ms).unwrap_or(0));
+    if at_ms <= 0 || elapsed < 60_000 {
+        return locale.text("desktop.tray_recent_just_now").into();
+    }
+    duration_text(locale, elapsed / 60_000)
+        .unwrap_or_else(|| locale.text("desktop.tray_recent_just_now").into())
+}
+
 fn countdown(locale: LocaleContext, reset: u64, now: u64) -> Option<String> {
     let remaining = reset
         .checked_sub(now)
         .filter(|left| *left > 0)?
         .div_ceil(60_000);
+    duration_text(locale, remaining)
+}
+
+fn duration_text(locale: LocaleContext, minutes: u64) -> Option<String> {
     let units = [
-        ("rail.days", remaining / 1440),
-        ("rail.hours", remaining % 1440 / 60),
-        ("desktop.tray_allowance_minutes", remaining % 60),
+        ("rail.days", minutes / 1440),
+        ("desktop.tray_allowance_hours", minutes % 1440 / 60),
+        ("desktop.tray_allowance_minutes", minutes % 60),
     ];
     let text = units
         .into_iter()
@@ -297,6 +314,24 @@ mod tests {
         assert_eq!(window_text(locale, 5), "5h");
         assert_eq!(window_text(locale, 30), "30h");
         assert_eq!(window_text(locale, 48), "2d");
+        let chinese = LocaleContext::new(Locale::Simplified);
+        assert_eq!(window_text(chinese, 5), "5时");
+        let reset = 3 * 3_600_000 + 12 * 60_000;
+        assert_eq!(countdown(chinese, reset, 0).as_deref(), Some("3 时 12 分"));
+        let ended = 1_000_000_i64;
+        assert_eq!(elapsed(chinese, ended, ended as u64 + 30_000), "刚刚");
+        assert_eq!(elapsed(chinese, ended, ended as u64 + 90_000), "1 分");
+        assert_eq!(
+            elapsed(chinese, ended, ended as u64 + 3 * 3_600_000 + 12 * 60_000),
+            "3 时 12 分"
+        );
+        assert_eq!(elapsed(locale, ended, ended as u64 + 45_000), "Just now");
+        assert_eq!(
+            elapsed(locale, ended, ended as u64 + 2 * 86_400_000 + 4 * 3_600_000),
+            "2d 4h"
+        );
+        assert_eq!(activity_end(0, 5), None);
+        assert_eq!(activity_end(2, 5), Some(5));
     }
 
     #[test]

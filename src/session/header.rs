@@ -31,6 +31,14 @@ pub(crate) struct SessionHeader {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SessionOrigin {
     Subagent,
+    /// DSH `/side` fork child (rc.2+, 2026-11-20): an ordinary conversation
+    /// forked from another Session; `parentSession` names the source.
+    Side,
+    /// DSH experimental rewind child (rc.2+, 2026-12-03): takes its archived
+    /// source's place after a retracted message; `parentSession` names the
+    /// archived source. The upstream client half was removed after
+    /// alpha.1, but the persistence-layer fact is permanent.
+    Rewind,
 }
 
 /// Wire order matches DSH `toHeaderLine` property insertion order exactly.
@@ -55,6 +63,29 @@ struct V2HeaderLine {
     delegation_depth: u32,
     #[serde(rename = "agentPreset", skip_serializing_if = "Option::is_none")]
     agent_preset: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct V4OriginHeaderLine {
+    #[serde(rename = "type")]
+    kind: String,
+    version: u32,
+    id: SessionId,
+    #[serde(rename = "createdAt")]
+    created_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cwd: Option<String>,
+    #[serde(rename = "parentSession", skip_serializing_if = "Option::is_none")]
+    parent_session: Option<SessionId>,
+    #[serde(rename = "isSeeded")]
+    is_seeded: bool,
+    #[serde(rename = "delegationDepth")]
+    delegation_depth: u32,
+    #[serde(rename = "agentPreset", skip_serializing_if = "Option::is_none")]
+    agent_preset: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin: Option<SessionOrigin>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -84,6 +115,8 @@ impl SessionOrigin {
     fn as_str(self) -> &'static str {
         match self {
             Self::Subagent => "subagent",
+            Self::Side => "side",
+            Self::Rewind => "rewind",
         }
     }
 }
@@ -99,6 +132,8 @@ impl<'de> serde::Deserialize<'de> for SessionOrigin {
         let value = String::deserialize(deserializer)?;
         match value.as_str() {
             "subagent" => Ok(Self::Subagent),
+            "side" => Ok(Self::Side),
+            "rewind" => Ok(Self::Rewind),
             other => Err(serde::de::Error::custom(format!(
                 "unknown origin `{other}`"
             ))),
@@ -143,6 +178,30 @@ impl SessionHeader {
             })
             .expect("header is plain JSON"),
             // The released physical field shape is shared by v2 through v4.
+            // V4 quirk (DSH rc.2 `splitV4Origin`): `side`/`rewind` are
+            // stripped out of the v2 physical header before encoding and
+            // re-attached AFTER `delegationDepth`/`agentPreset`, whereas
+            // `subagent` stays in the v2 position. Match that key order so
+            // round-tripping a DSH V4 header stays byte-exact (INV-4).
+            4 if matches!(
+                self.origin,
+                Some(SessionOrigin::Side | SessionOrigin::Rewind)
+            ) =>
+            {
+                serde_json::to_string(&V4OriginHeaderLine {
+                    kind: "session".into(),
+                    version: 4,
+                    id: self.id.clone(),
+                    created_at: self.created_at,
+                    cwd: self.cwd.clone(),
+                    parent_session: self.parent_session.clone(),
+                    is_seeded: self.is_seeded,
+                    delegation_depth: self.delegation_depth,
+                    agent_preset: self.agent_preset.clone(),
+                    origin: self.origin,
+                })
+                .expect("header is plain JSON")
+            }
             2..=4 => serde_json::to_string(&V2HeaderLine {
                 kind: "session".into(),
                 version: self.version,
@@ -249,7 +308,7 @@ fn is_common_header_line(value: &serde_json::Value) -> bool {
             .is_some_and(is_safe_non_negative)
         && value
             .get("origin")
-            .is_none_or(|v| v.as_str() == Some("subagent"))
+            .is_none_or(|v| matches!(v.as_str(), Some("subagent" | "side" | "rewind")))
         && value.get("agentPreset").is_none_or(|v| v.is_string())
 }
 

@@ -15,20 +15,26 @@ mod sessions;
 #[cfg(all(test, feature = "runtime-tests"))]
 mod tests;
 
-fn image_message_label(text: &str, blocks: &[crate::message::ContentBlock]) -> String {
+fn image_message_label(
+    locale: clat_core::client_ports::presentation::LocaleContext,
+    text: &str,
+    blocks: &[crate::message::ContentBlock],
+) -> String {
     let mut lines = Vec::new();
     if !text.is_empty() {
         lines.push(text.to_owned());
     }
-    for block in blocks {
-        if let crate::message::ContentBlock::Image { attachment } = block {
-            lines.push(format!(
-                "[Image: {} · {}×{}]",
-                attachment.display_name.as_deref().unwrap_or("image"),
-                attachment.width,
-                attachment.height
-            ));
-        }
+    let markers: Vec<String> = blocks
+        .iter()
+        .filter_map(|block| match block {
+            crate::message::ContentBlock::Image { .. } => {
+                Some(locale.text("tui.image_history_marker").to_string())
+            }
+            _ => None,
+        })
+        .collect();
+    if !markers.is_empty() {
+        lines.push(markers.join(" "));
     }
     lines.join("\n")
 }
@@ -1195,7 +1201,7 @@ impl App {
                     ..
                 } = &mut event
                 {
-                    *text = image_message_label(text, content_blocks);
+                    *text = image_message_label(self.locale, text, content_blocks);
                 }
                 self.native.as_mut().unwrap().replay.push(event);
             }
@@ -1215,8 +1221,11 @@ impl App {
                     self.run_route = None;
                     let text = message.plain_text();
                     if !text.is_empty() || message.has_images() {
-                        self.conversation
-                            .push_user(image_message_label(&text, &message.blocks));
+                        self.conversation.push_user(image_message_label(
+                            self.locale,
+                            &text,
+                            &message.blocks,
+                        ));
                         self.pin_latest_question();
                     }
                     self.refresh_native();

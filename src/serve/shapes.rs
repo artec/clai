@@ -408,10 +408,9 @@ pub(crate) fn with_stopped_prompt(mut settled: Value, handle: &crate::RunHandle)
     settled
 }
 
-/// Refresh the full-session navigator at the same durable settlement boundary
-/// that publishes the completed transcript. This keeps the live PWA outline
-/// authoritative without inventing provisional journal sequence numbers in
-/// browser code.
+/// Refresh the full-session navigator from the durable outline. A running
+/// round is published when its question is admitted; settlement replaces the
+/// preview with the final answer. Sequence numbers stay the journal's.
 pub(crate) fn with_message_outline(
     mut settled: Value,
     outline: &[crate::MessageOutlineDto],

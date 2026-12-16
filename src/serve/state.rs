@@ -675,6 +675,33 @@ impl ServeShared {
             run.buffer.push(frame.clone());
         }
         Self::deliver(&mut inner, frame);
+        drop(inner);
+        self.publish_live_outline(event);
+    }
+
+    /// The admitted question is already durable when the run starts. Publish
+    /// that outline immediately. The first on-screen reply and the final
+    /// answer stay with the client and the settlement frame.
+    fn publish_live_outline(&self, event: &RunEvent) {
+        if !matches!(event, RunEvent::RunStarted { .. }) {
+            return;
+        }
+        let Ok(outline) = self
+            .app
+            .lock()
+            .expect("application lock")
+            .session_message_outline()
+        else {
+            return;
+        };
+        let notice = json!({
+            "kind": "message_outline",
+            "payload": { "entries": super::shapes::message_outline_json(&outline) },
+        });
+        self.broadcast(SseFrame {
+            event: "notice",
+            data: super::shapes::ctl_data(&notice),
+        });
     }
 
     /// 有界投递：**非阻塞** `try_send`——满/断即摘除该订阅者（INV-S7
@@ -1154,3 +1181,4 @@ fn acquire_permit<T>(
         }
     }
 }
+

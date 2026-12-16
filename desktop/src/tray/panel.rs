@@ -1,7 +1,10 @@
 //! Status panel beside the menu-bar or taskbar icon. Both buttons open the same window.
 use super::{Recent, allowance, panel_rows};
+use clat_core::client_ports::host::HostClient;
 use clat_core::client_ports::presentation::{Locale, LocaleContext, UiMessage};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{
@@ -9,7 +12,7 @@ use tauri::{
 };
 
 pub(crate) const LABEL: &str = "tray-panel";
-const WIDTH: f64 = 360.0;
+const WIDTH: f64 = 288.0;
 const HEIGHT: f64 = 420.0;
 const MIN_HEIGHT: f64 = 168.0;
 const MAX_HEIGHT: f64 = 560.0;
@@ -215,6 +218,7 @@ pub struct RecentView {
     id: String,
     title: String,
     project: String,
+    ended: String,
 }
 
 #[derive(Serialize)]
@@ -250,6 +254,7 @@ pub fn desktop_tray_panel_snapshot(window: WebviewWindow) -> Result<Snapshot, Ui
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64;
+    let ends = recent_ends(&context.recents);
     Ok(Snapshot {
         subtitle: subtitle(
             locale,
@@ -267,17 +272,56 @@ pub fn desktop_tray_panel_snapshot(window: WebviewWindow) -> Result<Snapshot, Ui
         recents: context
             .recents
             .iter()
-            .map(|row| recent_view(locale, row))
+            .map(|row| recent_view(locale, row, ends.get(&super::item_id(row)).copied(), now))
             .collect(),
         texts: texts(locale),
     })
 }
 
-fn recent_view(locale: LocaleContext, row: &Recent) -> RecentView {
+fn recent_view(locale: LocaleContext, row: &Recent, ended: Option<i64>, now: u64) -> RecentView {
     RecentView {
         id: super::item_id(row),
         title: super::recent_title(&locale, row),
         project: super::project_name(row),
+        ended: ended
+            .map(|at| panel_rows::elapsed(locale, at, now))
+            .unwrap_or_default(),
+    }
+}
+
+fn recent_ends(rows: &[Recent]) -> BTreeMap<String, i64> {
+    let mut ends = BTreeMap::new();
+    let Ok(Some(host)) = HostClient::local_host() else {
+        return ends;
+    };
+    let mut roots = BTreeSet::new();
+    for row in rows {
+        if roots.insert(row.root.clone()) {
+            record_ends(&host, rows, &row.root, &mut ends);
+        }
+    }
+    ends
+}
+
+fn record_ends(host: &HostClient, rows: &[Recent], root: &str, ends: &mut BTreeMap<String, i64>) {
+    let Ok(scoped) = host.for_mounted_project(Path::new(root), LocaleContext::new(Locale::English))
+    else {
+        return;
+    };
+    let Ok(sessions) = scoped.sessions() else {
+        return;
+    };
+    for session in sessions {
+        let Some(at) = panel_rows::activity_end(session.message_count, session.last_activity_ms)
+        else {
+            continue;
+        };
+        for row in rows
+            .iter()
+            .filter(|row| row.root == root && row.session == session.id.as_str())
+        {
+            ends.insert(super::item_id(row), at);
+        }
     }
 }
 
@@ -297,8 +341,10 @@ fn texts(locale: LocaleContext) -> Texts {
 }
 
 fn countdown_width(locale: LocaleContext) -> String {
-    let days = locale.render(&UiMessage::new("rail.days").arg("count", 7_u64));
-    let hours = locale.render(&UiMessage::new("rail.hours").arg("count", 24_u64));
+    // 30 天窗口里，两段倒计时最长是 29 天 23 时。7 天 24 时少一位，
+    // 百分比会因此靠右一格。
+    let days = locale.render(&UiMessage::new("rail.days").arg("count", 29_u64));
+    let hours = locale.render(&UiMessage::new("desktop.tray_allowance_hours").arg("count", 23_u64));
     format!("{days} {hours}")
 }
 
@@ -389,7 +435,6 @@ pub fn desktop_tray_panel_fit(window: WebviewWindow, height: f64) -> Result<(), 
     if !window.is_visible().unwrap_or(false) || !height.is_finite() {
         return Ok(());
     }
-    let height = height.clamp(MIN_HEIGHT, MAX_HEIGHT);
     let app = window.app_handle();
     let anchor = app.try_state::<Mutex<Slot>>().and_then(|slot| {
         slot.lock()
@@ -401,6 +446,11 @@ pub fn desktop_tray_panel_fit(window: WebviewWindow, height: f64) -> Result<(), 
                 work: anchor.work,
             })
     });
+    let limit = anchor
+        .as_ref()
+        .map(|anchor| (anchor.work.3 - MARGIN * 2.0).max(MIN_HEIGHT))
+        .unwrap_or(MAX_HEIGHT);
+    let height = height.clamp(MIN_HEIGHT, limit);
     let _ = window.set_size(LogicalSize::new(WIDTH, height));
     if let Some(anchor) = anchor {
         let (x, y) = place(anchor.icon, (WIDTH, height), anchor.work);
@@ -506,5 +556,17 @@ mod tests {
         assert!(above.1 < 860.0);
         let clamped = place((-40.0, 0.0, 24.0, 24.0), (320.0, 520.0), work);
         assert_eq!(clamped.0, MARGIN);
+    }
+
+    #[test]
+    fn countdown_column_fits_the_longest_thirty_day_remainder() {
+        assert_eq!(
+            countdown_width(LocaleContext::new(Locale::Simplified)),
+            "29 天 23 时"
+        );
+        assert_eq!(
+            countdown_width(LocaleContext::new(Locale::English)),
+            "29d 23h"
+        );
     }
 }

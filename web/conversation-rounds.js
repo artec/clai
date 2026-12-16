@@ -181,11 +181,22 @@ function renderCompactionDisclosure(event){
   if(event.summary_text){body.append(el('h4','',()=>roundText('summary')));const text=el('div','rich-text');renderMarkdown(text,event.summary_text);body.append(text);}
   return appendTranscript(card);
 }
+function heldAssistantPreview(existing, held, turn){
+  if(String(existing||'').trim())return existing;
+  if(held&&Number(held.turn)===Number(turn)&&String(held.text||'').trim())return held.text;
+  return '';
+}
+function activeMapTurn(turns, edgeTop, atLatest){
+  if(!turns.length)return null;
+  if(atLatest)return turns[turns.length-1].turn;
+  return (turns.findLast(item=>item.top<=edgeTop)||turns[0]).turn;
+}
 function conversationMapActiveSeq(){
-  const edge=dom['transcript-scroll'].getBoundingClientRect().top+72;
+  const scroller=dom['transcript-scroll'];
   const visible=[...dom.transcript.children].filter(node=>node.dataset.turn&&node.getClientRects().length&&!node.classList.contains('round-process-hidden'));
-  const node=visible.findLast(node=>node.getBoundingClientRect().top<=edge)||visible[0];
-  return state.history.mapItems.find(item=>String(item.turn||0)===node?.dataset.turn)?.seq?.toString()||null;
+  const atLatest=Boolean(scroller?.clientHeight)&&(scroller.scrollTop>=scroller.scrollHeight-scroller.clientHeight-1||(typeof isFollowingLatest==='function'&&isFollowingLatest()));
+  const turn=activeMapTurn(visible.map(node=>({turn:node.dataset.turn,top:node.getBoundingClientRect().top})),scroller?scroller.getBoundingClientRect().top+72:0,atLatest);
+  return state.history.mapItems.find(item=>String(item.turn||0)===String(turn))?.seq?.toString()||null;
 }
 async function refreshCompactionDisclosure(){
   const generation=state.selectionGeneration,stream=state.stream;

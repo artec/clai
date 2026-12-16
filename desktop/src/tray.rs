@@ -38,6 +38,8 @@ fn valid(row: &Recent) -> bool {
         && row.title.len() <= 4096
         && row.project_title.len() <= 4096
 }
+const RECENT_LIMIT: usize = 6;
+
 fn remember(rows: &mut Vec<Recent>, row: Recent, opened: bool) {
     if !opened {
         if let Some(old) = rows
@@ -50,7 +52,7 @@ fn remember(rows: &mut Vec<Recent>, row: Recent, opened: bool) {
     }
     rows.retain(|old| old.root != row.root || old.session != row.session);
     rows.insert(0, row);
-    rows.truncate(3);
+    rows.truncate(RECENT_LIMIT);
 }
 fn persist_conversation(
     path: &std::path::Path,
@@ -86,7 +88,7 @@ pub(super) fn load_at(path: &std::path::Path) -> Vec<Recent> {
         .unwrap_or_default()
         .into_iter()
         .filter(valid)
-        .take(3)
+        .take(RECENT_LIMIT)
         .collect()
 }
 fn recent_title(
@@ -488,22 +490,30 @@ mod tests {
     #[test]
     fn recents_follow_open_order_across_projects_and_title_refresh_does_not_reorder() {
         let mut rows = Vec::new();
-        for (root, session) in [("/a", "1"), ("/b", "2"), ("/a", "3"), ("/c", "4")] {
+        for (root, session) in [
+            ("/a", "1"),
+            ("/b", "2"),
+            ("/a", "3"),
+            ("/c", "4"),
+            ("/d", "5"),
+            ("/e", "6"),
+            ("/f", "7"),
+        ] {
             remember(&mut rows, row(root, session), true);
         }
         assert_eq!(
             rows.iter().map(|r| r.session.as_str()).collect::<Vec<_>>(),
-            ["4", "3", "2"]
+            ["7", "6", "5", "4", "3", "2"]
         );
         let mut changed = row("/b", "2");
         changed.title = "renamed".into();
         remember(&mut rows, changed, false);
-        assert_eq!(rows[0].session, "4");
-        assert_eq!(rows[2].title, "renamed");
+        assert_eq!(rows[0].session, "7");
+        assert_eq!(rows[5].title, "renamed");
         remember(&mut rows, row("/b", "2"), true);
         assert_eq!(
             rows.iter().map(|r| r.session.as_str()).collect::<Vec<_>>(),
-            ["2", "4", "3"]
+            ["2", "7", "6", "5", "4", "3"]
         );
         assert_ne!(item_id(&row("/a", "1")), item_id(&row("/b", "1")));
     }

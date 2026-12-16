@@ -5,17 +5,21 @@ import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 export const PINNED_REVISION = 'd347e70390'
+// DSHU-1 (2026-12-16): session-jsonl is re-pinned to dsh-v0.3.0-rc.2
+// (origin value domain + V4 current writer). The other three faces stay on
+// PINNED_REVISION until the owner rules on their substantive diffs (W2.2).
+export const SESSION_JSONL_PINNED_REVISION = '3c8592f5417a5cb74e52832ac656260f3a3b58ee'
 export const harnessRoot = resolve(
   process.env.DSH_ROOT ?? join(import.meta.dirname, '..', '..', '..', '..', '..', 'deepseek-harness'),
 )
 
-export function assertPinnedRevision(): string {
+export function assertPinnedRevision(expected = PINNED_REVISION): string {
   const revision = execFileSync('git', ['rev-parse', 'HEAD'], {
     cwd: harnessRoot,
     encoding: 'utf8',
   }).trim()
-  if (!revision.startsWith(PINNED_REVISION)) {
-    throw new Error(`DSH revision ${revision} does not match pinned ${PINNED_REVISION}`)
+  if (!revision.startsWith(expected)) {
+    throw new Error(`DSH revision ${revision} does not match pinned ${expected}`)
   }
   return revision
 }
@@ -31,10 +35,10 @@ export async function importHarness(relative: string): Promise<any> {
   return import(pathToFileURL(join(harnessRoot, relative)).href)
 }
 
-export function oracleEnvelope(sections: Record<string, unknown>): Record<string, unknown> {
-  const revision = assertPinnedRevision()
+export function oracleEnvelope(sections: Record<string, unknown>, pinnedRevision = PINNED_REVISION): Record<string, unknown> {
+  const revision = assertPinnedRevision(pinnedRevision)
   return {
-    pinnedRevision: PINNED_REVISION,
+    pinnedRevision: pinnedRevision.slice(0, 10),
     pinnedCommit: revision,
     generatedAt: generatedAt(revision),
     toolVersions: { node: process.versions.node },
@@ -46,14 +50,14 @@ export function stableJson(value: unknown): string {
   return `${JSON.stringify(value, null, 2)}\n`
 }
 
-export async function writeOracle(defaultName: string, sections: Record<string, unknown>): Promise<void> {
+export async function writeOracle(defaultName: string, sections: Record<string, unknown>, pinnedRevision?: string): Promise<void> {
   const outputArg = process.argv.indexOf('--output')
   const output = outputArg >= 0
     ? process.argv[outputArg + 1]
     : join(import.meta.dirname, '..', '..', '..', '..', 'tests', 'fixtures', 'dsh-oracle', defaultName)
   if (!output) throw new Error('--output requires a path')
   await mkdir(dirname(resolve(output)), { recursive: true })
-  await writeFile(resolve(output), stableJson(oracleEnvelope(sections)), 'utf8')
+  await writeFile(resolve(output), stableJson(oracleEnvelope(sections, pinnedRevision)), 'utf8')
 }
 
 export function errorShape(error: unknown): { name: string; message: string } {

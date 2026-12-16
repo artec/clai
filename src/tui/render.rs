@@ -1893,33 +1893,11 @@ impl App {
     }
 
     fn attachment_rail(&self) -> Vec<Line<'static>> {
-        if self.attachments.is_empty() {
-            return Vec::new();
-        }
-        let mut rail = self
-            .attachments
-            .rows_localized(self.locale)
+        self.attachments
+            .rail_lines(self.locale)
+            .into_iter()
             .map(|row| Line::from(Span::styled(row, theme::style(theme::Role::Faint))))
-            .collect::<Vec<_>>();
-        rail.push(Line::from(Span::styled(
-            self.locale.render(
-                &UiMessage::new(
-                    "tui.message_value_image_s_value_source_value_visual_tokens_image_remove_move",
-                )
-                .arg("value1", (self.attachments.len()).to_string())
-                .arg(
-                    "value2",
-                    (crate::tui::attachments::human_bytes(self.attachments.total_source_bytes()))
-                        .to_string(),
-                )
-                .arg(
-                    "value3",
-                    (self.attachments.total_estimated_tokens()).to_string(),
-                ),
-            ),
-            theme::style(theme::Role::Faint),
-        )));
-        rail
+            .collect()
     }
 
     fn draw_status_bar(&mut self, frame: &mut Frame, area: Rect, _tick: u64) {

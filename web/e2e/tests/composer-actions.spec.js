@@ -65,7 +65,7 @@ for (const desktop of [false, true]) test(`queue placements and workflow phase i
   await expect(queuedMessage).toHaveAttribute('data-placement', 'next-turn');
   await queue.click();
   await page.setInputFiles('#attachment-input', path.resolve(__dirname, '../../icons/icon-192.png'));
-  await expect(page.locator('.attachment-chip .attachment-state')).toHaveAttribute('data-i18n-key', 'web.staged_locally', LIVE);
+  await expect(page.locator('.attachment-chip.is-uploaded')).toHaveCount(1, LIVE);
   await prompt.fill('Hold an image with this queued draft');
   await prompt.press('Enter');
   await expect(prompt).toHaveValue('', LIVE);

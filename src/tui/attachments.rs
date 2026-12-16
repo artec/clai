@@ -48,10 +48,7 @@ pub(super) struct AttachmentDraft {
     instance: uuid::Uuid,
     path: PathBuf,
     display_name: String,
-    width: u64,
-    height: u64,
     source_bytes: u64,
-    estimated_tokens: u64,
     file: bool,
 }
 
@@ -66,24 +63,21 @@ impl AttachmentDraft {
                 .arg("path", path.display().to_string())
                 .into());
         }
-        let (width, height) = source.dimensions.ok_or_else(|| {
-            UiMessage::new("tui.image_dimensions_missing").arg("path", path.display().to_string())
-        })?;
+        if source.dimensions.is_none() {
+            return Err(UiMessage::new("tui.image_dimensions_missing")
+                .arg("path", path.display().to_string())
+                .into());
+        }
         let display_name = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string());
-        let estimated_tokens =
-            crate::media::estimate_image_tokens_from_dimensions(Some((width, height)));
         Ok(Self {
             id,
             instance: uuid::Uuid::new_v4(),
             path,
             display_name,
-            width,
-            height,
             source_bytes,
-            estimated_tokens,
             file: false,
         })
     }
@@ -104,10 +98,7 @@ impl AttachmentDraft {
                 .to_string_lossy()
                 .into_owned(),
             path,
-            width: 0,
-            height: 0,
             source_bytes: metadata.len(),
-            estimated_tokens: 0,
             file: true,
         })
     }
@@ -121,15 +112,7 @@ impl AttachmentDraft {
                     .arg("size", human_bytes(self.source_bytes)),
             );
         }
-        locale.render(
-            &UiMessage::new("tui.image_draft_row")
-                .arg("id", self.id)
-                .arg("name", self.display_name.clone())
-                .arg("width", self.width)
-                .arg("height", self.height)
-                .arg("size", human_bytes(self.source_bytes))
-                .arg("tokens", self.estimated_tokens),
-        )
+        locale.render(&UiMessage::new("tui.image_draft_row").arg("id", self.id))
     }
 }
 
@@ -189,13 +172,26 @@ impl AttachmentComposer {
 
     #[cfg(test)]
     pub(super) fn rows(&self) -> impl Iterator<Item = String> + '_ {
-        self.rows_localized(LocaleContext::default())
+        self.entries
+            .iter()
+            .map(|entry| entry.label(LocaleContext::default()))
     }
-    pub(super) fn rows_localized(
-        &self,
-        locale: LocaleContext,
-    ) -> impl Iterator<Item = String> + '_ {
-        self.entries.iter().map(move |entry| entry.label(locale))
+
+    /// Image markers share one line. File rows stay on their own lines.
+    pub(super) fn rail_lines(&self, locale: LocaleContext) -> Vec<String> {
+        let mut images = Vec::new();
+        let mut lines = Vec::new();
+        for entry in &self.entries {
+            if entry.file {
+                lines.push(entry.label(locale));
+            } else {
+                images.push(entry.label(locale));
+            }
+        }
+        if !images.is_empty() {
+            lines.insert(0, images.join(" "));
+        }
+        lines
     }
 
     pub(super) fn paths(&self) -> Vec<PathBuf> {
@@ -243,13 +239,6 @@ impl AttachmentComposer {
         self.entries.iter().map(|entry| entry.source_bytes).sum()
     }
 
-    pub(super) fn total_estimated_tokens(&self) -> u64 {
-        self.entries
-            .iter()
-            .map(|entry| entry.estimated_tokens)
-            .sum()
-    }
-
     #[cfg(all(test, feature = "runtime-tests"))]
     pub(super) fn add_unchecked_for_test(&mut self, path: PathBuf) {
         self.next_id += 1;
@@ -261,10 +250,7 @@ impl AttachmentComposer {
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| path.display().to_string()),
             path,
-            width: 1,
-            height: 1,
             source_bytes: 1,
-            estimated_tokens: 900,
             file: false,
         });
     }
@@ -944,11 +930,17 @@ mod tests {
                 [PathBuf::from("one.png"), PathBuf::from("two words.png")],
             )
             .unwrap();
-        assert!(composer.rows().next().unwrap().starts_with("[Image #1]"));
+        assert_eq!(composer.rows().next().as_deref(), Some("[Image #1]"));
         composer.move_to(2, 1).unwrap();
         let rows = composer.rows().collect::<Vec<_>>();
-        assert!(rows[0].starts_with("[Image #2]"));
-        assert!(rows[1].starts_with("[Image #1]"));
+        assert_eq!(
+            rows,
+            vec!["[Image #2]".to_string(), "[Image #1]".to_string()]
+        );
+        assert_eq!(
+            composer.rail_lines(LocaleContext::default()),
+            vec!["[Image #2] [Image #1]".to_string()]
+        );
         assert!(composer.remove(1).is_some());
 
         let before = composer.clone();

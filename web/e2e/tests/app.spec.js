@@ -87,7 +87,7 @@ test('composer drafts survive a new document with ordered images and clear after
   await expect.poll(() => page.evaluate(() => CLATWorkbenchState.snapshot('quit').images), LIVE).toBe(false);
   await page.reload();
   await expect(page.locator('#prompt')).toHaveValue(text, LIVE);
-  await expect(chips.locator('strong')).toHaveText(['second.png', 'first.png'], LIVE);
+  await expect.poll(() => page.evaluate(() => state.draft.images.map((image) => image.name)), LIVE).toEqual(['second.png', 'first.png']);
   await expect(page.locator('#attachment-rail .is-uploaded')).toHaveCount(2, LIVE);
   await expect(page.locator('.msg.user')).toHaveCount(0);
   await page.click('#send');
@@ -1987,7 +1987,7 @@ test('image draft stages, sends image-only, and rebuilds a protected history pre
 
   await page.setInputFiles('#attachment-input', path.join(__dirname, '..', '..', 'icons', 'icon-192.png'));
   await expect(page.locator('.attachment-chip')).toHaveCount(1, LIVE);
-  await expect(page.locator('.attachment-chip .attachment-state')).toHaveAttribute('data-i18n-key', 'web.staged_locally', LIVE);
+  await expect(page.locator('.attachment-chip.is-uploaded')).toHaveCount(1, LIVE);
   await page.setViewportSize({ width: 390, height: 844 });
 
   await page.evaluate(() => rpc('permission.set', { mode: 'read-only' }));
@@ -2051,10 +2051,10 @@ test('active run accepts an image steering draft without exposing a host path', 
   const approval = page.locator('.approval-card').first();
   await expect(approval).toBeVisible(LIVE);
   await page.setInputFiles('#attachment-input', path.join(__dirname, '..', '..', 'icons', 'icon-192.png'));
-  await expect(page.locator('.attachment-chip .attachment-state')).toHaveAttribute('data-i18n-key', 'web.staged_locally', LIVE);
+  await expect(page.locator('.attachment-chip.is-uploaded')).toHaveCount(1, LIVE);
   await page.fill('#prompt', 'use this screenshot for the next step');
   await page.locator('#prompt').press('Enter');
-  await expect(page.locator('.attachment-chip .attachment-state')).toHaveAttribute('data-i18n-key', 'web.steering_queued_held_for_recovery', LIVE);
+  await expect(page.locator('.attachment-chip.is-queued')).toHaveCount(1, LIVE);
   await approval.locator('button.ghost').click();
   await expect(page.locator('.attachment-chip')).toHaveCount(0, LIVE);
   await expect(page.locator('.msg.user .message-attachment-preview').last()).toHaveAttribute('src', /^blob:/, LIVE);
@@ -2074,7 +2074,7 @@ test('durable image steering claim can beat its RPC acknowledgement without rest
   await expect(approval).toBeVisible(LIVE);
 
   await page.setInputFiles('#attachment-input', path.join(__dirname, '..', '..', 'icons', 'icon-192.png'));
-  await expect(page.locator('.attachment-chip .attachment-state')).toHaveAttribute('data-i18n-key', 'web.staged_locally', LIVE);
+  await expect(page.locator('.attachment-chip.is-uploaded')).toHaveCount(1, LIVE);
   await page.fill('#prompt', 'claim this image before the HTTP acknowledgement');
 
   let markSteerProcessed;
@@ -2116,14 +2116,14 @@ test('cancelled unclaimed image steering restores the draft for a normal retry',
   await expect(page.locator('.approval-card').first()).toBeVisible(LIVE);
 
   await page.setInputFiles('#attachment-input', path.join(__dirname, '..', '..', 'icons', 'icon-192.png'));
-  await expect(page.locator('.attachment-chip .attachment-state')).toHaveAttribute('data-i18n-key', 'web.staged_locally', LIVE);
+  await expect(page.locator('.attachment-chip.is-uploaded')).toHaveCount(1, LIVE);
   await page.fill('#prompt', 'keep this image for the next run');
   await page.locator('#prompt').press('Enter');
-  await expect(page.locator('.attachment-chip .attachment-state')).toHaveAttribute('data-i18n-key', 'web.steering_queued_held_for_recovery', LIVE);
+  await expect(page.locator('.attachment-chip.is-queued')).toHaveCount(1, LIVE);
 
   await page.click('#cancel');
   await expect(page.locator('#cancel')).toBeHidden(LIVE);
-  await expect(page.locator('.attachment-chip .attachment-state')).toHaveAttribute('data-i18n-key', 'web.staged_locally', LIVE);
+  await expect(page.locator('.attachment-chip.is-uploaded')).toHaveCount(1, LIVE);
 
   // 输入框已在 steering 入队时清空；这里以图片-only prompt 验证恢复的
   // opaque upload 可直接复用，而不是要求浏览器重新读本地文件。
@@ -2144,10 +2144,7 @@ test('multiple image draft preserves ordering through image-only admission', asy
   await expect(page.locator('#send')).toBeEnabled(LIVE);
 
   await page.setInputFiles('#attachment-input', [image, image]);
-  await expect(page.locator('.attachment-chip')).toHaveCount(2, LIVE);
-  for (const chip of await page.locator('.attachment-chip .attachment-state').all()) {
-    await expect(chip).toHaveAttribute('data-i18n-key', 'web.staged_locally', LIVE);
-  }
+  await expect(page.locator('.attachment-chip.is-uploaded')).toHaveCount(2, LIVE);
   await page.locator('.attachment-chip').nth(1).locator('button[title="Move image earlier"]').click();
   await expect(page.locator('.attachment-index')).toHaveText(['01', '02'], LIVE);
 
@@ -2242,13 +2239,13 @@ test('drop and clipboard image paste enter the same staged draft pipeline', asyn
 
   await dispatchImageFileGesture(page, '#composer-shell', 'drop', image);
   await expect(page.locator('.attachment-chip')).toHaveCount(1, LIVE);
-  await expect(page.locator('.attachment-chip .attachment-state')).toHaveAttribute('data-i18n-key', 'web.staged_locally', LIVE);
+  await expect(page.locator('.attachment-chip.is-uploaded')).toHaveCount(1, LIVE);
   await page.locator('.attachment-remove').click();
   await expect(page.locator('.attachment-chip')).toHaveCount(0, LIVE);
 
   await dispatchImageFileGesture(page, '#prompt', 'paste', image);
   await expect(page.locator('.attachment-chip')).toHaveCount(1, LIVE);
-  await expect(page.locator('.attachment-chip .attachment-state')).toHaveAttribute('data-i18n-key', 'web.staged_locally', LIVE);
+  await expect(page.locator('.attachment-chip.is-uploaded')).toHaveCount(1, LIVE);
   await page.evaluate(() => rpc('permission.set', { mode: 'read-only' }));
   await page.click('#send');
   await expect(page.locator('.msg.user').last().locator('.message-attachment-preview')).toHaveCount(1, LIVE);
@@ -2277,10 +2274,10 @@ test('failed image staging keeps the draft and retry reuses the original file', 
   await page.click('.project-group:has(#session-list) [data-action=new-project-session]');
   await expect(page.locator('#send')).toBeEnabled(LIVE);
   await page.setInputFiles('#attachment-input', path.join(__dirname, '..', '..', 'icons', 'icon-192.png'));
-  await expect(page.locator('.attachment-chip .attachment-state')).toHaveAttribute('data-i18n-key', 'web.dynamic_not_staged_value', LIVE);
+  await expect(page.locator('.attachment-chip.is-failed')).toHaveCount(1, LIVE);
 
   await page.locator('button.attachment-retry').click();
-  await expect(page.locator('.attachment-chip .attachment-state')).toHaveAttribute('data-i18n-key', 'web.staged_locally', LIVE);
+  await expect(page.locator('.attachment-chip.is-uploaded')).toHaveCount(1, LIVE);
   await page.evaluate(() => rpc('permission.set', { mode: 'read-only' }));
   await page.click('#send');
   await expect(page.locator('.attachment-chip')).toHaveCount(0, LIVE);
@@ -2310,7 +2307,7 @@ test('image staging stays responsive while a long stream is updating the transcr
 
   const before = await page.locator('.msg.assistant .body').textContent();
   await page.setInputFiles('#attachment-input', path.join(__dirname, '..', '..', 'icons', 'icon-512.png'));
-  await expect(page.locator('.attachment-chip .attachment-state')).toHaveAttribute('data-i18n-key', 'web.staged_locally', { timeout: 5_000 });
+  await expect(page.locator('.attachment-chip.is-uploaded')).toHaveCount(1, { timeout: 5_000 });
   await page.waitForFunction(
     (previousLength) => {
       const body = document.querySelector('.msg.assistant .body');
@@ -2339,10 +2336,7 @@ test('MM-5 PWA near-limit upload and reconnect RSS profile', async ({ page }) =>
 
     const upload = await measureRss(entry.pid, async () => {
       await page.setInputFiles('#attachment-input', fixtures.paths);
-      await expect(page.locator('.attachment-chip')).toHaveCount(4, { timeout: 120_000 });
-      for (const chip of await page.locator('.attachment-chip .attachment-state').all()) {
-        await expect(chip).toHaveAttribute('data-i18n-key', 'web.staged_locally', { timeout: 120_000 });
-      }
+      await expect(page.locator('.attachment-chip.is-uploaded')).toHaveCount(4, { timeout: 120_000 });
     });
 
     await page.evaluate(() => rpc('permission.set', { mode: 'read-only' }));
@@ -2391,9 +2385,7 @@ test('MM-5 live GLM PWA multi-image, image-only history, and replay', async ({ p
     await expect(page.locator('#send')).toBeEnabled(LIVE);
 
     await page.setInputFiles('#attachment-input', [fixtures.green, fixtures.yellow]);
-    for (const chip of await page.locator('.attachment-chip .attachment-state').all()) {
-      await expect(chip).toHaveAttribute('data-i18n-key', 'web.staged_locally', LIVE);
-    }
+    await expect(page.locator('.attachment-chip.is-uploaded')).toHaveCount(2, LIVE);
     await page.fill('#prompt', "Two solid-color images are attached in order. Reply exactly '1=green;2=yellow' and nothing else.");
     await page.click('#send');
     await expect(page.locator('.verdict.completed')).toHaveCount(1, { timeout: 180_000 });
@@ -2411,7 +2403,7 @@ test('MM-5 live GLM PWA multi-image, image-only history, and replay', async ({ p
     expect(replayedReply).toContain('yellow');
 
     await page.setInputFiles('#attachment-input', fixtures.green);
-    await expect(page.locator('.attachment-chip .attachment-state')).toHaveAttribute('data-i18n-key', 'web.staged_locally', LIVE);
+    await expect(page.locator('.attachment-chip.is-uploaded')).toHaveCount(1, LIVE);
     await page.click('#send');
     await expect(page.locator('.verdict.completed, .verdict.failed')).toHaveCount(1, {
       timeout: 180_000,

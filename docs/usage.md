@@ -1600,10 +1600,11 @@ project-relative and absolute paths, quoted paths with spaces, and multiple
 paths in one command. PNG and JPEG sources may be up to 8 MiB each; one message
 is capped at 8 images, 32 MiB of source bytes, and 16 MiB after normalization.
 
-Each image has a stable `[Image #N]` label independent of editable message text.
-The rail shows its filename, measured dimensions, source size, estimated visual
-tokens, and draft totals. `/image remove` and `/image move` operate on that
-stable id. Text-only model routes keep the draft visible but block sending;
+Each image keeps a stable id, shown as `[Image #N]` on one shared line,
+independent of editable message text. The marker does not include the file
+name, pixel size, byte size, or estimated visual tokens. `/image remove` and
+`/image move` operate on that stable id. Text-only model routes keep the draft
+visible but block sending;
 switch to a vision-capable route or remove the images. Vision capability is
 hardcoded per preset, never probed at runtime: 44 of the 52 built-in presets,
 spanning all eight vendors, open image input — officially-declared for
@@ -2960,8 +2961,12 @@ are browser presentation preferences, and per-round toggles remain in the curren
 conversation view.
 
 The conversation map contains one navigation mark per round rather than per
-model/tool step. Its hover preview shows the question and last answer; selecting
-a mark goes to that round's first message. Find and exact message navigation
+model/tool step. A round is added when its question is admitted, before the
+round finishes. While it is still running, the hover preview uses the first
+reply; when the round finishes, that preview becomes the final answer.
+Selecting a mark goes to that round's first message. Scrolled to the latest
+message, the map marks that round even when a short round leaves the previous
+one visible above it. Find and exact message navigation
 expand hidden process content as needed. Compaction has its own expandable row
 with the context summary and any available journal range, distinct record count
 and source-token estimate. These statistics come from existing compaction facts;
@@ -3573,7 +3578,10 @@ list/remove/reorder/clear commands remain local. Files are uploaded to a scoped
 host draft; their local paths are never sent as attachment references. In-run
 image steering waits for durable admission before consuming the draft. Failed
 uploads retain images and text without clearing newer edits; cancellation
-remains available while waiting. Live and replayed messages show image labels.
+remains available while waiting. The composer and conversation history show
+the picture itself, several to a row, without the file name, pixel size, or
+byte size. The TUI shows a short image marker on one line, also without that
+detail.
 
 `Ctrl+V` captures clipboard images or falls back to text; `/pi` and
 `/paste-image` capture images only. Bracketed paste never probes the clipboard.
@@ -4673,7 +4681,9 @@ unsubmitted keys. The project page's alternate-tab links are browser-only; Deskt
 uses same-window project switching.
 
 The status panel’s Recent tab shows the conversation title above its project on
-macOS and Windows. Choosing a conversation opens it; the title and project are
+macOS and Windows, with how long since it last ended on the right. Less than a
+minute reads as just now; longer times use the allowance countdown’s day, hour
+and minute form. Choosing a conversation opens it; the title and project are
 not separate actions.
 
 
@@ -4692,7 +4702,7 @@ These preferences belong to the Host storage root and are shared across clients.
 Pinned projects appear first, with original order retained within each group;
 unpinning restores the original relative order. Lists, project selectors,
 breadcrumbs and recent-conversation project subtitles use the same display name.
-The tray still orders its three conversations by last opening, not project pinning.
+The tray still orders its six conversations by last opening, not project pinning.
 Real paths remain visible in details/tooltips. Names do not rename directories,
 change Git identities or Shell working directories, or alter Agent context.
 A project with no conversation can be organized without creating a conversation.

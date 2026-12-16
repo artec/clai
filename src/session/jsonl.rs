@@ -575,30 +575,41 @@ mod tests {
     /// codecs and AssistantStreamAccumulator. This independently pins the
     /// exact header generation, all four embedded stream record variants,
     /// retry attempts, provenance range expansion, and `series` reason.
+    /// DSHU-1: session-jsonl oracle re-pinned to `dsh-v0.3.0-rc.2`
+    /// (`3c8592f541`). Live sections pin the current V4 writer (`toHeaderLine`
+    /// + `eventLines` + `scanLog`); `v4Origins` pins the new origin value
+    /// domain (`side`/`rewind`); `legacyV2` preserves the rc.1-minted V2
+    /// bytes verbatim because rc.2 no longer writes V2.
     #[test]
-    fn matches_current_dsh_v2_session_oracle() {
+    fn matches_current_dsh_v4_session_oracle_and_legacy_v2() {
         use sha2::{Digest as _, Sha256};
 
         let fixture: serde_json::Value = serde_json::from_str(include_str!(
             "../../tests/fixtures/dsh-oracle/session-jsonl.json"
         ))
-        .expect("v2 oracle fixture");
-        assert_eq!(fixture["pinnedRevision"], "d347e70390");
+        .expect("session oracle fixture");
+        assert_eq!(fixture["pinnedRevision"], "3c8592f541");
+        assert!(
+            fixture["pinnedCommit"]
+                .as_str()
+                .unwrap()
+                .starts_with("3c8592f5417a5cb74e52832ac656260f3a3b58ee")
+        );
         let sections = &fixture["sections"];
-        assert_eq!(sections["header"]["stored"]["version"], 2);
+        assert_eq!(sections["header"]["stored"]["version"], 4);
         assert_eq!(sections["header"]["stored"]["isSeeded"], false);
         assert_eq!(sections["header"]["requiredIsSeeded"], true);
-        assert_eq!(sections["header"]["filename"], "session.v2.jsonl.zstd");
+        assert_eq!(sections["header"]["filename"], "session.v4.jsonl.zstd");
 
         let artifact = sections["artifact"]["jsonl"]
             .as_str()
-            .expect("DSH v2 artifact");
+            .expect("DSH v4 artifact");
         assert_eq!(
             format!("{:x}", Sha256::digest(artifact.as_bytes())),
             sections["artifact"]["sha256"].as_str().unwrap()
         );
-        let scan = scan_raw(artifact.as_bytes()).expect("CLAT reads DSH v2 artifact");
-        assert_eq!(scan.header.version, 2);
+        let scan = scan_raw(artifact.as_bytes()).expect("CLAT reads DSH v4 artifact");
+        assert_eq!(scan.header.version, 4);
         assert!(!scan.header.is_seeded);
         assert_eq!(scan.committed_plain_bytes, artifact.len());
         assert_eq!(
@@ -642,7 +653,7 @@ mod tests {
         assert_eq!(message.source_event_seqs, Some(vec![0, 1, 2, 3]));
         assert_eq!(sections["provenance"]["stored"], json!([[0, 3]]));
         assert_eq!(sections["provenance"]["decoded"], json!([0, 1, 2, 3]));
-        let physical_message = event_lines(std::slice::from_ref(message), true, 2);
+        let physical_message = event_lines(std::slice::from_ref(message), true, 4);
         let physical_message: serde_json::Value = serde_json::from_str(&physical_message).unwrap();
         assert_eq!(physical_message["sourceEventSeqs"], json!([[0, 3]]));
 
@@ -654,6 +665,54 @@ mod tests {
         assert_eq!(request.data["reason"], "series");
         assert_eq!(request.data, sections["requestHeader"]["data"]);
 
+        // V4 origin value domain: side/rewind header lines round-trip
+        // byte-exactly through CLAT's released header codec.
+        for (key, expected_origin, expected_parent) in [
+            (
+                "sideLine",
+                crate::session::header::SessionOrigin::Side,
+                "018f2a64-9d3f-7cde-8123-9a4f2b6c0901",
+            ),
+            (
+                "rewindLine",
+                crate::session::header::SessionOrigin::Rewind,
+                "018f2a64-9d3f-7cde-8123-9a4f2b6c0902",
+            ),
+        ] {
+            let line = sections["v4Origins"][key].as_str().unwrap();
+            let parsed = crate::session::header::SessionHeader::from_line(line)
+                .expect("v4 origin header parses")
+                .expect("header shape");
+            assert_eq!(parsed.origin, Some(expected_origin));
+            assert_eq!(
+                parsed.parent_session.as_ref().map(|id| id.as_str()),
+                Some(expected_parent)
+            );
+            assert_eq!(parsed.to_line(), line, "{key}: byte-exact round trip");
+        }
+        assert!(
+            !sections["v4Origins"]["frozenV2Refusal"]
+                .as_str()
+                .unwrap()
+                .is_empty(),
+            "upstream frozen V2 codec refuses side origins"
+        );
+
+        // Legacy V2 read leg: bytes minted at rc.1 (`d347e70390`) are kept
+        // verbatim under `legacyV2` and must still scan identically.
+        let legacy = &sections["legacyV2"];
+        assert_eq!(legacy["header"]["stored"]["version"], 2);
+        let legacy_artifact = legacy["artifact"]["jsonl"].as_str().unwrap();
+        assert_eq!(
+            format!("{:x}", Sha256::digest(legacy_artifact.as_bytes())),
+            legacy["artifact"]["sha256"].as_str().unwrap()
+        );
+        let legacy_scan =
+            scan_raw(legacy_artifact.as_bytes()).expect("CLAT reads legacy V2 artifact");
+        assert_eq!(legacy_scan.header.version, 2);
+        assert!(!legacy_scan.header.is_seeded);
+        assert_eq!(legacy_scan.committed_plain_bytes, legacy_artifact.len());
+
         // Rust cannot retain a lone UTF-16 surrogate; the intentional U+FFFD
         // ingress boundary remains explicit under the current embedded stream.
         assert!(
@@ -664,7 +723,7 @@ mod tests {
         );
         let safe = sections["tornTail"]["safePrefix"].as_str().unwrap();
         let torn = format!("{safe}{{\"type\":\"assistant/attempt\",\"seq\":1");
-        let torn_scan = scan_raw(torn.as_bytes()).expect("v2 torn tail");
+        let torn_scan = scan_raw(torn.as_bytes()).expect("v4 torn tail");
         assert_eq!(torn_scan.committed_plain_bytes, safe.len());
         assert_eq!(torn_scan.events[0].event_type, "turn/start");
     }

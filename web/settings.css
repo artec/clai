@@ -260,6 +260,8 @@ html[data-theme="light"] #settings-dialog .remote-channel-tab[data-channel=atlin
 }
 #settings-dialog .remote-credentials { grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr)); }
 #settings-dialog .remote-credentials label { display:grid; gap:5px; min-width:0; color:var(--text-soft); font-size:12px; }
+#settings-dialog .remote-credentials label.remote-check > .remote-check-line { display:flex; align-items:flex-start; gap:8px; color:var(--text-muted); line-height:1.5; }
+#settings-dialog .remote-credentials label.remote-check input { flex:none; margin-top:2px; }
 #settings-dialog .remote-credentials .remote-actions { grid-column:1 / -1; justify-content:flex-end; }
 #settings-dialog .remote-pairing {
   grid-template-columns:minmax(0,1fr) auto; align-items:center; column-gap:14px; row-gap:2px;

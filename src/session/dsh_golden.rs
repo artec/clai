@@ -23,6 +23,10 @@
 mod rc_021;
 
 #[cfg(test)]
+#[path = "dsh_golden/rc_030_tests.rs"]
+mod rc_030;
+
+#[cfg(test)]
 #[path = "dsh_golden/rc_022_tests.rs"]
 mod rc_022;
 

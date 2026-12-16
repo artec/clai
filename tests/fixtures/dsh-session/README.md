@@ -72,3 +72,22 @@ golden is minted by `gen-dv5-fixture.mjs` with the regen.mjs primitives
 payload shapes taken from the three DSH 0.1.3 write points. Consumed by the
 always-on suite in `src/session/dsh_golden.rs`
 (`dsh_012_model_selection_events_admit_and_replay_skips`).
+
+## DSHU-1: V4 `side` / `rewind` origin goldens (2026-12-16, pinned `dsh-v0.3.0-rc.2` = `3c8592f5417a5cb74e52832ac656260f3a3b58ee`)
+
+`v4-side-origin-0.3.0-rc2.jsonl.zstd` and `v4-rewind-origin-0.3.0-rc2.jsonl.zstd`
+are minted by `gen-dshu1-rc2-origins.mts` from the pinned checkout's real
+`buildSessionHeader` + `sessionFormatCatalog.encodeCurrentHeader` /
+`encodeCurrentEvent` with fixed ids/timestamps. Consumed by
+`src/session/dsh_golden/rc_030_tests.rs` (read admission, ordinary-session
+resume, byte-exact V4 header round-trip including `splitV4Origin` key order,
+idempotent `/update` no-op, unknown-origin refusal).
+
+```sh
+cd /tmp/dsh-rc2   # git worktree of deepseek-harness at 3c8592f541
+DSH_ROOT=/tmp/dsh-rc2 ./node_modules/.bin/tsx \
+  ../clat/tests/fixtures/dsh-session/gen-dshu1-rc2-origins.mts
+```
+
+Or use the single-face oracle runner (bun):
+`DSH_ROOT=/tmp/dsh-rc2 node sdk/dsh-adapter/scripts/oracle/regen.mjs --only session-jsonl`.

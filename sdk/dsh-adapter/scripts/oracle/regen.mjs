@@ -20,13 +20,28 @@ const dshRoot = process.env.DSH_ROOT
 // package graph rather than the pinned runtime.
 const bun = process.env.BUN_BIN ?? 'bun'
 const out = join(repo, 'tests', 'fixtures', 'dsh-oracle')
-const names = ['cordis-events', 'system-prompt', 'session-jsonl', 'workspace-model']
+const allNames = ['cordis-events', 'system-prompt', 'session-jsonl', 'workspace-model']
+// Mixed-pin cohorts (DSHU-1): `--only <face>` regenerates one face against
+// its own pinned DSH checkout, preserving the other faces' fixtures and
+// manifest entries untouched (never pour a new DSH_CHECKOUT into old pins).
+const onlyArg = process.argv.indexOf('--only')
+const only = onlyArg >= 0 ? process.argv[onlyArg + 1] : undefined
+if (only && !allNames.includes(only)) throw new Error(`unknown oracle face: ${only}`)
+const names = only ? [only] : allNames
 const temp = await mkdtemp(join(tmpdir(), 'clat-dsh-oracle-'))
 const sha = value => createHash('sha256').update(value).digest('hex')
 
 try {
   await mkdir(out, { recursive: true })
-  const manifest = { pinnedRevision: 'd347e70390', entries: {} }
+  const manifestPath = join(out, 'manifest.json')
+  const prior = only ? JSON.parse(await readFile(manifestPath, 'utf8')) : undefined
+  const preserved = Object.fromEntries(
+    Object.entries(prior?.entries ?? {}).map(([key, entry]) => [
+      key,
+      { pinnedRevision: prior.pinnedRevision, ...entry },
+    ]),
+  )
+  const manifest = { pinnedRevision: prior?.pinnedRevision ?? 'd347e70390', entries: preserved }
   for (const name of names) {
     const generator = join(here, `gen-${name}.mts`)
     const checker = join(here, `check-${name}.mjs`)
@@ -41,6 +56,7 @@ try {
     if (!aBytes.equals(bBytes)) throw new Error(`${name}: double-run output differs`)
     await writeFile(join(out, `${name}.json`), aBytes)
     manifest.entries[name] = {
+      pinnedRevision: JSON.parse(aBytes.toString('utf8')).pinnedRevision,
       fixture: `${name}.json`,
       fixtureSha256: sha(aBytes),
       generator: basename(generator),
@@ -49,7 +65,7 @@ try {
       checkerSha256: sha(checkerBytes),
     }
   }
-  await writeFile(join(out, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`)
+  await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
 } finally {
   await rm(temp, { recursive: true, force: true })
 }

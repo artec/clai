@@ -416,16 +416,17 @@ fn ctrl_v_image_uses_existing_clipboard_staging_and_attachment_rail() {
 
     assert_eq!(probes.load(Ordering::SeqCst), 1, "one explicit probe");
     assert_eq!(harness.app.attachments.len(), 1);
-    assert!(
-        harness
-            .app
-            .attachments
-            .rows()
-            .next()
-            .is_some_and(|row| row.contains("clipboard-")),
-        "the existing composer rail presents the core-staged image"
+    assert_eq!(
+        harness.app.attachments.rows().next().as_deref(),
+        Some("[Image #1]"),
+        "the composer shows the image without its staged file name"
     );
     let path = staged.lock().unwrap().clone().expect("staged path");
+    assert_eq!(
+        harness.app.attachments.paths(),
+        vec![path.clone()],
+        "the draft is the core-staged clipboard file"
+    );
     assert!(path.exists(), "the draft stays retryable before claim");
     assert!(harness.app.handle_attachment_command("/ac"));
     assert!(
@@ -1934,7 +1935,34 @@ pub(in crate::tui) fn normalize_paths(projection: &str, project_root: &Path) -> 
     let normalized = projection.replace(project_root.to_string_lossy().as_ref(), "<ROOT>");
     let tmp = std::env::temp_dir();
     let normalized = normalized.replace(tmp.to_string_lossy().trim_end_matches('/'), "<TMP>");
-    mask_long_digit_runs(&normalized)
+    // 纳秒之后的进程内序号每次并行跑都不同，位数却通常不变。
+    // 先归一纳秒，再去掉紧跟的 -N，避免临时根把画面对比带偏。
+    mask_temp_sequence(&mask_long_digit_runs(&normalized))
+}
+
+#[test]
+fn temp_directory_sequence_does_not_change_the_snapshot_text() {
+    assert_eq!(
+        mask_temp_sequence("clat-application-snap-<NANOS>-0/project"),
+        "clat-application-snap-<NANOS>/project"
+    );
+    assert_eq!(
+        mask_temp_sequence("clat-application-snap-<NANOS>-12/project"),
+        mask_temp_sequence("clat-application-snap-<NANOS>-0/project")
+    );
+}
+
+fn mask_temp_sequence(text: &str) -> String {
+    let mut rest = text;
+    let mut out = String::with_capacity(text.len());
+    while let Some(index) = rest.find("<NANOS>-") {
+        out.push_str(&rest[..index + "<NANOS>".len()]);
+        rest = &rest[index + "<NANOS>-".len()..];
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        rest = &rest[digits..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// 投影中任何 ≥12 位的连续数字串（临时目录纳秒后缀）归一为固定占位
@@ -4181,8 +4209,8 @@ fn finishing_a_drag_copies_the_selection_immediately() {
     );
 }
 
-/// MM-3 结构化附件 rail：绝对路径粘贴生成稳定 Image #N、元数据与总
-/// 预算，不进文本；Esc 连同输入一起清空。
+/// MM-3 结构化附件 rail：绝对路径粘贴生成稳定 Image #N，标记不含
+/// 文件名和尺寸，路径本身不进文本；Esc 连同输入一起清空。
 #[test]
 fn attachment_chip_snapshot() {
     let mut harness = Harness::trusted("snap-attach", 80, 24);
@@ -4226,8 +4254,10 @@ fn attachment_multi_reorder_remove_snapshot_and_behavior() {
     harness.type_text("/image move 2 1");
     harness.key(KeyCode::Enter);
     let rows = harness.app.attachments.rows().collect::<Vec<_>>();
-    assert!(rows[0].starts_with("[Image #2]"));
-    assert!(rows[1].starts_with("[Image #1]"));
+    assert_eq!(
+        rows,
+        vec!["[Image #2]".to_string(), "[Image #1]".to_string()]
+    );
     harness.type_text("describe both");
     harness.snapshot("attachment-multi");
 
@@ -4236,8 +4266,7 @@ fn attachment_multi_reorder_remove_snapshot_and_behavior() {
     harness.type_text("/image remove #1");
     harness.key(KeyCode::Enter);
     let rows = harness.app.attachments.rows().collect::<Vec<_>>();
-    assert_eq!(rows.len(), 1);
-    assert!(rows[0].starts_with("[Image #2]"));
+    assert_eq!(rows, vec!["[Image #2]".to_string()]);
 
     // The default test route is text-only/unconfigured. A send attempt keeps
     // both text and the remaining structured image draft.
@@ -4255,6 +4284,12 @@ fn attachment_multi_reorder_remove_snapshot_and_behavior() {
 #[test]
 fn attachment_steering_pending_snapshot_is_path_free() {
     let mut harness = Harness::trusted("snap-attach-steering", 90, 25);
+    // 用户消息时间是墙上时钟。这张快照只锁转向区的图片标记，不记录时刻。
+    let (_, expanded) = harness.app.conversation.reading_preferences();
+    harness
+        .app
+        .conversation
+        .set_reading_preferences((false, expanded));
     harness
         .app
         .conversation

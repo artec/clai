@@ -1,5 +1,30 @@
 use super::*;
 use std::io::{BufRead, BufReader, Read, Write};
+
+#[test]
+fn history_image_marker_omits_the_file_name_and_pixel_size() {
+    use clat_core::client_ports::presentation::{Locale, LocaleContext};
+    let image = crate::message::ContentBlock::Image {
+        attachment: crate::message::AttachmentDescriptor {
+            attachment_id: "id".into(),
+            media_type: "image/png".into(),
+            width: 1004,
+            height: 686,
+            bytes: 51_200,
+            display_name: Some("image.png".into()),
+            original_width: None,
+            original_height: None,
+        },
+    };
+    let blocks = [image.clone(), image];
+    let chinese =
+        super::image_message_label(LocaleContext::new(Locale::Simplified), "look", &blocks);
+    assert_eq!(chinese, "look\n[图片] [图片]");
+    assert!(!chinese.contains("image.png"));
+    assert!(!chinese.contains("1004"));
+    let english = super::image_message_label(LocaleContext::new(Locale::English), "", &blocks[..1]);
+    assert_eq!(english, "[Image]");
+}
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

@@ -826,6 +826,7 @@ const state = {
     mapRange: null,
     mapSeqToIndex: new Map(),
     mapPreviewByTurn: new Map(),
+    liveReplyPreview: null,
     activeMapSeq: null,
     jumping: false,
     replaying: false,
@@ -1334,6 +1335,7 @@ function handleLive(event) {
       if (state.run && state.run.assistant) {
         state.run.assistant.finishReasoning();
         state.run.assistant.finishBody();
+        noteLiveMapReply(state.run.assistant.node);
         // ORDER-LIVE-1/O1：解除复用资格——下一个模型步的增量必须懒开新气
         // 泡（落在已完成的工具卡之后），不得回填到工具前的旧回复项。
         state.run.assistant = null;
@@ -1466,6 +1468,7 @@ function onSubscribed(ctl) {
   renderConversationSummary();
   syncContextUsageReader();
   conversationRounds.scope(state.sessionId);
+  state.history.liveReplyPreview = null;
   state.history.outline = Array.isArray(ctl && ctl.message_outline) ? ctl.message_outline : [];
   renderMessageMap(); syncMessageTimes(); void refreshUsage();
   if (stoppedTurnCanRewind(state.lastTurnEndReason)) refreshStoppedMessageEditor();
@@ -1537,6 +1540,7 @@ function onSettled(ctl) {
   if (ctl?.receipt?.state === 'committed') acceptComposerReceipt(ctl.receipt.client_message_id);
   const outcome = (ctl && ctl.outcome) || {};
   if (Array.isArray(ctl && ctl.message_outline)) {
+    state.history.liveReplyPreview = null;
     state.history.outline = ctl.message_outline;
     renderMessageMap(); syncMessageTimes();
   }
@@ -1732,6 +1736,12 @@ function onNotice(ctl) {
     case 'run_turn_target':
       state.nextTurnTarget = payload?.turn_target || null;
       state.nextTurnRpcId = payload?.prompt_rpc_id || null;
+      break;
+    case 'message_outline':
+      if (Array.isArray(payload?.entries)) {
+        state.history.outline = payload.entries;
+        renderMessageMap();
+      }
       break;
     case 'background_job':
       window.dispatchEvent(new CustomEvent('clat:job-change',{detail:payload}));
@@ -2093,13 +2103,16 @@ async function loadTranscriptImage(img, attachment) {
     }
     state.transcriptAttachmentUrls.add(url);
     transcriptImageBlobs.set(img, blob);
-    img.alt = attachment.display_name || CLATI18n.msg("web.attached_image");
+    img.alt = '';
     img.src = url;
     img.classList.remove('is-loading');
     img.closest('.message-attachment')?.classList.remove('is-unavailable');
   } catch (_) {
-    img.alt = CLATI18n.msg("web.dynamic_value_unavailable", {value1:(attachment.display_name || 'image')}, "{value1} unavailable");
-    img.closest('.message-attachment')?.classList.add('is-unavailable');
+    const card = img.closest('.message-attachment');
+    card?.classList.add('is-unavailable');
+    if (card) {
+      CLATI18n.bind(card, 'title', () => CLATI18n.msg("web.dynamic_value_unavailable", {value1: CLATI18n.msg("web.attached_image", {}, "attached image")}, "{value1} unavailable"));
+    }
   }
 }
 
@@ -2166,13 +2179,10 @@ function addMessageAttachments(attachments) {
   for (const attachment of attachments) {
     const card = el('button', 'message-attachment');
     card.type = 'button';
+    CLATI18n.attribute(card, 'aria-label', () => CLATI18n.msg('web.attached_image', {}, 'attached image'));
     const image = el('img', 'message-attachment-preview is-loading');
-    image.alt = CLATI18n.msg("web.dynamic_value_loading", {value1:(attachment.display_name || CLATI18n.msg("web.attached_image", {}, "attached image"))}, "{value1} loading");
-    const label = el('span', 'message-attachment-label');
-    const name = attachment.display_name || 'image';
-    const dimensions = attachment.width && attachment.height ? `${attachment.width} × ${attachment.height}` : 'image';
-    CLATI18n.bind(label, "textContent", () => `${name} · ${dimensions}`);
-    card.append(image, label);
+    image.alt = '';
+    card.append(image);
     card.addEventListener('click', event => {
       if (!image.src) return;
       event.preventDefault();
@@ -2969,6 +2979,18 @@ function plainOutlinePreview(value) {
     .filter(Boolean).join('\n');
 }
 
+function noteLiveMapReply(node) {
+  if (state.history.liveReplyPreview) return;
+  const text = plainOutlinePreview(node?.querySelector('.body')?.textContent || '').split('\n').filter(Boolean).slice(0, 3).join('\n');
+  if (!text) return;
+  const user = liveMessageNodes.findLast((item) => item.classList.contains('user'));
+  const bound = Number(user?.dataset.turn);
+  const turn = Number.isInteger(bound) ? bound : Number(state.history.mapItems.at(-1)?.turn);
+  if (!Number.isInteger(turn)) return;
+  state.history.liveReplyPreview = { turn, text };
+  renderMessageMap();
+}
+
 function buildMapPreviews(outline) {
   const turns = new Map();
   for (const item of outline) {
@@ -2981,6 +3003,10 @@ function buildMapPreviews(outline) {
       entry.assistant.push(preview);
       if (entry.assistant.length > 1) entry.assistant.shift();
     }
+  }
+  for (const [turn, entry] of turns) {
+    const held = heldAssistantPreview(entry.assistant[0], state.history.liveReplyPreview, turn);
+    if (held && entry.assistant.length === 0) entry.assistant.push(held);
   }
   return new Map([...turns].map(([turn, entry]) => [turn,
     [
@@ -4446,11 +4472,6 @@ function formatBytes(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(bytes >= 10 * 1024 * 1024 ? 0 : 1)} MB`;
 }
 
-function imageLabel(image) {
-  const dimensions = image.width && image.height ? `${image.width} × ${image.height}` : CLATI18n.msg("web.checking_dimensions", {}, "checking dimensions");
-  return `${image.name} · ${dimensions} · ${formatBytes(image.bytes)}`;
-}
-
 function uploadDisplayName(file, index) {
   const extension = file.type === 'image/jpeg' ? 'jpg' : 'png';
   const original = String(file.name || '').replace(/[^\x20-\x7e]/g, '_').replace(/[\\/\r\n]/g, '_');
@@ -4495,22 +4516,8 @@ function renderDraft() {
     chip.dataset.imageId = image.id;
     const thumb = el('img', 'attachment-thumb');
     thumb.src = image.url;
-    CLATI18n.bind(thumb, "alt", () => CLATI18n.msg("web.dynamic_value_preview", {value1:(image.name)}, "{value1} preview"));
+    CLATI18n.bind(thumb, "alt", () => CLATI18n.msg("web.attached_image", {}, "attached image"));
     const indexMark = el('span', 'attachment-index', () => (String(index + 1).padStart(2, '0')));
-    const copy = el('div', 'attachment-copy');
-    copy.append(
-      el('strong', null, () => (image.name)),
-      el('small', null, () => (imageLabel(image))),
-      el('small', 'attachment-state', () => (image.status === 'uploaded'
-        ? CLATI18n.msg("web.staged_locally", {}, "staged locally")
-        : image.status === 'queued'
-          ? CLATI18n.msg("web.steering_queued_held_for_recovery", {}, "steering queued · held for recovery")
-        : image.status === 'uploading'
-          ? CLATI18n.msg('web.staging')
-          : image.status === 'failed'
-            ? CLATI18n.msg("web.dynamic_not_staged_value", {value1:(image.error || CLATI18n.msg("web.retry_required", {}, "retry required"))}, "not staged · {value1}")
-            : CLATI18n.msg("web.ready_to_stage", {}, "ready to stage"))),
-    );
     const controls = el('div', 'attachment-controls');
     const moveEarlier = el('button', 'attachment-order', () => ('↑'));
     moveEarlier.type = 'button';
@@ -4529,6 +4536,9 @@ function renderDraft() {
       retry.disabled = state.compactionActive;
       retry.addEventListener('click', () => retryDraftImage(image));
       controls.appendChild(retry);
+      const failure = () => CLATI18n.msg("web.dynamic_not_staged_value", {value1:(image.error || CLATI18n.msg("web.retry_required", {}, "retry required"))}, "not staged · {value1}");
+      chip.append(el('small', 'attachment-state', failure));
+      CLATI18n.bind(chip, 'title', failure);
     }
     const remove = el('button', 'attachment-remove', () => ('×'));
     remove.type = 'button';
@@ -4536,7 +4546,7 @@ function renderDraft() {
     remove.disabled = state.compactionActive || state.draft.sending || state.draft.queuedClientMessageId !== null;
     remove.addEventListener('click', () => removeDraftImage(image.id));
     controls.append(moveEarlier, moveLater, remove);
-    chip.append(thumb, indexMark, copy, controls);
+    chip.append(thumb, indexMark, controls);
     dom['attachment-rail'].appendChild(chip);
   }
   const staged = images.filter((image) => image.status === 'uploaded').length;

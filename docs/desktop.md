@@ -171,8 +171,7 @@ Historical durations
 based on message timestamps are marked approximate; missing times remain unknown.
 
 The conversation map appears even for a single known round and remains available
-with the desktop sidebar open; it is hidden only in narrow reading areas. It has one mark per round, with its question and last answer
-in the hover preview. The question is on top, followed by the answer, using the session
+with the desktop sidebar open; it is hidden only in narrow reading areas. It has one mark per round. The mark appears when the question is admitted. While the round is still running, the hover preview uses the first reply; after the round finishes, the preview is the final answer. The question is on top, followed by the answer, using the session
 list font size. The preview reserves one line for the question and three for the answer,
 and skips blank lines in the source. Steering does not add marks. Search and exact message
 navigation reveal hidden process content when needed. Completed compactions have
@@ -725,12 +724,13 @@ the last ten seconds is not queried again for the same account, so reopening
 within that time shows the earlier answer. A provider that could not be read, a
 replaced key or another console account is queried again at once. CLAT’s own
 checks, such as the refresh after a run, are not affected and always query
-immediately. Vendor names and order follow the Models settings page. Each row
-shows a provider mark, the remaining percentage as a bar, and the reset
-countdown as a vertical mark on that bar, with the remaining time beside it.
-A provider that reports both a five-hour window and a seven-day window shows
-both. A provider that reports neither keeps its other percentage windows, or
-its balance when it has no percentage. Below 15% the bar, the percentage, the
+immediately. Vendor names and order follow the Models settings page. The panel is as tall as the tab you are looking at, and it changes height when
+you switch tabs. Each row shows that vendor’s icon, the remaining percentage
+as a bar, and the reset countdown as a vertical mark on that bar, with the
+remaining time beside it. A provider that reports both a five-hour window and
+a seven-day window shows both. A provider that reports neither keeps its other
+percentage windows. Hy Token Plan is one of those: it is a monthly plan, and
+the measured cycle is 30 days, so its row is labeled 30 days. A balance with no time window fills the row with its bar and amount. The figures use the panel text color. Below 15% the bar, the percentage, the
 mark and the remaining time turn amber.
 A wallet such as DeepSeek shows its balance and currency on a full or empty bar,
 without a percentage or a countdown. Query timestamps stay on the conversation
@@ -783,8 +783,12 @@ The view follows the Computer Use activity and closes when you leave the
 conversation. Frames stay in local memory and are excluded from conversation
 history and model requests.
 
-The panel’s Recent tab lists the last three conversations opened in this desktop
+The panel’s Recent tab lists the last six conversations opened in this desktop
 client across all projects, labeled with conversation title and project name.
+The right side shows how long since that conversation last ended. Less than a
+minute reads as just now. Longer times use the same day, hour and minute form
+as an allowance countdown. The time is read from the open project, so a
+conversation whose project is not currently open has no time.
 Opening a conversation moves it to the top; a title update does not change the
 order. The list is retained in private desktop preferences, independently of
 session modification times and Agent execution. Newly enabled history accumulates

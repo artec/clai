@@ -634,13 +634,19 @@
                 <option value="detailed" data-i18n="web.atlink_detail_detailed">Detailed (scrubbed)</option>
               </select>
             </label>
-            <label class="checkbox-row">
-              <input id="atlink-strict-tcb" type="checkbox">
-              <span data-i18n="web.atlink_strict_tcb">Require independent AAL-2 approval keys only</span>
+            <label class="remote-check">
+              <span data-i18n="web.atlink_strict_tcb_title">Approval keys</span>
+              <span class="remote-check-line">
+                <input id="atlink-strict-tcb" type="checkbox">
+                <span data-i18n="web.atlink_strict_tcb">Require independent AAL-2 approval keys only</span>
+              </span>
             </label>
-            <label class="checkbox-row">
-              <input id="atlink-remote-memory" type="checkbox">
-              <span data-i18n="web.atlink_remote_memory">Allow phone to view and edit project memories</span>
+            <label class="remote-check">
+              <span data-i18n="web.atlink_remote_memory_title">Project memory</span>
+              <span class="remote-check-line">
+                <input id="atlink-remote-memory" type="checkbox">
+                <span data-i18n="web.atlink_remote_memory">Allow phone to view and edit project memories</span>
+              </span>
             </label>
           </div>
         </section>

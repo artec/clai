@@ -583,6 +583,20 @@ fn tencent_reset_at(package: &tokenplan_quota::PersonalPackage) -> Option<u64> {
         .and_then(tokenplan_quota::beijing_time_to_epoch_ms)
 }
 
+/// 窗口长度是开通到到期的整天数。live 套餐恰为 30 天；短一截的套餐按
+/// 自己的跨度标，缺一端就不发明窗口。
+fn tencent_window_hours(package: &tokenplan_quota::PersonalPackage) -> Option<u64> {
+    let start = package
+        .start_time
+        .as_deref()
+        .and_then(tokenplan_quota::beijing_time_to_epoch_ms)?;
+    let end = tencent_reset_at(package)?;
+    let span = end.checked_sub(start).filter(|span| *span > 0)?;
+    let day = 86_400_000u64;
+    let days = span.saturating_add(day / 2) / day;
+    (days > 0).then_some(days.saturating_mul(24))
+}
+
 fn tencent_allowance(control: &ControlStorage) -> ProviderAllowance {
     let Some(row) = control.read_console_credential("tencent").ok().flatten() else {
         return needs_auth("tencent");
@@ -622,7 +636,7 @@ fn tencent_allowance(control: &ControlStorage) -> ProviderAllowance {
                     // live：套餐 13:12 开通、ExpireTime 恰为 +30 天——按
                     // UTC 解读会是未来时刻，钉死 UTC+8）。
                     reset_at: tencent_reset_at(&package),
-                    window_hours: None,
+                    window_hours: tencent_window_hours(&package),
                 }],
             }
         }
@@ -1065,6 +1079,19 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(tencent_reset_at(&started), None);
+        let month = PersonalPackage {
+            start_time: Some("2026-11-23 13:12:43".into()),
+            expire_time: Some("2026-12-23 13:12:43".into()),
+            ..Default::default()
+        };
+        assert_eq!(tencent_window_hours(&month), Some(720));
+        let week = PersonalPackage {
+            start_time: Some("2026-12-16 13:12:43".into()),
+            expire_time: Some("2026-12-23 13:12:43".into()),
+            ..Default::default()
+        };
+        assert_eq!(tencent_window_hours(&week), Some(168));
+        assert_eq!(tencent_window_hours(&package), None);
     }
 
     #[test]

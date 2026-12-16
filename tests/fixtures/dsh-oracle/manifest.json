@@ -2,6 +2,7 @@
   "pinnedRevision": "d347e70390",
   "entries": {
     "cordis-events": {
+      "pinnedRevision": "d347e70390",
       "fixture": "cordis-events.json",
       "fixtureSha256": "82b4ef42db3e1ad8a6da73862efe15f897887bd08e7736bda69d05ef8b323771",
       "generator": "gen-cordis-events.mts",
@@ -10,6 +11,7 @@
       "checkerSha256": "fb1279d88410771c451a530f32b5a67769f5f42e711d800afee9a5d30e50cd76"
     },
     "system-prompt": {
+      "pinnedRevision": "d347e70390",
       "fixture": "system-prompt.json",
       "fixtureSha256": "3bb9b075f2375c820f51fa4b802f56644f0e7735fb94fe9a5157747a696fcb57",
       "generator": "gen-system-prompt.mts",
@@ -18,14 +20,16 @@
       "checkerSha256": "cec8ef1ff6b8ed909060fc8c332c6690dbf256df48ec4edf21ddc12766c4fd45"
     },
     "session-jsonl": {
+      "pinnedRevision": "3c8592f541",
       "fixture": "session-jsonl.json",
-      "fixtureSha256": "de76a053945e83e4a2e07ce5f209b887cb72981e6385b5c4c4c64524a9577b21",
+      "fixtureSha256": "014ac1dfa87bc8426112b42a9118eb4528a35f1554d5ca791ebd754447a7f89f",
       "generator": "gen-session-jsonl.mts",
-      "generatorSha256": "0637560f1db9be4993bab7d3f663a573c0ea270635daf185dd80c8438d4c728b",
+      "generatorSha256": "3302d3f41c4955b94e213c3ee40a77b233c7f5bab3d5fd6794d45ab4b17779d1",
       "checker": "check-session-jsonl.mjs",
-      "checkerSha256": "1eb227da39259d28c536d1178c10b5e827ae4e92b0352a07f3e7f3f433072c88"
+      "checkerSha256": "1a569facdd2e2646968940913dd5e3ca98913b6b1c6fe15be141a2e946ac3071"
     },
     "workspace-model": {
+      "pinnedRevision": "d347e70390",
       "fixture": "workspace-model.json",
       "fixtureSha256": "880f6b1ff8ff56bf2f63048b80db73cfb2d148401c22de2b68e2322de47a6518",
       "generator": "gen-workspace-model.mts",

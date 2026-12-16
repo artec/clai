@@ -452,7 +452,12 @@ the provider-reported total/used; the hover popover and the authorization
 card also show the cycle refresh time from the package's `ExpireTime`
 (2026-11-23: a Beijing wall-clock string without a zone — parsed as fixed
 UTC+8, never as UTC, since the live package opened 13:12 local and a UTC
-reading would have been in the future). The pair is stored locally,
+reading would have been in the future). That same live package's `ExpireTime`
+was exactly 30 days after `StartTime`, so the status panel labels the window
+**30 days** (720 hours), the same monthly unit as Qwen Token Plan. The time
+beside the percentage is how long remains until `ExpireTime`, not the window
+length. A package whose two timestamps span a different whole number of days
+uses that span; a missing end leaves the window unlabeled. The pair is stored locally,
 encrypted at rest with an embedded key.
 
 Hy note (2026-11-07, updated 2026-11-30): the GA release upgraded the preset

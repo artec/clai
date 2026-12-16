@@ -298,7 +298,7 @@ function refreshShellResources() {
   const sources = [...dom.transcript.querySelectorAll('.message-attachment')];
   target.hidden = sources.length === 0; if(!sources.length)return;
   for (const source of sources.slice(-8)) {
-    const button = shellButton('', 'vision', () => source.querySelector('.message-attachment-label').textContent, () => source.click());
+    const button = shellButton('', 'vision', () => source.getAttribute('aria-label') || '', () => source.click());
     target.append(button);
   }
   target.append(shellButton('context-resources-files', 'folder', () => shellText('reference_file'), () => document.getElementById('files-open').click()));

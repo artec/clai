@@ -120,7 +120,12 @@ function loadRounds() {
   };
   const code = fs.readFileSync(require.resolve('../conversation-rounds.js'), 'utf8');
   vm.runInNewContext(code, ctx, { filename: 'conversation-rounds.js' });
-  return { rounds: ctx.createConversationRounds(), transcript };
+  return {
+    rounds: ctx.createConversationRounds(),
+    transcript,
+    activeMapTurn: ctx.activeMapTurn,
+    heldAssistantPreview: ctx.heldAssistantPreview,
+  };
 }
 
 test('completed round folds recovered tool errors while keeping denied tools and failed rounds exposed', () => {
@@ -191,6 +196,25 @@ test('live round folds recovered tool error only when finishing with run_complet
   rounds.capture(err2);
   rounds.finish(false);
   assert.equal(err2.classList.contains('round-process-hidden'), false, 'exposed when cancelled/failed');
+});
+
+test('the first reply fills an empty map preview and the final answer replaces it', () => {
+  const { heldAssistantPreview } = loadRounds();
+  const held = { turn: 2, text: 'first reply' };
+  assert.equal(heldAssistantPreview('', held, 2), 'first reply');
+  assert.equal(heldAssistantPreview('final answer', held, 2), 'final answer');
+  assert.equal(heldAssistantPreview('', held, 1), '');
+});
+
+test('a short latest round stays current when the reader is at the bottom', () => {
+  const { activeMapTurn } = loadRounds();
+  const turns = [
+    { turn: '1', top: 80 },
+    { turn: '2', top: 400 },
+  ];
+  assert.equal(activeMapTurn(turns, 100, false), '1');
+  assert.equal(activeMapTurn(turns, 100, true), '2');
+  assert.equal(activeMapTurn([], 100, true), null);
 });
 
 test('uiToolError extracts concise human-readable summary for structured recovery errors', () => {

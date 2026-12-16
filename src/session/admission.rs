@@ -59,16 +59,37 @@ impl std::fmt::Display for AdmissionError {
 
 impl std::error::Error for AdmissionError {}
 
-/// Capability matrix (plan §2.4): CLAT resumes only top-level sessions it
-/// produced — no subagent origin or delegation. V4 agent presets are
-/// admitted for reading, but never continued by CLAT's writer.
+/// Capability matrix (plan §2.4; DSHU-1 2026-12-16): CLAT resumes top-level
+/// sessions it produced, plus DSH's ordinary fork children — `side` (/side
+/// conversation) and `rewind` (retract child) are ordinary Sessions upstream
+/// ("remain readable and listed as ordinary Sessions"; `hasApiSessionSubagentOwner`
+/// branches on `origin === 'subagent'` only), so they resume like top-level
+/// sessions, keeping their `parentSession` lineage verbatim. `subagent` origin
+/// and any delegation depth are still refused. V4 agent presets are admitted
+/// for reading, but never continued by CLAT's writer.
 pub(crate) fn admit_header(header: &SessionHeader) -> Result<(), AdmissionError> {
-    if header.origin.is_some() {
+    if header.origin.is_some_and(|origin| {
+        !matches!(
+            origin,
+            crate::session::header::SessionOrigin::Side
+                | crate::session::header::SessionOrigin::Rewind
+        )
+    }) {
         return Err(AdmissionError::UnsupportedCapability(
             "subagent-origin sessions cannot be resumed by CLAT".into(),
         ));
     }
-    if header.parent_session.is_some() || header.delegation_depth > 0 {
+    let ordinary_fork_child = matches!(
+        header.origin,
+        Some(
+            crate::session::header::SessionOrigin::Side
+                | crate::session::header::SessionOrigin::Rewind
+        )
+    );
+    // side/rewind children carry `parentSession` naming their source — a
+    // lineage pointer, not a delegation (upstream: "Presence alone does not
+    // classify a Session as a subagent").
+    if (header.parent_session.is_some() && !ordinary_fork_child) || header.delegation_depth > 0 {
         return Err(AdmissionError::UnsupportedCapability(
             "delegated sessions cannot be resumed by CLAT".into(),
         ));

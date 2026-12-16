@@ -18,7 +18,7 @@ test('image upload rejection retains its presentation while a draft changes lang
   await expect(page.locator('.attachment-chip.is-failed')).toHaveCount(1);
   for(const locale of ['en','zh-Hans','zh-Hant']){
     const expected=await page.evaluate(async locale=>{await CLATI18n.setLanguage(locale);return CLATI18n.t('webtool.not_configured');},locale);
-    await expect(page.locator('.attachment-state')).toContainText(expected);
+    await expect.poll(() => page.locator('.attachment-chip.is-failed').getAttribute('title')).toContain(expected);
     await expect(page.locator('#prompt')).toHaveValue('保留未发送的草稿');
   }
 });

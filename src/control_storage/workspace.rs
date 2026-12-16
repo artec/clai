@@ -547,6 +547,12 @@ mod tests {
         assert_eq!(reparsed.tables.workspaces.get(id).unwrap(), record);
     }
 
+    /// Workspace oracle stays pinned at `d347e70390` (DSHU-1 W2.2).
+    /// DSH rc.2 (`3c8592f541`) adds `pinnedSessionIds: string[]` to this
+    /// shared global state. `GlobalState` ignores unknown keys on read
+    /// (no `deny_unknown_fields`), so reading an rc.2 file succeeds, but
+    /// CLAT re-serialization would drop `pinnedSessionIds` — reported to
+    /// the owner for a separate ruling rather than re-pinning here.
     #[test]
     fn pinned_workspace_oracle_fields_round_trip_without_adaptation() {
         let oracle: serde_json::Value = serde_json::from_str(include_str!(
