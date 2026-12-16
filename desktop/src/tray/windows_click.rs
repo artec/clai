@@ -106,8 +106,7 @@ fn post_click() {
     // Tauri runs a main-thread callback immediately. Creating the panel there
     // re-enters this window procedure, so queue it from another thread.
     std::thread::spawn(move || {
-        let app = app.clone();
-        let _ = app.run_on_main_thread(move || {
+        let _ = app.clone().run_on_main_thread(move || {
             let rect = Rect {
                 position: PhysicalPosition::new(x as f64, y as f64).into(),
                 size: PhysicalSize::new(24.0, 24.0).into(),
