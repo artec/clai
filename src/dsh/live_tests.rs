@@ -62,6 +62,8 @@ fn live_typert_host_round_trip() {
             .as_nanos()
     ));
     std::fs::create_dir_all(&home).expect("temp DSH_HOME");
+    #[cfg(unix)]
+    let home = home.canonicalize().expect("physical DSH home");
     write_skill_fixture(&home);
     let scratch = std::net::TcpListener::bind("127.0.0.1:0").expect("scratch port");
     let port = scratch.local_addr().expect("addr").port();
@@ -89,45 +91,9 @@ fn live_typert_host_round_trip() {
     // 就绪行：`dsh web: http://127.0.0.1:P/?token=T`（research §2：
     // launch token 只打印一次）。stdout 句柄先取走，守卫后建（借用
     // 分离）。
-    let mut stdout = child.take_stdout().expect("piped stdout");
+    let stdout = child.take_stdout().expect("piped stdout");
     let _guard = DropGuard(Some(child), &home);
-    let mut line = String::new();
-    let token = {
-        let deadline = Instant::now() + READY_TIMEOUT;
-        let mut token = None;
-        while token.is_none() && Instant::now() < deadline {
-            line.clear();
-            // 有界行读：就绪行之前的输出行逐段消费。
-            let mut byte = [0u8; 1];
-            loop {
-                match stdout.read(&mut byte) {
-                    Ok(0) => break,
-                    Ok(_) if byte[0] == b'\n' => break,
-                    Ok(_) => {
-                        line.push(byte[0] as char);
-                        if line.len() > 8192 {
-                            line.clear();
-                        }
-                    }
-                    Err(_) => break,
-                }
-            }
-            if let Some(start) = line.find("token=") {
-                let tail = &line[start + "token=".len()..];
-                let candidate: String = tail
-                    .chars()
-                    .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '='))
-                    .collect();
-                if !candidate.is_empty() {
-                    token = Some(candidate);
-                }
-            }
-            if token.is_none() {
-                std::thread::sleep(Duration::from_millis(100));
-            }
-        }
-        token.expect("the live host printed its launch token")
-    };
+    let token = super::connect::wait_for_live_host(stdout, port, READY_TIMEOUT);
 
     // S1：token → cookie → 能力面。
     let cookie = exchange_token(port, &token).expect("live token exchange");
@@ -204,6 +170,7 @@ fn live_typert_host_round_trip() {
             && row.title.as_deref() == Some("clat-live-e2e")),
         "{rows:?}"
     );
+    verify_model_catalog(&client, port, &session);
     verify_native_file_references(&client, &session, &home);
     verify_native_command_and_history(&client, &session);
     cross::exercise(&client, port, &cookie, &session);
@@ -275,6 +242,55 @@ fn live_typert_host_round_trip() {
         "host heartbeat interval: {heartbeat_interval:?}"
     );
     eprintln!("live DSH mux: unknown endpoint={fault_code}, ping interval={heartbeat_interval:?}");
+}
+
+fn verify_model_catalog(client: &DshClient, mut port: u16, session: &str) {
+    use super::backend::{DshTask, ModelScope, TaskReply, run_task};
+    let mut client = client.clone();
+    let mut run = |task| run_task(&task, &mut client, &mut port, None);
+    let scope = ModelScope {
+        session: session.into(),
+        generation: 1,
+    };
+    let Some(TaskReply::ModelNames(names)) = run(DshTask::ModelNames) else {
+        panic!("startup model name lookup failed");
+    };
+    let Some(TaskReply::Models {
+        result: Ok(catalog),
+        ..
+    }) = run(DshTask::Models(scope.clone()))
+    else {
+        panic!("model picker lookup failed");
+    };
+    let provider = names["default"]["provider"]
+        .as_str()
+        .expect("default provider");
+    let model = names["default"]["model"].as_str().expect("default model");
+    for value in [&names, &catalog] {
+        let group = value["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["id"] == provider)
+            .expect("provider group");
+        assert!(
+            group["models"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["id"] == model && m["name"].as_str().is_some_and(|s| !s.is_empty()))
+        );
+    }
+    let selected = run(DshTask::Select {
+        scope,
+        provider: provider.into(),
+        model: model.into(),
+        effort: None,
+    });
+    assert!(
+        matches!(selected, Some(TaskReply::Selected { result: Ok(_), .. })),
+        "{selected:?}"
+    );
 }
 
 fn mcp_round_trip(client: &DshClient, port: u16, cookie: &str) {
@@ -802,15 +818,12 @@ fn bunx_available() -> bool {
         .is_ok_and(|status| status.success())
 }
 
-/// DV-10/D gated 真实腿：宿主已起、**不使用 launch token**——预置
-/// DSH_HOME 凭据单条记录（已知密钥），`ensure_online` 的 401 探测分支
-/// 自铸短窗 cookie 直连。真 browser-auth（HMAC/名字/时间窗）是唯一
-/// 裁判：铸错任何一项即 401 → 红。判别：撤 minted_online（或撤预置
-/// 记录）即红。
+/// First attach with only the browser-session record created by DSH itself.
+/// Never use the launch token or open the index before connecting.
 #[test]
 #[ignore = "live: set CLAT_LIVE_DSH_E2E=1 with bunx available"]
 fn live_minted_cookie_connects_to_a_real_host() {
-    use crate::dsh::connect::{ConnectFailure, ensure_online};
+    use crate::dsh::connect::{ConnectFailure, ensure_native_online};
     if std::env::var("CLAT_LIVE_DSH_E2E").ok().as_deref() != Some("1") {
         eprintln!("live_minted_cookie: not armed (set CLAT_LIVE_DSH_E2E=1)");
         return;
@@ -828,72 +841,36 @@ fn live_minted_cookie_connects_to_a_real_host() {
             .as_nanos()
     ));
     std::fs::create_dir_all(&home).expect("temp DSH_HOME");
+    #[cfg(unix)]
+    let home = home.canonicalize().expect("physical DSH home");
     write_skill_fixture(&home);
-    // 预置凭据单条记录：宿主 initializeSecret 见记录即沿用（凭证侧
-    // 幂等），CLAT 与宿主读到同一密钥。
-    let secret = [0xa7u8; 32];
-    {
-        use base64::Engine as _;
-        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-        let mut text = String::from("version: 1\nrefs: {}\nrecords:\n");
-        text.push_str("  client-connection/browser-session:\n");
-        text.push_str("    kind: grant\n");
-        text.push_str("    payload:\n");
-        text.push_str("      version: 1\n");
-        text.push_str("      secret: ");
-        text.push_str(&URL_SAFE_NO_PAD.encode(secret));
-        text.push('\n');
-        std::fs::write(home.join(".credentials.yaml"), text).expect("preset credentials");
-        // DSH 的 credentials provider 拒绝 group/other 可读（0600 纪律，
-        // credentials-local assertOwnerOnly）——fs::write 默认 0644 会让
-        // 宿主拒绝启动。
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(
-                home.join(".credentials.yaml"),
-                std::fs::Permissions::from_mode(0o600),
-            )
-            .expect("chmod 600");
-        }
-    }
-
     // 起宿主（读同一 DSH_HOME）；就绪即弃 token——本腿只允许走铸
     // cookie 通路。
     let scratch = std::net::TcpListener::bind("127.0.0.1:0").expect("scratch port");
     let port = scratch.local_addr().expect("addr").port();
     drop(scratch);
-    let child = OwnedDshHost::spawn(
+    let mut child = OwnedDshHost::spawn(
         dsh_web_command()
             .env("DSH_HOME", &home)
+            .env("DSH_TELEMETRY_DISABLED", "1")
+            .current_dir(&home)
             .arg("--port")
             .arg(port.to_string())
-            .stdout(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             .stdin(std::process::Stdio::null()),
     )
     .expect("spawn the live dsh web host");
+    let stdout = child.take_stdout().expect("piped stdout");
     let _guard = DropGuard(Some(child), &home);
-    // 等宿主**以 401 应答 describe**——那是铸 cookie 分支的精确入口
-    //（TCP 能连 ≠ HTTP 已就绪：启动窗口内探测得传输错误会误走 spawn
-    // 路，research §5 就绪语义）。
-    let deadline = Instant::now() + READY_TIMEOUT;
-    loop {
-        let auth_ready = DshClient::new(port)
-            .probe_describe(port)
-            .err()
-            .is_some_and(|error| error.code == "http-401");
-        if auth_ready {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the live host never started demanding credentials"
-        );
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    // RC2 can return 401 before the credential provider is even initialized.
+    drop(super::connect::wait_for_live_host(
+        stdout,
+        port,
+        READY_TIMEOUT,
+    ));
 
-    match ensure_online(port, "/nonexistent/dsh", Some(&home)) {
+    match ensure_native_online(port, "/nonexistent/dsh", Some(&home)) {
         Ok(online) => {
             assert_eq!(online.port, port);
             assert!(

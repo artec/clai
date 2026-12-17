@@ -27,6 +27,7 @@
     --tab-on: rgba(255, 255, 255, 0.16);
     --track: rgba(255, 255, 255, 0.14);
   }
+  .badge.opencode img { filter: invert(1); }
 }
 html, body { margin: 0; background: transparent; overflow: hidden; }
 body { color: var(--fg); font-weight: var(--weight); user-select: none; -webkit-font-smoothing: antialiased; }
@@ -96,6 +97,7 @@ article { display: grid; gap: 6px; padding: 8px 0; }
 .badge img, .badge svg { width: 20px; height: 20px; display: block; object-fit: contain; }
 .badge.compact img, .badge.compact svg { width: 17px; height: 17px; }
 .badge.slight img, .badge.slight svg { width: 18px; height: 18px; }
+.badge.opencode img { width: 14px; height: 14px; }
 .badge svg { fill: currentColor; stroke: none; }
 .badge.generic { border-radius: 7px; background: #6b7280; color: white; font-size: 11px; font-weight: 650; }
 .meters { display: grid; gap: 5px; margin-inline-start: 30px; }

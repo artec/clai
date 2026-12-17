@@ -1894,6 +1894,7 @@
   "tui.dsh_question_answered": "question answered",
   "tui.dsh_question_cancelled": "question cancelled",
   "tui.dsh_reconnected_status": "reconnected",
+  "tui.dsh_gateway_probe_failed": "Could not verify the DSH gateway on port {port}. Check the host version and connection.",
   "tui.dsh_reconnecting": "disconnected — reconnecting…",
   "tui.dsh_restart_hint": "check host compatibility or request, then restart",
   "tui.dsh_restoring": "connected — restoring session…",

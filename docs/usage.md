@@ -3364,6 +3364,11 @@ clat dsh --port 3080
 ```
 
 CLAT uses the Typert Gateway (`/api/remote.mux`) with browser-session authentication.
+To attach to a separately started `dsh web`, wait for it to print its launch
+URL, then run `clat dsh` in another terminal using the same `DSH_HOME`.
+Use `--port` if the host listens on a port other than 3080. CLAT checks the
+read-only permission catalog and the native session history endpoint. A gateway
+HTTP 404 indicates a missing endpoint, so check the host version and port.
 
 - If a host is already running and your `~/.dsh/.credentials.yaml` carries
   the browser-session record (it does once `dsh web` has run on this
@@ -3400,6 +3405,11 @@ and loads its history. It does not call `session/create`. On DSH 0.2.2-rc.5,
 turn is left untouched and the reply is a newly minted blank session. `/new`
 is the create path.
 
+- `/model` opens the active session's model picker. The picker and startup
+  model labels use the same DSH catalog. CLAT requests `models/catalog` on
+  DSH 0.3 and falls back to `session/modelCatalog` for older hosts when the
+  first endpoint returns HTTP 404. When the session has no explicit model
+  selection, both the status line and picker show the host default.
 - `/resume` opens immediately and loads the sessions visible to the host. Press Esc to close it while it loads. If an archive update removes the highlighted session, the picker first tries another visible session in the current workspace. Use P to pin or unpin and A to archive. If the host reports active work, press A again to stop that work and archive, or Esc to leave it running. F2 switches to the archived list, where A restores the selected session. `/fork` opens a new session at the last completed turn. `/perm` reads DSH's permission presets and the current session's selection. Switching to Full Access or Auto review from the picker requires confirmation. Auto review runs without a sandbox and asks the current model to review tool use. `/permission` also takes a preset argument.
 - Open `/resume` once connected to the DSH host, including from the welcome screen before selecting a conversation. Press `/` to filter titles and IDs. Press F3 to search message content across the host's sessions, then press Enter to open a result. Each result includes an excerpt. Content search requires a DSH profile with its session-query index enabled. DSH rc.5 ships with this index off. For a profile you manage, a later DSH patch layer can set the `session-query-sqlite` row's `config` to `{ path: ':memory:', openAt: first-search }`. Ctrl+F still searches within the open conversation.
 - `/quit` and `/exit` close this terminal only. They are not sent to the host, so an open Web client or a host authentication failure cannot keep the terminal open.

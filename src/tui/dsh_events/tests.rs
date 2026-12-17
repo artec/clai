@@ -957,7 +957,7 @@ fn spawned_host_cleanup_takes_the_whole_tree() {
 
     // 新协议假宿主（0.2.2-rc.5+ 合同，2026-12-08 随原生 gateway 守卫升级）：
     // describe 一律 401（不落 Legacy 指纹），就绪行带 launch token；
-    // token 交换 303+Set-Cookie、canOpen 200、session/events 探针回
+    // token 交换 303+Set-Cookie、catalog 200、session/events 探针回
     // session/not-found——ensure_online 的 spawn + 能力面 + native gateway
     // 验证三段全过，测试钉的仍是树级清理而非旧协议形状。
     let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -999,7 +999,7 @@ fn spawned_host_cleanup_takes_the_whole_tree() {
             let response = if method == "GET" && path == "/?token=fake-token" {
                 "HTTP/1.1 303 See Other\r\nLocation: /\r\nSet-Cookie: dsh-auth-x=v1.y; Path=/; HttpOnly\r\nContent-Length: 0\r\n\r\n".to_owned()
             } else if method == "POST"
-                && (path == "/api/session/canOpenWorkspacePath" || path == "/api/session/events")
+                && (path == "/api/permissionPresets/catalog" || path == "/api/session/events")
             {
                 let result = if path == "/api/session/events" {
                     serde_json::json!({"ok": false, "error": {"code": "session/not-found", "message": "no such session"}})
@@ -1115,6 +1115,29 @@ fn preset_projection_maps_journal_values_to_web_labels() {
         PermissionMode::ProjectWrite.journal_value(),
         "workspace-write"
     );
+}
+
+#[test]
+fn gateway_probe_failure_reports_status_on_start_and_retries_on_reconnect() {
+    let failure = || {
+        DshEvent::Reply(TaskReply::GatewayProbeFailed {
+            port: 3080,
+            status: Some(404),
+        })
+    };
+    let mut opening = App::open_dsh(3080).unwrap();
+    event(&mut opening, failure());
+    assert!(opening.should_quit);
+    let error = opening.close_error.unwrap();
+    assert!(error.contains("404") && error.contains("3080") && !error.contains("--url"));
+
+    let (mut app, _tasks) = dsh_app();
+    let state = app.dsh.as_mut().unwrap();
+    state.connected = false;
+    state.reconnecting = true;
+    event(&mut app, failure());
+    let state = app.dsh.as_ref().unwrap();
+    assert!(!app.should_quit && !state.reconnecting && state.reconnect_deadline().is_some());
 }
 
 /// 审计 P1-3 判别：重连失败回执必须复位单飞守卫并重新排程——
@@ -1791,7 +1814,44 @@ fn the_name_catalog_primes_once_per_connection() {
     );
 }
 
-/// 目录只提供模型展示名，当前选择来自会话投影。
+#[test]
+fn dsh_model_default_requires_an_explicitly_unconfigured_session() {
+    for catalog_first in [true, false] {
+        let (mut app, _tasks) = dsh_app();
+        let catalog = || {
+            DshEvent::Reply(TaskReply::ModelNames(json!({
+                "default":{"provider":"p","model":"m","reasoningEffort":"high"},
+                "groups":[{"id":"p","name":"Provider","models":[{"id":"m","name":"Default"}]}]
+            })))
+        };
+        if catalog_first {
+            event(&mut app, catalog());
+            assert_eq!(
+                app.dsh.as_ref().unwrap().model_label,
+                "deepseek · test-model"
+            );
+        }
+        app.dsh_projection_changes(
+            "session-test",
+            0,
+            vec![crate::dsh::projections::Change {
+                key: "modelSelection".into(),
+                val: json!({"next": null}),
+            }],
+        );
+        if !catalog_first {
+            event(&mut app, catalog());
+        }
+        let dsh = app.dsh.as_ref().unwrap();
+        assert_eq!(dsh.model_label, "Provider · Default");
+        assert_eq!(dsh.current_effort.as_deref(), Some("high"));
+        set_projected_model(&mut app, "other", "custom", None);
+        event(&mut app, catalog());
+        assert_eq!(app.dsh.as_ref().unwrap().model_label, "other · custom");
+    }
+}
+
+/// 已明确选择的会话模型优先于目录默认值。
 #[test]
 fn models_reply_resolves_current_model_from_the_session_projection() {
     let (mut app, _task_rx) = dsh_app();

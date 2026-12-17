@@ -121,7 +121,7 @@ impl DshClient {
     }
 
     pub(crate) fn probe_gateway(&self) -> Result<Value, DshApiError> {
-        self.clone().short_probe("session/canOpenWorkspacePath")
+        self.clone().short_probe(GATEWAY_PROBE)
     }
 
     fn short_probe(mut self, endpoint: &str) -> Result<Value, DshApiError> {
@@ -290,15 +290,12 @@ pub(crate) fn exchange_token(port: u16, token: &str) -> Result<String, DshApiErr
         })
 }
 
-/// DV-9/S1：Typert 宿主的能力面探测（research §5 指纹替代）——
-/// 鉴权后的 `session/canOpenWorkspacePath`（最便宜的无参单发）。
-/// 200 server-response（含 ok:false 业务错误）= Typert 宿主在线；
-/// 401 = 宿主在但 cookie/token 不可用；连接失败 = 无宿主。
+// DSH 0.3.0-rc.2 removed session/canOpenWorkspacePath. Use the read-only
+// catalog shared with 0.2.2-rc.5 for both discovery and authenticated probes.
+const GATEWAY_PROBE: &str = "permissionPresets/catalog";
+
 pub(crate) fn probe_typert(client: &DshClient) -> Result<(), DshApiError> {
-    match client.call("session/canOpenWorkspacePath", json!({})) {
-        Ok(_) => Ok(()),
-        Err(error) => Err(error),
-    }
+    client.call(GATEWAY_PROBE, json!({})).map(|_| ())
 }
 
 /// 信封解包：rpcId 回显校验 + `ok:false` → 错误。
@@ -522,13 +519,13 @@ mod tests {
 
         let bare = DshClient::new(port);
         let unauthorized = bare
-            .call("session/canOpenWorkspacePath", json!({}))
+            .call("permissionPresets/catalog", json!({}))
             .expect_err("cookie required");
         assert_eq!(unauthorized.code, "http-401");
 
         let authed = bare.with_cookie(&cookie);
         let value = authed
-            .call("session/canOpenWorkspacePath", json!({}))
+            .call("permissionPresets/catalog", json!({}))
             .expect("the cookie carries the call through the envelope");
         assert_eq!(value, json!(true));
     }

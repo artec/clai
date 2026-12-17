@@ -160,6 +160,7 @@ pub(crate) struct DshPendingQuestion {
 /// 诚实回落裸 id，不编名字。
 #[derive(Default)]
 struct ModelNameIndex {
+    default_selection: Option<Value>,
     providers: std::collections::BTreeMap<String, String>,
     models: std::collections::BTreeMap<(String, String), String>,
     /// (provider, model) id 对 → 该模型的档位表 [(id, name)]（宿主
@@ -169,6 +170,7 @@ struct ModelNameIndex {
 
 impl ModelNameIndex {
     fn fold(&mut self, value: &Value) {
+        self.default_selection = value.get("default").cloned();
         let Some(groups) = value.get("groups").and_then(Value::as_array) else {
             return;
         };
@@ -485,17 +487,22 @@ impl DshState {
         self.publish_projected_model();
     }
 
+    fn projected_model(&self) -> Option<&Value> {
+        // Only an explicit null means the session inherits the host default.
+        // A missing projection may still be in flight.
+        match self.projections.get("modelSelection")?.get("next")? {
+            Value::Null => self.model_names.default_selection.as_ref(),
+            selection => Some(selection),
+        }
+    }
+
     fn publish_projected_model(&mut self) {
-        let Some(next) = self
-            .projections
-            .get("modelSelection")
-            .and_then(|value| value.get("next"))
-        else {
+        let Some(next) = self.projected_model() else {
             return;
         };
         if let (Some(provider), Some(model)) = (next["provider"].as_str(), next["model"].as_str()) {
-            self.current_effort = next["reasoningEffort"].as_str().map(str::to_owned);
             let (provider, model) = (provider.to_owned(), model.to_owned());
+            self.current_effort = next["reasoningEffort"].as_str().map(str::to_owned);
             self.set_model_ids(&provider, &model);
         }
     }
@@ -1152,26 +1159,20 @@ impl App {
             | TaskReply::PermissionCatalog { .. }
             | TaskReply::Commands { .. }
             | TaskReply::Command { .. }) => self.handle_dsh_native_reply(reply),
-            TaskReply::Restored { session, cwd } => match session {
-                Some(session) => {
-                    // 恢复带回会话自己的 workspace——显示与 /new 继承
-                    // 都以它为准（describe.cwd 是宿主进程目录，此前被
-                    // 误当会话项目显示）。
-                    // FIX-4/CA-04：workspace 是会话级状态，`Restored` 按
-                    // 回执**覆盖**——None 也是覆盖（清除 → 回落
-                    // describe.cwd）。不清除会让上一会话的 workspace
-                    // 遮住回落，并被随后的 /new 继承到错误目录。
-                    match cwd {
-                        Some(cwd) => self.dsh_set_workspace(cwd),
-                        None => self.dsh_clear_workspace(),
-                    }
-                    self.dsh_switch_session(session);
+            TaskReply::Restored { session, cwd } => self.dsh_restored_session(session, cwd),
+            TaskReply::GatewayProbeFailed { port, status } => {
+                let mut reason = self.locale.render(
+                    &UiMessage::new("tui.dsh_gateway_probe_failed").arg("port", port.to_string()),
+                );
+                if let Some(status) = status {
+                    reason.push_str(&format!(" (HTTP {status})"));
                 }
-                None => {
-                    self.flash_message(UiMessage::new("tui.dsh_no_previous"));
-                    self.dsh_open_downlinks();
+                if self.dsh_connect.is_some() {
+                    self.handle_dsh_link_down(0, reason);
+                } else {
+                    self.dsh_reconnect_failed(reason);
                 }
-            },
+            }
             TaskReply::History {
                 session,
                 events,
@@ -1220,6 +1221,29 @@ impl App {
             TaskReply::ReconnectFailed(message) => self.dsh_reconnect_failed(message),
             TaskReply::Reconnected { .. } => {
                 unreachable!("worker reroutes Reconnected to DshEvent")
+            }
+        }
+    }
+
+    fn dsh_restored_session(&mut self, session: Option<String>, cwd: Option<String>) {
+        match session {
+            Some(session) => {
+                // 恢复带回会话自己的 workspace——显示与 /new 继承
+                // 都以它为准（describe.cwd 是宿主进程目录，此前被
+                // 误当会话项目显示）。
+                // FIX-4/CA-04：workspace 是会话级状态，`Restored` 按
+                // 回执**覆盖**——None 也是覆盖（清除 → 回落
+                // describe.cwd）。不清除会让上一会话的 workspace
+                // 遮住回落，并被随后的 /new 继承到错误目录。
+                match cwd {
+                    Some(cwd) => self.dsh_set_workspace(cwd),
+                    None => self.dsh_clear_workspace(),
+                }
+                self.dsh_switch_session(session);
+            }
+            None => {
+                self.flash_message(UiMessage::new("tui.dsh_no_previous"));
+                self.dsh_open_downlinks();
             }
         }
     }

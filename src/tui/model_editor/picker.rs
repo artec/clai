@@ -29,7 +29,7 @@ pub(crate) enum PickerAction {
     Cancel,
 }
 
-/// dsh 模型目录的 UI 适配（宿主 `session/modelCatalog` → 两级 picker
+/// dsh 模型目录的 UI 适配（宿主模型目录 → 两级 picker
 /// 数据；D-2 §2.5：内置与自定义组一视同仁，数据全宿主动态，不硬编码
 /// 任何厂商）。
 pub(crate) struct DshModelData {

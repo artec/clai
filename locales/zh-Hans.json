@@ -1894,6 +1894,7 @@
   "tui.dsh_question_answered": "问题已回答",
   "tui.dsh_question_cancelled": "问题已取消",
   "tui.dsh_reconnected_status": "已重新连接",
+  "tui.dsh_gateway_probe_failed": "无法验证端口 {port} 上的 DSH 网关，请检查宿主版本和连接。",
   "tui.dsh_reconnecting": "已断开，正在重新连接…",
   "tui.dsh_restart_hint": "检查宿主兼容性或请求，然后重新启动",
   "tui.dsh_restoring": "已连接，正在恢复会话…",

@@ -123,6 +123,7 @@ fn ensure(app: &tauri::AppHandle) -> Option<WebviewWindow> {
         .always_on_top(true)
         .visible_on_all_workspaces(true)
         .transparent(true)
+        .background_color(tauri::webview::Color(0, 0, 0, 0))
         .shadow(true)
         .build()
         .ok()?;

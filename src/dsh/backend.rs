@@ -384,7 +384,7 @@ pub(crate) enum TaskReply {
     },
     Status(String),
     Created(String),
-    /// 宿主 `session/modelCatalog` 原始应答。
+    /// 宿主模型目录原始应答。
     Models {
         scope: ModelScope,
         result: Result<Value, DshApiError>,
@@ -405,6 +405,10 @@ pub(crate) enum TaskReply {
     /// 单飞守卫并重新排程，普通 `Failed` 只 flash。混用会让
     /// `reconnecting` 永真，自动重连一次失败后永久停摆。
     ReconnectFailed(String),
+    GatewayProbeFailed {
+        port: u16,
+        status: Option<u16>,
+    },
     Reconnected {
         port: u16,
         describe: Value,
@@ -434,6 +438,12 @@ pub(crate) fn spawn_connect(preferred_port: u16, events: SyncSender<DshEvent>) {
                     generation: 0,
                     reason: "dsh is not installed (no dsh executable and no ~/.dsh)".into(),
                 });
+            }
+            Err(ConnectFailure::GatewayProbe { port, status }) => {
+                let _ = events.send(DshEvent::Reply(TaskReply::GatewayProbeFailed {
+                    port,
+                    status,
+                }));
             }
             Err(ConnectFailure::Failed(message)) => {
                 let _ = events.send(DshEvent::LinkDown {
@@ -598,6 +608,9 @@ pub(crate) fn run_task(
                     cookie,
                     child: online.child,
                 })
+            }
+            Err(ConnectFailure::GatewayProbe { port, status }) => {
+                Some(TaskReply::GatewayProbeFailed { port, status })
             }
             Err(ConnectFailure::Failed(message)) => Some(TaskReply::ReconnectFailed(message)),
             Err(ConnectFailure::NotInstalled) => Some(TaskReply::ReconnectFailed(
@@ -926,7 +939,12 @@ fn send_event_result(
 }
 
 fn request_model_catalog(client: &DshClient) -> Result<Value, DshApiError> {
-    client.call("session/modelCatalog", json!({}))
+    // DSH 0.3 moved the catalog out of session. Only a missing route
+    // warrants a second request to the 0.2 endpoint.
+    match client.call("models/catalog", json!({})) {
+        Err(error) if error.code == "http-404" => client.call("session/modelCatalog", json!({})),
+        result => result,
+    }
 }
 
 fn read_typert_history_page(
@@ -1277,6 +1295,10 @@ mod tests {
 
     impl TypertHost {
         fn spawn() -> Self {
+            Self::with_catalog_status(200)
+        }
+
+        fn with_catalog_status(status: u16) -> Self {
             use std::io::{Read as _, Write as _};
             use std::net::TcpListener;
             let listener = TcpListener::bind("127.0.0.1:0").expect("bind typert host");
@@ -1337,18 +1359,30 @@ mod tests {
                         seen.lock()
                             .expect("requests")
                             .push((endpoint.clone(), payload.clone()));
+                        if endpoint == "models/catalog" && status != 200 {
+                            write!(
+                                stream,
+                                "HTTP/1.1 {status} Error\r\nContent-Length: 0\r\n\r\n"
+                            )
+                            .unwrap();
+                            return;
+                        }
                         let value: Value = match endpoint.as_str() {
                             "session/list" => json!({"items": []}),
                             "commands/execute" => Value::Null,
                             "skills/list" => {
                                 json!({"skills": [{"name": "fixture-skill", "description": "Fixture skill"}]})
                             }
-                            "session/modelCatalog" => json!({
-                                "default": {"provider": "p", "model": "m", "reasoningEffort": "high"},
-                                "routableProviders": ["p"],
-                                "groups": [{"id": "p", "name": "P", "models": [{"id": "m", "name": "M"}]}],
-                                "failures": []
-                            }),
+                            "models/catalog" | "session/modelCatalog"
+                                if status == 404 || endpoint == "models/catalog" =>
+                            {
+                                json!({
+                                    "default": {"provider": "p", "model": "m", "reasoningEffort": "high"},
+                                    "routableProviders": ["p"],
+                                    "groups": [{"id": "p", "name": "P", "models": [{"id": "m", "name": "M"}]}],
+                                    "failures": []
+                                })
+                            }
                             "session/create" => json!({"sessionId": "s-new"}),
                             "session/rename" => json!({"title": "t", "seq": 8}),
                             "session/selectModel" => json!({"selected": {
@@ -1413,6 +1447,20 @@ mod tests {
     }
 
     #[test]
+    fn model_catalog_uses_the_legacy_route_only_for_missing_endpoints() {
+        let host = TypertHost::with_catalog_status(404);
+        let catalog = request_model_catalog(&host.client()).unwrap();
+        assert_eq!(catalog["default"]["model"], "m");
+        assert_eq!(host.methods(), ["models/catalog", "session/modelCatalog"]);
+        for status in [401, 403, 500] {
+            let host = TypertHost::with_catalog_status(status);
+            let error = request_model_catalog(&host.client()).unwrap_err();
+            assert_eq!(error.code, format!("http-{status}"));
+            assert_eq!(host.methods(), ["models/catalog"]);
+        }
+    }
+
+    #[test]
     fn model_picker_and_name_lookup_share_the_host_catalog() {
         let host = TypertHost::spawn();
         let mut port = host.port;
@@ -1440,11 +1488,8 @@ mod tests {
         assert_eq!(names["default"]["model"], "m");
         assert_eq!(names["routableProviders"], json!(["p"]));
         assert!(names.get("current").is_none());
-        assert_eq!(host.payload_of("session/modelCatalog"), json!({"args": {}}));
-        assert_eq!(
-            host.methods(),
-            ["session/modelCatalog", "session/modelCatalog"]
-        );
+        assert_eq!(host.payload_of("models/catalog"), json!({"args": {}}));
+        assert_eq!(host.methods(), ["models/catalog", "models/catalog"]);
     }
 
     #[test]
@@ -1528,7 +1573,7 @@ mod tests {
             other => panic!("Models reply: {other:?}"),
         }
         assert_eq!(
-            host.payload_of("session/modelCatalog"),
+            host.payload_of("models/catalog"),
             json!({"args": {}}),
             "catalog takes no endpoint args (args wrapper at the seam)"
         );
@@ -1578,7 +1623,7 @@ mod tests {
             "session/prompt",
             "session/cancel",
             "session/create",
-            "session/modelCatalog",
+            "models/catalog",
             "session/selectModel",
             "session/rename",
         ] {

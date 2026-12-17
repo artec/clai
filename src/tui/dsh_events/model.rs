@@ -69,10 +69,7 @@ impl App {
             Err(error) => return self.flash_status(error.to_string()),
         };
         dsh.fold_model_catalog(&catalog);
-        let next = dsh
-            .projections
-            .get("modelSelection")
-            .and_then(|v| v.get("next"));
+        let next = dsh.projected_model();
         if let Some(data) = crate::tui::model_editor::dsh_model_data_from(&catalog, next) {
             self.picker = Some(ModelPicker::new_dsh(data));
             self.flash_message(UiMessage::new("tui.dsh_select_model"));

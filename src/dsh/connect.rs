@@ -81,6 +81,10 @@ pub(crate) struct Online {
 pub(crate) enum ConnectFailure {
     /// 无 dsh 可执行且无 `~/.dsh`（决策链 5：一句报错，不装不指引）。
     NotInstalled,
+    GatewayProbe {
+        port: u16,
+        status: Option<u16>,
+    },
     Failed(String),
 }
 
@@ -123,25 +127,7 @@ pub(crate) fn ensure_online(
 ) -> Result<Online, ConnectFailure> {
     match probe(preferred_port) {
         ProbeOutcome::LegacyDescribe => return Err(old_describe_host()),
-        // DV-10/B：宿主已在跑、载体要凭据——不再 spawn（旧路径 spawn
-        // 会撞在别人宿主的端口上，EADDRINUSE 病历）。D 路径：读
-        // `~/.dsh` 单条记录自铸短窗 cookie 直连（research §8）；失败
-        // 降级 `--url` 指引（不交互，"简单"裁定）。
-        // DV-10/B：宿主已在跑、载体要凭据——不再 spawn（旧路径 spawn
-        // 会撞在别人宿主的端口上，EADDRINUSE 病历）。D 路径：读
-        // `~/.dsh` 单条记录自铸短窗 cookie 直连（research §8）；失败
-        // 降级 `--url` 指引（不交互，"简单"裁定）。
-        ProbeOutcome::AuthRequired => {
-            return match minted_online(preferred_port, home) {
-                Ok(online) => Ok(online),
-                Err(failure) => Err(ConnectFailure::Failed(format!(
-                    "dsh web on port {preferred_port} requires credentials ({}) \
-                     and the cookie mint failed; pass --url with the launch token \
-                     printed by `dsh web`",
-                    failure.reason()
-                ))),
-            };
-        }
+        ProbeOutcome::AuthRequired => return minted_online(preferred_port, home),
         ProbeOutcome::NoHost => {}
     }
     // DV-9/S3：Typert 宿主探测（外起宿主必须用户递 URL——DSH 安全
@@ -226,10 +212,7 @@ pub(crate) fn ensure_native_online(
         .probe_gateway()
         .is_err_and(|error| matches!(error.code.as_str(), "http-401" | "http-403"))
     {
-        let online = minted_online(port, home).map_err(|failure| ConnectFailure::Failed(format!(
-            "dsh web on port {port} requires a compatible browser session ({}); pass the launch URL with --url",
-            failure.reason(),
-        )))?;
+        let online = minted_online(port, home)?;
         verify_native_gateway(&online)?;
         return Ok(online);
     }
@@ -425,18 +408,30 @@ fn append_cleanup_outcome(base: String, cleanup: Result<(), String>) -> String {
     }
 }
 
-/// DV-10/D：凭据单条记录 → 短窗 cookie → 能力面探测 → Typert
-/// Online（research §8）。宿主非本进程所起——`child: None`（归属权
-/// 不明，永不触碰，Online 既有语义）。任何失败原样透传
-/// `CredentialFailure`（文案已脱敏）。
-fn minted_online(port: u16, home: Option<&Path>) -> Result<Online, credentials::CredentialFailure> {
-    let home = home.ok_or(credentials::CredentialFailure::Absent)?;
-    let secret = credentials::load_browser_session_secret(home)?;
+/// Attach to an existing host without taking ownership of its process.
+fn minted_online(port: u16, home: Option<&Path>) -> Result<Online, ConnectFailure> {
+    let auth_failure = |reason: &str| {
+        ConnectFailure::Failed(format!(
+            "dsh web on port {port} requires a compatible browser session ({reason}); pass the launch URL with --url"
+        ))
+    };
+    let secret = home
+        .ok_or(credentials::CredentialFailure::Absent)
+        .and_then(credentials::load_browser_session_secret)
+        .map_err(|failure| auth_failure(&failure.reason()))?;
     let authority = format!("127.0.0.1:{port}");
     let cookie = credentials::mint_session_cookie(&secret, &authority, now_ms());
     let client = DshClient::new(port).with_cookie(&cookie);
-    probe_typert(&client).map_err(|_| {
-        credentials::CredentialFailure::Rejected("the minted cookie was not accepted")
+    probe_typert(&client).map_err(|error| {
+        if matches!(error.code.as_str(), "http-401" | "http-403") {
+            return auth_failure("the minted cookie was not accepted");
+        }
+        // Never forward arbitrary server text or credentials to the terminal.
+        let status = error
+            .code
+            .strip_prefix("http-")
+            .and_then(|n| n.parse().ok());
+        ConnectFailure::GatewayProbe { port, status }
     })?;
     Ok(Online {
         port,
@@ -465,7 +460,7 @@ fn typert_describe_placeholder() -> Value {
     })
 }
 
-/// token → cookie → 能力面探测（`session/canOpenWorkspacePath`）。
+/// token → cookie → 能力面探测（`permissionPresets/catalog`）。
 /// 任一步失败 = None（调用方继续轮询/报错）。describe 为 Typert 合成
 /// 形（version/home/cwd 占位——$events ready 的 home 与会话级 cwd
 /// 由流面/Restore 补，见 research §5）。
@@ -529,6 +524,21 @@ fn parse_ready_token(line: &str) -> Option<String> {
         .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '=' | '.'))
         .collect();
     (!token.is_empty()).then_some(token)
+}
+
+#[cfg(test)]
+pub(super) fn wait_for_live_host(stdout: ChildStdout, port: u16, timeout: Duration) -> String {
+    let (tx, rx) = mpsc::sync_channel(128);
+    std::thread::spawn(move || pump_ready_lines(stdout, tx));
+    let deadline = Instant::now() + timeout;
+    while let Ok(ReadyLine::Line(line)) =
+        rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+    {
+        if parse_ready_port(&line) == Some(port) {
+            return parse_ready_token(&line).expect("launch token on the readiness line");
+        }
+    }
+    panic!("the live host did not announce readiness");
 }
 
 /// FIX-2/CA-02：就绪期 stdout 有界泵的输出项。
@@ -814,7 +824,7 @@ mod tests {
             // 全局 env 会劫持外接路径——本腿只测 spawn 链。
             return;
         }
-        // 假宿主：复用 mux 测试的形状（token 交换 + canOpenWorkspacePath）。
+        // 假宿主：复用 mux 测试的形状（token 交换 + permissionPresets/catalog）。
         // 请求读取走共享 read_http_request（按 Content-Length 读完整）——
         // CI 病历（2026-09-07，同型第三犯）：ureq 的 POST 在 CI 上常分两
         // 段到达，单次 read 漏体 → rpcId 回退 "x" → 回显校验失败 → 就绪
@@ -837,7 +847,7 @@ mod tests {
                         && path == "/?token=good"
                     {
                         "HTTP/1.1 303 See Other\r\nLocation: /\r\nSet-Cookie: dsh-auth-x=v1.y; Path=/; HttpOnly\r\nContent-Length: 0\r\n\r\n".into()
-                    } else if method == "POST" && path == "/api/session/canOpenWorkspacePath" {
+                    } else if method == "POST" && path == "/api/permissionPresets/catalog" {
                         let payload = serde_json::json!({
                             "type": "server-response",
                             "rpcId": serde_json::from_str::<serde_json::Value>(&body)
@@ -933,7 +943,7 @@ mod tests {
         if std::env::var("CLAT_DSH_URL").is_ok() {
             return;
         }
-        // 就绪终点：复用 S3 解锁腿形状的假宿主（token 交换 + canOpen）。
+        // 就绪终点：复用 S3 解锁腿形状的假宿主（token 交换 + catalog）。
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let host_port = listener.local_addr().expect("addr").port();
         std::thread::spawn(move || {
@@ -948,7 +958,7 @@ mod tests {
                     };
                     let response = if method == "GET" && path == "/?token=good" {
                         "HTTP/1.1 303 See Other\r\nLocation: /\r\nSet-Cookie: dsh-auth-x=v1.y; Path=/; HttpOnly\r\nContent-Length: 0\r\n\r\n".to_owned()
-                    } else if method == "POST" && path == "/api/session/canOpenWorkspacePath" {
+                    } else if method == "POST" && path == "/api/permissionPresets/catalog" {
                         let rpc_id = serde_json::from_str::<serde_json::Value>(&body)
                             .ok()
                             .and_then(|envelope| {
@@ -1028,12 +1038,16 @@ mod tests {
         std::fs::remove_file(&script).ok();
     }
 
-    /// 凭据门假宿主（DV-10/B+D）：describe 恒 401；canOpen 只认
+    /// 凭据门假宿主（DV-10/B+D）：describe 恒 401；catalog 只认
     /// **按上游配方（browser-auth.ts）重验通过的 cookie**——名字
     /// `dsh-auth-<b64url(sha256(authority))>`、HMAC 对 body 文本、
     /// version/authority/时间窗逐项核对。判别力：撤铸 cookie（或铸
     /// 错）→ 客户端拿不到有效 cookie → 401 → 红。
     fn spawn_credential_gated_host(secret: [u8; 32]) -> u16 {
+        credential_host(secret, true)
+    }
+
+    fn credential_host(secret: [u8; 32], has_catalog: bool) -> u16 {
         use std::io::Write as _;
         use std::net::TcpListener;
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
@@ -1050,9 +1064,18 @@ mod tests {
                         return;
                     };
                     let response = if method == "POST"
-                        && path == "/api/session/canOpenWorkspacePath"
+                        && matches!(
+                            path.as_str(),
+                            "/api/permissionPresets/catalog" | "/api/session/events"
+                        )
                         && cookie_passes_the_upstream_recipe(&full_text, &secret, port)
                     {
+                        if !has_catalog {
+                            stream
+                                .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+                                .unwrap();
+                            return;
+                        }
                         let rpc_id = serde_json::from_str::<serde_json::Value>(&body)
                             .ok()
                             .and_then(|envelope| {
@@ -1062,10 +1085,13 @@ mod tests {
                                     .map(str::to_owned)
                             })
                             .unwrap_or_else(|| "x".to_owned());
+                        let result = if path == "/api/session/events" {
+                            serde_json::json!({"ok":false,"error":{"code":"session/not-found","message":"missing"}})
+                        } else {
+                            serde_json::json!({"ok":true,"value":[]})
+                        };
                         let payload = serde_json::json!({
-                            "type": "server-response",
-                            "rpcId": rpc_id,
-                            "result": {"ok": true, "value": true},
+                            "type": "server-response", "rpcId": rpc_id, "result": result,
                         })
                         .to_string();
                         format!(
@@ -1171,7 +1197,7 @@ mod tests {
         let home = temp_dsh_home("mint");
         write_credentials_file(&home, &secret);
 
-        let online = ensure_online(port, "/nonexistent/dsh", Some(&home))
+        let online = ensure_native_online(port, "/nonexistent/dsh", Some(&home))
             .expect("the minted cookie unlocks the running host");
 
         assert_eq!(online.port, port);
@@ -1187,6 +1213,23 @@ mod tests {
             "a foreign host is never owned or touched"
         );
         std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn missing_gateway_endpoint_is_not_a_cookie_rejection() {
+        let secret = [0x55; 32];
+        let port = credential_host(secret, false);
+        let home = temp_dsh_home("missing-gateway");
+        write_credentials_file(&home, &secret);
+        let result = minted_online(port, Some(&home));
+        std::fs::remove_dir_all(home).unwrap();
+        assert!(matches!(
+            result,
+            Err(ConnectFailure::GatewayProbe {
+                status: Some(404),
+                ..
+            })
+        ));
     }
 
     /// DV-10/B：宿主已在但凭据缺席 → **不 spawn**（不撞端口），给

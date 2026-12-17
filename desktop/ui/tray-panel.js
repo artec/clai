@@ -33,7 +33,7 @@ function badge(icon) {
   const mark = document.createElement("span");
   const src = ICONS[icon];
   const scale = icon === "kimi" || icon === "minimax" || icon === "va" ? " compact" : icon === "hy" ? " slight" : "";
-  mark.className = "badge" + (src ? "" : " generic") + scale;
+  mark.className = "badge" + (src ? "" : " generic") + scale + (icon === "opencode" ? " opencode" : "");
   if (!src) {
     mark.textContent = "•";
     return mark;
