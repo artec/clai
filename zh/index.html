@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>克莱艾特 — 命令行智能体</title>
+  <title>艾特助手 — 命令行智能体</title>
   <meta name="description" content="CLAT：稳如磐石的 Agent 底座，DSH 的 TUI 客户端。Rust 单文件，八套厂商预设开箱即用，多模态看图，签名插件市场 + WASM / MCP 扩展。">
   <!-- 语言记忆：?lang=zh|en 显式指定并记录（优先级最高）；
        记录为英文则跳回英文页，否则留在中文页并记录。
@@ -392,7 +392,7 @@
     <header class="hero">
       <img class="big" src="../logo.png" alt="CLAT logo">
       <h1>CLAT</h1>
-      <div><a class="release-pill" href="https://github.com/artec/clat/releases/latest" data-release>v2.4.3 — 最新版本</a></div>
+      <div><a class="release-pill" href="https://github.com/artec/clat/releases/latest" data-release>v2.5.2 — 最新版本</a></div>
       <p class="tagline">稳如磐石的 Agent 底座 · DSH 的 TUI 客户端 · Rust 单文件</p>
       <div class="term">
         <div class="row"><span class="p">❯</span><span>clat</span></div>
@@ -411,16 +411,16 @@
       <div class="shot">
         <img src="https://raw.githubusercontent.com/artec/clat/main/docs/images/screen.zh.png" alt="CLAT 桌面版截图" loading="lazy">
       </div>
-      <!-- 数据带：数字须真实。下载体积 = macOS tar.gz 压缩包大小（v2.4.3 实测，CDN 与 GitHub 同源 18.6 MiB），
+      <!-- 数据带：数字须真实。下载体积 = macOS tar.gz 压缩包大小（v2.5.2 实测，CDN 与 GitHub 同源 20.1 MiB），
            发布时复核压缩包即可。 -->
       <div class="stats">
         <div class="stat">
-          <div class="stat-number">18.6 MB</div>
+          <div class="stat-number">20.1 MB</div>
           <div class="stat-label">下载体积：单二进制，无需 Node / Python</div>
         </div>
         <div class="stat">
-          <div class="stat-number">7 个</div>
-          <div class="stat-label">客户端：TUI / 桌面 / Web / 微信 / 飞书 / Telegram / DSH</div>
+          <div class="stat-number">8 个</div>
+          <div class="stat-label">客户端：TUI / 桌面 / Web / 微信 / 飞书 / Telegram / ATLink / DSH</div>
         </div>
         <div class="stat">
           <div class="stat-number">3 个</div>
@@ -532,7 +532,7 @@
         <div class="feature-cell">
           <p class="feature-label">12 — 前端</p>
           <h3>多端与桌面版</h3>
-          <p><code>clat</code> 启动后台宿主，TUI、Web 工作台、微信 / 飞书 / Telegram 遥控挂接同一批会话，桌面版独立安装、共享数据；工作台内置终端、代码编辑器与全套 Git 源码管理，界面三语随系统切换。</p>
+          <p><code>clat</code> 启动后台宿主，TUI、Web 工作台、微信 / 飞书 / Telegram / ATLink 遥控挂接同一批会话，桌面版独立安装、共享数据；工作台内置终端、代码编辑器与全套 Git 源码管理，界面三语随系统切换。</p>
         </div>
       </div>
     </section>
@@ -577,7 +577,7 @@
           <tr><td>Windows</td><td><code>clat-v*-aarch64-pc-windows-msvc.zip</code></td><td>ARM64</td></tr>
         </tbody>
       </table>
-      <p class="lede">Linux 产物要求 glibc 2.39+（Ubuntu 24.04 同代及以上），更老的发行版请从源码构建。解压后先 <code>clat --help</code> 看一眼，进入项目目录运行 <code>clat</code>，首次会请求信任该目录。脚本安装同理，装完直接运行 <code>clat</code> 即可。</p>
+      <p class="lede">Linux 产物要求 glibc 2.39+（Ubuntu 24.04 同代及以上）。解压后先 <code>clat --help</code> 看一眼，进入项目目录运行 <code>clat</code>，首次会请求信任该目录。脚本安装同理，装完直接运行 <code>clat</code> 即可。</p>
     </section>
 
     <footer>

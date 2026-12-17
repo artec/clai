@@ -305,6 +305,9 @@
       <h3>IM remotes</h3>
       <p>Only if you enable them — all channels are off by default. The WeChat remote (text, images, steering, and approvals) traverses Tencent's messaging infrastructure, under Tencent's privacy policy. The Feishu remote and the Telegram bot remote carry private-chat text via open.feishu.cn and the Telegram Bot API respectively, each under that service's privacy policy.</p>
 
+      <h3>ATLink remote sync</h3>
+      <p>Only if you bind it — off by default. The embedded ATLink client holds one reverse-dial WebSocket to an ATLink Hub of your choice (the project-operated link.at.cn by default, or any self-hosted Hub) and relays live session content and tool approvals between your devices through that Hub. Binding credentials and a delivery ledger live locally under <code>~/.clat/atlink</code>; unbinding removes them.</p>
+
       <h3>External agents and extensions</h3>
       <p>Tasks you delegate to an ACP external agent run against software you installed and trust on this machine; the task content and results follow that agent's own policies, including its model provider. The same applies to MCP servers and plugins you install: they are third-party software you chose to run, and their own network behavior and privacy policies apply.</p>
     </section>
@@ -321,7 +324,7 @@
 
     <section class="policy" id="parties">
       <h2>Third-party services</h2>
-      <p>Model content is processed by the service you choose — a direct vendor such as DeepSeek, GLM (Zhipu), Qwen (Alibaba), Kimi (Moonshot), or Tencent Hunyuan, or a gateway channel such as OpenCode Go (opencode.ai), which serves many vendors' models and carries its own workspace data-residency setting — under that service's privacy policy. Release downloads and update manifests come from the project-operated CDN (cdn.artec.net) and GitHub; WeChat, Feishu, and Telegram messages traverse their respective infrastructures. The plugin market (pi.at.cn) and the shared keyless search fallback are operated by this project and keep only the technical logs needed to serve them.</p>
+      <p>Model content is processed by the service you choose — a direct vendor such as DeepSeek, GLM (Zhipu), Qwen (Alibaba), Kimi (Moonshot), or Tencent Hunyuan, or a gateway channel such as OpenCode Go (opencode.ai), which serves many vendors' models and carries its own workspace data-residency setting — under that service's privacy policy. Release downloads and update manifests come from the project-operated CDN (cdn.artec.net) and GitHub; WeChat, Feishu, and Telegram messages traverse their respective infrastructures. The plugin market (pi.at.cn) and the shared keyless search fallback are operated by this project and keep only the technical logs needed to serve them; the default ATLink hub (link.at.cn) is also project-operated, and ATLink can be pointed at any self-hosted Hub instead.</p>
     </section>
 
     <section class="policy" id="about">

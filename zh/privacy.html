@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>隐私政策 — 克莱艾特</title>
+  <title>隐私政策 — 艾特助手</title>
   <!-- 语言记忆：与主页同一套约定。?lang=zh|en 显式指定并记录（优先级最高）；
        记录为英文则跳回英文政策页，否则留在中文页并记录。 -->
   <script>
@@ -297,6 +297,9 @@
       <h3>IM 远程</h3>
       <p>仅当你主动开启——所有通道默认关闭。微信远程（文本、图片、转向与审批）经腾讯消息基础设施传输，受腾讯隐私政策约束；飞书与 Telegram 远程为单聊文本，分别经 open.feishu.cn 与 Telegram Bot API，各受对应服务的隐私政策约束。</p>
 
+      <h3>ATLink 远程互联</h3>
+      <p>仅在你完成绑定时开启——默认关闭。内嵌的 ATLink 客户端与你选择的 Hub（默认为本项目运营的 link.at.cn，也可任意自托管）保持一条反向拨号 WebSocket，通过该 Hub 在设备间中转实时会话内容与工具审批。绑定凭证与投递台账保存在本机 <code>~/.clat/atlink</code>，解绑即删除。</p>
+
       <h3>外部智能体与扩展</h3>
       <p>你委托给 ACP 外部智能体的任务由你自行安装并信任的本机软件执行，任务内容与结果遵循该智能体及其模型服务商自己的政策。你安装的 MCP 服务器与插件同理：它们是你选择运行的第三方软件，其自身的网络行为与隐私政策适用。</p>
     </section>
@@ -313,7 +316,7 @@
 
     <section class="policy" id="parties">
       <h2>第三方服务</h2>
-      <p>模型内容由你选择的服务处理——DeepSeek、GLM（智谱）、Qwen（阿里）、Kimi（月之暗面）、腾讯混元等直连厂商，或 OpenCode Go（opencode.ai）这类聚合多家厂商模型的网关渠道（其工作区另有数据驻留区域设置）——并适用该服务的隐私政策。版本下载与更新清单来自本项目运营的 CDN（cdn.artec.net）与 GitHub；微信、飞书与 Telegram 消息经各自的基础设施传输。插件市场（pi.at.cn）与无密钥共享搜索服务由本项目运营，只保留维持服务所需的技术日志。</p>
+      <p>模型内容由你选择的服务处理——DeepSeek、GLM（智谱）、Qwen（阿里）、Kimi（月之暗面）、腾讯混元等直连厂商，或 OpenCode Go（opencode.ai）这类聚合多家厂商模型的网关渠道（其工作区另有数据驻留区域设置）——并适用该服务的隐私政策。版本下载与更新清单来自本项目运营的 CDN（cdn.artec.net）与 GitHub；微信、飞书与 Telegram 消息经各自的基础设施传输。插件市场（pi.at.cn）与无密钥共享搜索服务由本项目运营，只保留维持服务所需的技术日志；默认 ATLink Hub（link.at.cn）亦由本项目运营，ATLink 也可指向任意自托管 Hub。</p>
     </section>
 
     <section class="policy" id="about">
