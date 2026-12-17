@@ -5062,10 +5062,23 @@
   "tui.external_editor_updated": "已從外部編輯器回填草稿",
   "tui.external_editor_unchanged": "外部編輯器關閉，草稿未修改",
   "tui.pasted_chip_expanded": "已展開貼上文字區塊",
-  "tui.pasted_chip_label": "[已貼上 #{id} · {lines} 行]",
-  "tui.paste_preview_title": "貼上預覽",
-  "tui.paste_preview_hint": "Alt+X 或點兩下標籤展開",
-  "tui.paste_preview_hidden": "… 另有 {count} 行",
+  "tui.pasted_chip_label": {
+    "one": "[已貼上: {count} 行]",
+    "other": "[已貼上: {count} 行]"
+  },
+  "tui.pasted_chip_size": "[已貼上: {size}]",
+  "tui.paste_size_bytes": "{size} 位元組",
+  "tui.paste_size_kb": "{size} KB",
+  "tui.paste_size_mb": "{size} MB",
+  "tui.paste_hint_again": "再貼上一次",
+  "tui.paste_hint_enter": "按 Enter",
+  "tui.paste_hint_or": " 或 ",
+  "tui.paste_hint_double": "雙擊",
+  "tui.paste_hint_expand": "展開",
+  "tui.paste_preview_hidden": {
+    "one": "⋮（另有 {count} 行）",
+    "other": "⋮（另有 {count} 行）"
+  },
   "tui.user_text_folded": "… 另有 {count} 行 · 查看全文",
   "worktree.cli_usage": "用法：clat worktree <list | create NAME | open TARGET | remove TARGET | restore TARGET>\n建立：--base REF --branch NAME --existing-branch --path DIR --carry --fork ID --open\n復原：--accept-branch-tip 或 --at-removed-head --branch NAME\n非互動操作用 --yes 確認，用 --trust 授權專案，用 --json 輸出。\n使用相同的 --operation-id UUID 重試寫入操作，可取回原結果。",
   "worktree.mounted": "請先關閉目標專案，再移除工作樹。",

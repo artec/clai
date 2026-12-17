@@ -3,9 +3,10 @@ use std::collections::VecDeque;
 use unicode_width::UnicodeWidthChar;
 
 const MAX_UNDO_STEPS: usize = 100;
-/// 粘贴自动折叠为 Chip 的阈值（TUI-OC-08）：
-/// 1–7 行且 <600 字的短多段粘贴保持所见即所得（保护 `tui_pty_paste` 等既有体验）；
-/// 达到阈值的大段日志/堆栈收折为本地化粘贴标签，提交与复制时按实际字节区间还原全文。
+/// 粘贴自动折叠为 Chip 的阈值：
+/// 不足 8 行且不足 600 字的短粘贴保持逐行可见；
+/// 达到行数阈值后输入行收成 `[Pasted: N lines]`，行数不够但字数够的长文本显示体积。
+/// 提交、复制和展开都按字节区间还原全文。
 const PASTE_CHIP_MIN_LINES: usize = 8;
 const PASTE_CHIP_MIN_CHARS: usize = 600;
 
@@ -18,12 +19,24 @@ struct PastedBlock {
     content: String,
 }
 
-fn pasted_chip_label(id: usize, lines: usize, locale: LocaleContext) -> String {
-    locale.render(
-        &UiMessage::new("tui.pasted_chip_label")
-            .arg("id", id.to_string())
-            .arg("lines", lines.to_string()),
-    )
+fn pasted_chip_label(lines: usize, bytes: usize, locale: LocaleContext) -> String {
+    if lines < PASTE_CHIP_MIN_LINES {
+        let size = paste_size_token(bytes, locale);
+        return locale.render(&UiMessage::new("tui.pasted_chip_size").arg("size", size));
+    }
+    locale.render(&UiMessage::new("tui.pasted_chip_label").arg("count", lines as u64))
+}
+
+fn paste_size_token(bytes: usize, locale: LocaleContext) -> String {
+    if bytes >= 1_000_000 {
+        let size = format!("{:.1}", bytes as f64 / 1_000_000.0);
+        return locale.render(&UiMessage::new("tui.paste_size_mb").arg("size", size));
+    }
+    if bytes >= 1_000 {
+        return locale
+            .render(&UiMessage::new("tui.paste_size_kb").arg("size", (bytes / 1_000).to_string()));
+    }
+    locale.render(&UiMessage::new("tui.paste_size_bytes").arg("size", bytes.to_string()))
 }
 
 #[derive(Clone, Debug, Default)]
@@ -139,11 +152,11 @@ impl InputBuffer {
             return;
         }
         for idx in (0..self.pasted_blocks.len()).rev() {
-            let (id, start, end, lines) = {
+            let (start, end, lines, bytes) = {
                 let block = &self.pasted_blocks[idx];
-                (block.id, block.start, block.end, block.lines)
+                (block.start, block.end, block.lines, block.content.len())
             };
-            let next_label = pasted_chip_label(id, lines, locale);
+            let next_label = pasted_chip_label(lines, bytes, locale);
             let old_len = end - start;
             let new_len = next_label.len();
             if self.text[start..end] == next_label {
@@ -191,7 +204,7 @@ impl InputBuffer {
 
     /// 若光标落在某个折叠粘贴 Chip 上，将其原地展开为完整文本（支持 Ctrl+Z 重新折叠）。
     pub fn expand_pasted_at_cursor(&mut self) -> bool {
-        let Some((block_idx, start, end)) = self.pasted_chip_at(self.cursor, true) else {
+        let Some((block_idx, start, end)) = self.pasted_chip_covering(self.cursor) else {
             return false;
         };
         self.push_undo();
@@ -206,10 +219,21 @@ impl InputBuffer {
         true
     }
 
-    pub(super) fn pasted_preview(&self) -> Option<(&str, usize)> {
-        let (index, _, _) = self.pasted_chip_at(self.cursor, true)?;
+    /// 光标在 Chip 上，或刚落在 Chip 右侧（粘贴结束后的位置）时返回预览。
+    /// 第三个值表示光标是否严格落在标签内部。
+    pub(super) fn pasted_preview(&self) -> Option<(&str, usize, bool)> {
+        let cursor = self.cursor;
+        let (index, on_chip) = if let Some((index, _, _)) = self.pasted_chip_covering(cursor) {
+            (index, true)
+        } else {
+            let index = self
+                .pasted_blocks
+                .iter()
+                .position(|block| block.end == cursor)?;
+            (index, false)
+        };
         let block = &self.pasted_blocks[index];
-        Some((&block.content, block.lines))
+        Some((&block.content, block.lines, on_chip))
     }
 
     pub(super) fn pasted_chip_id_at(&self, position: usize) -> Option<usize> {
@@ -331,49 +355,59 @@ impl InputBuffer {
         if normalized.is_empty() {
             return;
         }
-        // 若再次粘贴与已有折叠 Chip 完全相同的大段文本，按区间原地展开该 Chip 方便查看与编辑。
-        if let Some(pos) = self
-            .pasted_blocks
-            .iter()
-            .position(|block| block.content == normalized)
-        {
-            self.push_undo();
-            self.last_edit = EditGroup::None;
-            self.preferred_col = None;
-            self.leave_history();
-            self.generation = self.generation.wrapping_add(1);
-            let block = self.pasted_blocks.remove(pos);
-            self.text.replace_range(block.start..block.end, &normalized);
-            self.cursor = block.start + normalized.len();
-            self.shift_pasted_blocks(block.start, block.end, normalized.len());
+        if self.expand_nearby_identical_paste(&normalized) {
             return;
         }
         let lines = normalized.split('\n').count();
         let chars = normalized.chars().count();
         if lines >= PASTE_CHIP_MIN_LINES || chars >= PASTE_CHIP_MIN_CHARS {
-            self.next_paste_id = self.next_paste_id.saturating_add(1);
-            let id = self.next_paste_id;
-            let label = pasted_chip_label(id, lines, locale);
-            self.push_undo();
-            self.last_edit = EditGroup::None;
-            self.preferred_col = None;
-            self.leave_history();
-            self.generation = self.generation.wrapping_add(1);
-            let pos = self.chip_insertion_point(self.cursor);
-            self.text.insert_str(pos, &label);
-            self.cursor = pos + label.len();
-            self.shift_pasted_blocks(pos, pos, label.len());
-            self.pasted_blocks.push(PastedBlock {
-                id,
-                start: pos,
-                end: pos + label.len(),
-                lines,
-                content: normalized,
-            });
-            self.pasted_blocks.sort_by_key(|block| block.start);
+            self.insert_folded_paste(normalized, lines, locale);
             return;
         }
         self.insert_str(&normalized);
+    }
+
+    /// 光标在某条 Chip 上或紧贴其右侧时，再贴一次完全相同的文本就原地展开它。
+    fn expand_nearby_identical_paste(&mut self, normalized: &str) -> bool {
+        let cursor = self.cursor;
+        let Some(pos) = self.pasted_blocks.iter().position(|block| {
+            block.content == normalized && cursor >= block.start && cursor <= block.end
+        }) else {
+            return false;
+        };
+        self.push_undo();
+        self.last_edit = EditGroup::None;
+        self.preferred_col = None;
+        self.leave_history();
+        self.generation = self.generation.wrapping_add(1);
+        let block = self.pasted_blocks.remove(pos);
+        self.text.replace_range(block.start..block.end, normalized);
+        self.cursor = block.start + normalized.len();
+        self.shift_pasted_blocks(block.start, block.end, normalized.len());
+        true
+    }
+
+    fn insert_folded_paste(&mut self, normalized: String, lines: usize, locale: LocaleContext) {
+        self.next_paste_id = self.next_paste_id.saturating_add(1);
+        let id = self.next_paste_id;
+        let label = pasted_chip_label(lines, normalized.len(), locale);
+        self.push_undo();
+        self.last_edit = EditGroup::None;
+        self.preferred_col = None;
+        self.leave_history();
+        self.generation = self.generation.wrapping_add(1);
+        let pos = self.chip_insertion_point(self.cursor);
+        self.text.insert_str(pos, &label);
+        self.cursor = pos + label.len();
+        self.shift_pasted_blocks(pos, pos, label.len());
+        self.pasted_blocks.push(PastedBlock {
+            id,
+            start: pos,
+            end: pos + label.len(),
+            lines,
+            content: normalized,
+        });
+        self.pasted_blocks.sort_by_key(|block| block.start);
     }
 
     /// 召回的插话回填（ESC 栈式召回多次使用）：先发的想法靠前——
@@ -592,6 +626,15 @@ impl InputBuffer {
         }
         self.undo_stack.push_back(self.snapshot());
         self.redo_stack.clear();
+    }
+
+    fn pasted_chip_covering(&self, pos: usize) -> Option<(usize, usize, usize)> {
+        self.pasted_blocks
+            .iter()
+            .enumerate()
+            .find_map(|(idx, block)| {
+                (pos >= block.start && pos < block.end).then_some((idx, block.start, block.end))
+            })
     }
 
     fn pasted_chip_at(&self, pos: usize, inclusive_edges: bool) -> Option<(usize, usize, usize)> {
@@ -1351,7 +1394,7 @@ mod tests {
             .join("\n");
         input.insert_str("inspect ");
         input.insert_paste(&payload);
-        assert_eq!(input.text(), "inspect [Pasted #1 · 10 lines]");
+        assert_eq!(input.text(), "inspect [Pasted: 10 lines]");
         assert_eq!(input.expanded_text(), format!("inspect {payload}"));
         let chip_start = "inspect ".len();
         assert_eq!(
@@ -1364,14 +1407,16 @@ mod tests {
         input.backspace();
         assert_eq!(input.text(), "inspect ");
         assert!(input.undo());
-        assert_eq!(input.text(), "inspect [Pasted #1 · 10 lines]");
+        assert_eq!(input.text(), "inspect [Pasted: 10 lines]");
         assert_eq!(input.expanded_text(), format!("inspect {payload}"));
 
-        // 4. 光标位于 Chip 上展开后变成全文，Ctrl+Z 可重新折叠回 Chip。
+        // 4. 光标紧贴 Chip 右侧时 Enter 不展开；左移进入标签后才展开，Ctrl+Z 可重新折叠。
+        assert!(!input.expand_pasted_at_cursor());
+        input.left();
         assert!(input.expand_pasted_at_cursor());
         assert_eq!(input.text(), format!("inspect {payload}"));
         assert!(input.undo());
-        assert_eq!(input.text(), "inspect [Pasted #1 · 10 lines]");
+        assert_eq!(input.text(), "inspect [Pasted: 10 lines]");
 
         // 5. 再次粘贴同一内容自动原地展开。
         input.insert_paste(&payload);
@@ -1392,7 +1437,7 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         // 先键入与标签完全同名的普通示例文本，再粘贴八行。
-        input.insert_str("example [Pasted #1 · 8 lines] real: ");
+        input.insert_str("example [Pasted: 8 lines] real: ");
         let chip_start = input.text().len();
         input.insert_paste(&payload);
         let chip_end = input.text().len();
@@ -1400,14 +1445,14 @@ mod tests {
         // 提交展开只替换实际粘贴区间，同名普通文本逐字保留。
         assert_eq!(
             input.expanded_text(),
-            format!("example [Pasted #1 · 8 lines] real: {payload}")
+            format!("example [Pasted: 8 lines] real: {payload}")
         );
         // 选中普通文本区间不误展开。
         let literal_start = "example ".len();
-        let literal_end = literal_start + "[Pasted #1 · 8 lines]".len();
+        let literal_end = literal_start + "[Pasted: 8 lines]".len();
         assert_eq!(
             input.expand_byte_range(literal_start, literal_end),
-            "[Pasted #1 · 8 lines]"
+            "[Pasted: 8 lines]"
         );
         // 10 列软折行选中实际粘贴块，按源字节区间精确还原全文。
         let mut wrapped = InputBuffer::default();
@@ -1422,8 +1467,31 @@ mod tests {
         // 实时切换到简体中文后标签本地化且正文仍完整还原。
         let zh = LocaleContext::new(clat_core::client_ports::presentation::Locale::Simplified);
         wrapped.relocalize_pasted_blocks(zh);
-        assert_eq!(wrapped.text(), "[已粘贴 #1 · 8 行]");
+        assert_eq!(wrapped.text(), "[已粘贴: 8 行]");
         assert_eq!(wrapped.expanded_text(), payload);
+    }
+
+    #[test]
+    fn repaste_away_from_a_chip_inserts_another_and_a_long_line_shows_its_size() {
+        let payload = (1..=8)
+            .map(|index| format!("line-{index}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut input = InputBuffer::default();
+        input.insert_str("before ");
+        input.insert_paste(&payload);
+        input.home();
+        input.insert_paste(&payload);
+        assert_eq!(input.text().matches("[Pasted: 8 lines]").count(), 2);
+        assert_eq!(input.expanded_text().matches("line-1").count(), 2);
+
+        let mut sized = InputBuffer::default();
+        sized.insert_paste(&"x".repeat(600));
+        assert_eq!(sized.text(), "[Pasted: 600 bytes]");
+        assert_eq!(sized.expanded_text().len(), 600);
+        sized.clear();
+        sized.insert_paste(&"y".repeat(12_000));
+        assert_eq!(sized.text(), "[Pasted: 12 KB]");
     }
 
     #[test]
@@ -1438,7 +1506,7 @@ mod tests {
         let zh = LocaleContext::new(clat_core::client_ports::presentation::Locale::Simplified);
         input.relocalize_pasted_blocks(zh);
         input.history_next();
-        let label = pasted_chip_label(1, 8, zh);
+        let label = pasted_chip_label(8, payload.len(), zh);
         assert_eq!(input.text(), format!("{label} after"));
         assert_eq!(input.expanded_text(), format!("{payload} after"));
         assert!(input.undo());

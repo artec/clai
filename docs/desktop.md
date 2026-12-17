@@ -728,9 +728,12 @@ immediately. Vendor names and order follow the Models settings page. The panel i
 you switch tabs. Each row shows that vendor’s icon, the remaining percentage
 as a bar, and the reset countdown as a vertical mark on that bar, with the
 remaining time beside it. A provider that reports both a five-hour window and
-a seven-day window shows both. A provider that reports neither keeps its other
-percentage windows. Hy Token Plan is one of those: it is a monthly plan, and
-the measured cycle is 30 days, so its row is labeled 30 days. A balance with no time window fills the row with its bar and amount. The figures use the panel text color. Below 15% the bar, the percentage, the
+a seven-day window shows both. Kimi Coding Plan is the exception: the other
+coding plans pair the five-hour window with a weekly window, and Kimi pairs it
+with a monthly window, so that row shows five hours and 30 days. A provider
+that reports neither keeps its other percentage windows. Hy Token Plan is one
+of those, and the measured package cycle is 30 days, so its row is labeled
+30 days. A balance with no time window fills the row with its bar and amount. The figures use the panel text color. Below 15% the bar, the percentage, the
 mark and the remaining time turn amber.
 A wallet such as DeepSeek shows its balance and currency on a full or empty bar,
 without a percentage or a countdown. Query timestamps stay on the conversation

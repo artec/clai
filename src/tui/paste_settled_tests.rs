@@ -109,7 +109,7 @@ fn paste_variants_normalize_without_early_submit() {
     let mut harness = Harness::trusted("ag4-paste-long", 80, 24);
     harness.event(super::UiEvent::Terminal(Event::Paste(long)));
     assert!(
-        harness.app.input.text().starts_with("[Pasted #1 · "),
+        harness.app.input.text().starts_with("[Pasted: "),
         "120-line paste should fold into a chip: {}",
         harness.app.input.text()
     );
@@ -182,6 +182,12 @@ fn paste_draft_preview_is_bounded_and_double_click_expands_the_chip() {
         "{screen}"
     );
     assert!(!screen.contains("log detail 09"), "{screen}");
+    assert!(
+        screen.contains("paste again") && screen.contains("double-click"),
+        "{screen}"
+    );
+    assert!(screen.contains("⋮ ("), "{screen}");
+    assert!(!screen.contains("Paste preview"), "{screen}");
     let area = harness.app.input_area;
     let buffer = harness.terminal.backend().buffer();
     let (x, y) = (area.y + 1..area.bottom() - 1)
@@ -196,6 +202,20 @@ fn paste_draft_preview_is_bounded_and_double_click_expands_the_chip() {
     assert!(harness.app.input.undo());
     assert_eq!(harness.app.input.line_count(80), 1);
     assert_eq!(harness.app.input.expanded_text(), body);
+}
+
+#[test]
+fn enter_on_the_paste_chip_expands_it_and_the_hint_follows_the_cursor() {
+    let body = long_paste();
+    let mut harness = Harness::trusted("draft-paste-enter", 80, 24);
+    harness.event(super::UiEvent::Terminal(Event::Paste(body.clone())));
+    harness.key(KeyCode::Left);
+    let screen = harness.draw_projection();
+    assert!(screen.contains("double-click"), "{screen}");
+    assert!(!screen.contains("paste again"), "{screen}");
+    harness.key(KeyCode::Enter);
+    assert_eq!(harness.app.input.text(), body);
+    assert!(harness.app.conversation.is_empty());
 }
 
 #[test]

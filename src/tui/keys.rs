@@ -728,6 +728,9 @@ impl App {
     }
 
     fn handle_composer_key(&mut self, key: KeyEvent) {
+        if self.expand_paste_chip_on_enter(key) {
+            return;
+        }
         if self.handle_running_enter(key) {
             return;
         }
@@ -876,6 +879,17 @@ impl App {
             KeyCode::Char('d' | 'D') if ctrl => self.scroll_down(rows),
             _ => return false,
         }
+        true
+    }
+
+    fn expand_paste_chip_on_enter(&mut self, key: KeyEvent) -> bool {
+        if key.code != KeyCode::Enter || !key.modifiers.is_empty() {
+            return false;
+        }
+        if !self.input.expand_pasted_at_cursor() {
+            return false;
+        }
+        self.flash_message(UiMessage::new("tui.pasted_chip_expanded"));
         true
     }
 

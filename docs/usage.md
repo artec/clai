@@ -521,7 +521,7 @@ key; the external editor is `/editor`, and the workbench opens with `F6`.
 | `r` / `n` (block viewer) | toggle source text / line numbers |
 | `j` / `k`, `↑` / `↓`, `PageUp` / `PageDown`, `Home` / `End` (block viewer) | scroll one line, one page, or to the top or bottom; drag the viewer's own scrollbar. `c` copies the source text |
 | `/editor` | edit the current composer draft in `$VISUAL` / `$EDITOR`. Option+E and Command+E do not reach the program on macOS |
-| `Alt+X` | expand a folded long-paste chip (`[Pasted #N · M lines]`) at the cursor back into editable text |
+| `Alt+X` | expand a folded long-paste chip at the cursor. Enter does the same when the cursor is on the chip |
 | `/upgrade` | same exit-and-upgrade action as idle `Ctrl+U` |
 | mouse wheel | scroll the conversation (also works above an open permission or question inline dock) |
 | mouse drag | select text and copy it on release via OSC 52 and the system clipboard |
@@ -598,9 +598,13 @@ line/paragraph separators) to ordinary line breaks, so pasted paragraphs and
 blank lines stay separate rows in the draft and in the submitted message. A
 paste never submits: embedded newlines edit the draft only — press `Enter`
 yourself to send. Longer pastes (at least 8 lines or 600 characters) collapse
-into an inline `[Pasted #N · M lines]` chip so the composer stays compact.
-With the cursor at the chip, the TUI shows a short preview. Expand it in place
-with `Alt+X`, by double-clicking the chip, or by pasting the same content again.
+into an inline chip such as `[Pasted: 19 lines]`. A paste that is under 8 lines
+but at least 600 characters shows its size instead, such as `[Pasted: 12 KB]`.
+With the cursor on the chip or just after it, a preview sits above the composer
+and shows the first lines, the last lines, and how many lines are hidden. The
+bottom border says how to expand it: on the chip, press Enter or double-click;
+just after the chip, paste the same text again or double-click. `Alt+X` also
+expands the chip under the cursor.
 Chips delete atomically, support undo/redo, and expand to the original full
 text on submission or copy. Selecting part of a folded chip copies or cuts the whole
 paste. Typing inside its label inserts text after the chip. Browsing input

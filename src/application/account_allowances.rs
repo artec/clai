@@ -176,7 +176,7 @@ impl AccountAllowances {
         // 同厂商存在多条路由时，仅当全部路由均可读且产生有效值才允许缓存，避免部分失败被静默复用 10 秒。
         let all_available =
             !values.is_empty() && values.iter().all(|value| value.status == "available");
-        let windows = display_windows(&values);
+        let windows = display_windows(provider, &values);
         let item = summary(values);
         let cacheable = all_available && item.is_some();
         (
@@ -281,9 +281,12 @@ fn summary(values: impl IntoIterator<Item = ProviderAllowance>) -> Option<Allowa
     quota.map(|(_, item)| item).or(balance)
 }
 
-/// 5-hour and 7-day windows are both shown. A provider with neither keeps its
-/// other percentage windows, or its balance when it has no percentage.
-fn display_windows(values: &[ProviderAllowance]) -> Vec<AllowanceItem> {
+/// Five-hour and seven-day windows are both shown. Kimi Coding Plan is the
+/// exception: every other coding plan's long window is weekly, and Kimi's is
+/// monthly, so its 30-day meter stays beside the five-hour meter. A provider
+/// with neither keeps its other percentage windows, or its balance when it
+/// has no percentage.
+fn display_windows(provider: &str, values: &[ProviderAllowance]) -> Vec<AllowanceItem> {
     let mut paired = Vec::new();
     let mut other = Vec::new();
     let mut balance = None;
@@ -311,6 +314,11 @@ fn display_windows(values: &[ProviderAllowance]) -> Vec<AllowanceItem> {
                 balance = Some(item.clone());
             }
             _ => {}
+        }
+    }
+    if provider == "kimi" {
+        if let Some(month) = other.iter().find(|item| item.window_hours == Some(720)) {
+            remember(&mut paired, month);
         }
     }
     let mut shown = if paired.is_empty() { other } else { paired };
@@ -408,15 +416,27 @@ mod tests {
                 .collect(),
             ..Default::default()
         };
-        let both = display_windows(&[allowance(&[(5, "99"), (168, "68"), (720, "43")])]);
-        assert_eq!(
-            both.iter()
+        let hours = |provider: &str, windows: &[(u64, &str)]| {
+            display_windows(provider, &[allowance(windows)])
+                .iter()
                 .map(|item| item.window_hours)
-                .collect::<Vec<_>>(),
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            hours("glm", &[(5, "99"), (168, "68"), (720, "43")]),
             vec![Some(5), Some(168)]
         );
-        let only_month = display_windows(&[allowance(&[(720, "43")])]);
-        assert_eq!(only_month[0].window_hours, Some(720));
+        // The same 5h + 30-day pair is Kimi's real second limit. A weekly
+        // vendor with that shape keeps only the five-hour meter.
+        let kimi = display_windows("kimi", &[allowance(&[(5, "88"), (720, "41")])]);
+        assert_eq!(
+            kimi.iter()
+                .map(|item| (item.window_hours, item.value.as_str()))
+                .collect::<Vec<_>>(),
+            vec![(Some(5), "88"), (Some(720), "41")]
+        );
+        assert_eq!(hours("glm", &[(5, "88"), (720, "41")]), vec![Some(5)]);
+        assert_eq!(hours("tencent", &[(720, "43")]), vec![Some(720)]);
     }
 
     #[test]

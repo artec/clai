@@ -5062,10 +5062,23 @@
   "tui.external_editor_updated": "Draft updated from external editor",
   "tui.external_editor_unchanged": "External editor closed with no changes",
   "tui.pasted_chip_expanded": "Expanded pasted block",
-  "tui.pasted_chip_label": "[Pasted #{id} · {lines} lines]",
-  "tui.paste_preview_title": "Paste preview",
-  "tui.paste_preview_hint": "Alt+X or double-click the chip to expand",
-  "tui.paste_preview_hidden": "… {count} more lines",
+  "tui.pasted_chip_label": {
+    "one": "[Pasted: {count} line]",
+    "other": "[Pasted: {count} lines]"
+  },
+  "tui.pasted_chip_size": "[Pasted: {size}]",
+  "tui.paste_size_bytes": "{size} bytes",
+  "tui.paste_size_kb": "{size} KB",
+  "tui.paste_size_mb": "{size} MB",
+  "tui.paste_hint_again": "paste again",
+  "tui.paste_hint_enter": "Enter",
+  "tui.paste_hint_or": " or ",
+  "tui.paste_hint_double": "double-click",
+  "tui.paste_hint_expand": " to expand",
+  "tui.paste_preview_hidden": {
+    "one": "⋮ ({count} more line)",
+    "other": "⋮ ({count} more lines)"
+  },
   "tui.user_text_folded": "… {count} more lines · View full text",
   "worktree.cli_usage": "Usage: clat worktree <list | create NAME | open TARGET | remove TARGET | restore TARGET>\nCreate: --base REF --branch NAME --existing-branch --path DIR --carry --fork ID --open\nRestore: --accept-branch-tip or --at-removed-head --branch NAME\nUse --yes for non-interactive changes, --trust to authorize a project, and --json for output.\nRepeat a write with the same --operation-id UUID to recover its result.",
   "worktree.mounted": "Close the target project before removing the worktree.",

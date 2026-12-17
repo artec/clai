@@ -47,6 +47,7 @@ fn hidden_row(count: usize, width: usize, locale: LocaleContext, clickable: bool
 pub(super) struct PastePreview {
     area: Rect,
     rows: Vec<Line<'static>>,
+    on_chip: bool,
 }
 
 impl App {
@@ -65,15 +66,17 @@ impl App {
         {
             return None;
         }
-        let (content, lines) = self.input.pasted_preview()?;
+        let (content, lines, on_chip) = self.input.pasted_preview()?;
         // Retain at least six rows for the conversation on short terminals.
-        let height = area.height.saturating_sub(6).min((PREVIEW_ROWS + 3) as u16);
+        let max_height = area.height.saturating_sub(6).min((PREVIEW_ROWS + 2) as u16);
         let width = area.width.saturating_sub(4).min(94);
-        let block = preview_block(self.locale);
-        let inner_width = usize::from(block.inner(Rect::new(0, 0, width, height)).width);
-        let body = usize::from(height.saturating_sub(3));
+        if max_height < 4 || width < 24 {
+            return None;
+        }
+        let inner_width = usize::from(width.saturating_sub(2));
+        let body = usize::from(max_height.saturating_sub(2));
         let rows = draft_preview_rows(content, lines, inner_width, body, self.locale);
-        let height = (rows.len() as u16 + 3).min(height);
+        let height = (rows.len() as u16 + 2).min(max_height);
         self.conversation_area.height -= height;
         Some(PastePreview {
             area: Rect::new(
@@ -83,27 +86,22 @@ impl App {
                 height,
             ),
             rows,
+            on_chip,
         })
     }
 
     pub(super) fn paint_paste_preview(&self, frame: &mut Frame, preview: Option<PastePreview>) {
-        let Some(preview) = preview else { return };
-        let block = preview_block(self.locale);
-        let inner = block.inner(preview.area);
-        let body = Rect {
-            height: inner.height.saturating_sub(1),
-            ..inner
+        let Some(preview) = preview else {
+            return;
         };
-        let hint = Rect::new(inner.x, body.bottom(), inner.width, inner.height.min(1));
+        let block = preview_block();
+        let inner = block.inner(preview.area);
         frame.render_widget(block, preview.area);
-        frame.render_widget(Paragraph::new(preview.rows), body);
-        let hint_text = truncate_display_width(
-            self.locale.text("tui.paste_preview_hint"),
-            usize::from(hint.width),
-        );
-        frame.render_widget(
-            Line::styled(hint_text, theme::style(theme::Role::Faint)),
-            hint,
+        frame.render_widget(Paragraph::new(preview.rows), inner);
+        paint_paste_hint(
+            frame,
+            preview.area,
+            paste_hint_line(self.locale, preview.on_chip),
         );
     }
 
@@ -129,8 +127,67 @@ impl App {
     }
 }
 
-fn preview_block(locale: LocaleContext) -> Block<'static> {
-    popup_block(locale.text("tui.paste_preview_title")).padding(Padding::horizontal(1))
+fn preview_block() -> Block<'static> {
+    let palette = theme::current();
+    Block::default()
+        .borders(Borders::ALL)
+        .border_type(glyphs::border_type())
+        .border_style(Style::default().fg(palette.gray))
+        .style(
+            Style::default()
+                .bg(palette.bg_light)
+                .fg(palette.text_primary),
+        )
+}
+
+fn paste_hint_line(locale: LocaleContext, on_chip: bool) -> Line<'static> {
+    let palette = theme::current();
+    let dim = Style::default().fg(palette.gray);
+    let chord = Style::default()
+        .fg(palette.fuzzy_accent)
+        .add_modifier(ratatui::style::Modifier::BOLD);
+    let action = if on_chip {
+        "tui.paste_hint_enter"
+    } else {
+        "tui.paste_hint_again"
+    };
+    Line::from(vec![
+        Span::styled(locale.text(action), chord),
+        Span::styled(locale.text("tui.paste_hint_or"), dim),
+        Span::styled(locale.text("tui.paste_hint_double"), chord),
+        Span::styled(locale.text("tui.paste_hint_expand"), dim),
+    ])
+}
+
+/// The hint sits on the bottom border, after the corner and one dash.
+fn paint_paste_hint(frame: &mut Frame, area: Rect, hint: Line<'static>) {
+    let width = usize::from(area.width.saturating_sub(6));
+    if width < 8 || area.height == 0 {
+        return;
+    }
+    let background = theme::current().bg_light;
+    let fitted = fit_hint(hint, width, background);
+    let hint_area = Rect::new(
+        area.x + 2,
+        area.bottom() - 1,
+        area.width.saturating_sub(4),
+        1,
+    );
+    frame.render_widget(fitted, hint_area);
+}
+
+fn fit_hint(line: Line<'static>, width: usize, background: ratatui::style::Color) -> Line<'static> {
+    let mut used = 0usize;
+    let mut spans = Vec::new();
+    for span in line.spans {
+        if used >= width {
+            break;
+        }
+        let text = truncate_display_width(span.content.as_ref(), width - used);
+        used += unicode_width::UnicodeWidthStr::width(text.as_str());
+        spans.push(Span::styled(text, span.style.bg(background)));
+    }
+    Line::from(spans)
 }
 
 fn draft_preview_rows(
