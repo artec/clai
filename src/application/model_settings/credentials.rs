@@ -432,12 +432,9 @@ mod tests {
 
     #[test]
     fn saved_model_keys_can_be_revealed_and_cleared_without_riding_along() {
-        for method in ["model.credential.reveal", "model.credential.clear"] {
-            assert!(
-                crate::serve::protocol::RPC_METHODS.contains(&method),
-                "{method} missing from RPC_METHODS"
-            );
-        }
+        // RPC_METHODS 注册断言在 serve 侧（model_credential_rpcs_are_registered，
+        // quota_console_key_rpcs 同款）：application 模块文件不得引用 serve 层
+        // ——架构边界守卫按全文件 token 扫描，注释里的字面量同样计引。
         let (root, mut host, first, _) =
             crate::application::host_tests::fixture("saved-model-keys");
         let project = host.attach(first).unwrap();

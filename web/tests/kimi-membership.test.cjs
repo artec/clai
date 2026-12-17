@@ -13,6 +13,7 @@ class FakeNode {
     this.classList = { add() {} };
   }
   append(...children) { this.children.push(...children); }
+  replaceChildren(...children) { this.children = [...children]; }
   setAttribute() {}
   addEventListener(event, handler) { this.handlers[event] = handler; }
   querySelectorAll(tag) {
@@ -29,6 +30,9 @@ function harness(view, update = () => {}) {
   const calls = [];
   const scope = {
     el: (tag, css, content) => new FakeNode(tag, css, content),
+    // 产品 bundle 里 svgIcon 来自 app.js（同一函数作用域提升）；单测 VM
+    // 只载 settings-models.js，按 app.js 契约给一个返回节点的桩。
+    svgIcon: name => new FakeNode('span', '', name),
     modelField: name => name === 'presets' ? host : new FakeNode('div'),
     modelCapabilityName: name => name,
     settingsUi: key => key,
@@ -104,7 +108,10 @@ test('GLM sends the chosen entry with Apply and switches an active model immedia
   const [heading, controls] = h.card(glmPreset.vendor).children;
   const group = heading.children.find(node => node.css === 'model-vendor-entry');
   const [bigmodel, zai] = group.querySelectorAll('input');
-  const [select, key, apply] = controls.children;
+  // 凭据工作批后 controls 第二子节点是 model-key-field 包装器（input + 动作组），
+  // 行为合同不变（Apply 携带 input 的 api_key），取件按新结构入轨。
+  const [select, keyField, apply] = controls.children;
+  const key = keyField.children[0];
   assert.equal(bigmodel.checked, true);
   group.handlers.change({target: zai});
   h.scope.renderSettingsPresets(view);

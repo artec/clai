@@ -316,10 +316,10 @@ fn display_windows(provider: &str, values: &[ProviderAllowance]) -> Vec<Allowanc
             _ => {}
         }
     }
-    if provider == "kimi" {
-        if let Some(month) = other.iter().find(|item| item.window_hours == Some(720)) {
-            remember(&mut paired, month);
-        }
+    if provider == "kimi"
+        && let Some(month) = other.iter().find(|item| item.window_hours == Some(720))
+    {
+        remember(&mut paired, month);
     }
     let mut shown = if paired.is_empty() { other } else { paired };
     shown.sort_by_key(|item| item.window_hours.unwrap_or(u64::MAX));

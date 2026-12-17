@@ -906,6 +906,20 @@ fn quota_console_key_rpcs_are_registered_and_save_encrypted() {
     std::fs::remove_dir_all(project_root).ok();
 }
 
+/// 模型凭据 RPC 的注册表同步腿（注册断言归 serve：application 模块文件
+/// 不得引用 `crate::serve`，见 tests/architecture_boundaries.rs 边界守卫；
+/// 行为测试在 application::model_settings::credentials）。漏登时 HTTP
+/// `/api/` 层按注册表放行会返回 `unknown RPC method`——同 12-04 quota 案。
+#[test]
+fn model_credential_rpcs_are_registered() {
+    for method in ["model.credential.reveal", "model.credential.clear"] {
+        assert!(
+            protocol::RPC_METHODS.contains(&method),
+            "{method} missing from RPC_METHODS"
+        );
+    }
+}
+
 #[test]
 fn feishu_connection_switch_starts_and_stops_inside_the_running_host() {
     let (storage_root, project_root, project) = setup("serve-feishu-switch");
