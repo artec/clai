@@ -933,6 +933,18 @@ impl ControlStorage {
         Ok(Some(ProviderCredentials::from_json(protocol, &row.runtime)))
     }
 
+    /// 删掉某厂商记住的 API key。空的模型保存不会做这件事。
+    pub(crate) fn delete_vendor_key(&self, vendor: &str) -> Result<(), ControlError> {
+        let vendor = vendor.to_owned();
+        self.commit(
+            self.lock(),
+            |state| settings::save_credentials(&self.dir, &self.root, &state.credentials),
+            |state| {
+                state.credentials.vendors.remove(&vendor);
+            },
+        )
+    }
+
     pub(crate) fn active_profile(&self) -> Result<Option<String>, ControlError> {
         Ok(self
             .lock()

@@ -441,14 +441,14 @@
       </section>
       <details id="model-profile-editor" class="settings-card settings-form">
         <summary data-i18n="web.create_or_edit_a_custom_profile">Create or edit a custom profile</summary>
-        <p class="settings-copy" data-i18n="web.keys_are_write_only_blank_keeps_a_key_only_on_an_unchanged_route_changing_the_rout">Keys are write-only. Blank keeps a key only on an unchanged route. Changing the route resets advanced settings and credentials.</p>
+        <p class="settings-copy" data-i18n="web.keys_are_write_only_blank_keeps_a_key_only_on_an_unchanged_route_changing_the_rout">A saved key can be shown, copied, or cleared. Leaving the field blank keeps the saved key. Changing the route resets advanced settings and credentials.</p>
         <div class="model-form-grid">
           <label><span data-i18n="web.profile_name">Profile name</span><input id="model-profile-name" maxlength="128" autocomplete="off"></label>
           <label><span data-i18n="web.protocol">Protocol</span><select id="model-profile-protocol"><option value="open_ai_compatible">OpenAI Compatible</option><option value="open_ai_responses">OpenAI Responses</option></select></label>
           <label><span data-i18n="web.model_id">Model ID</span><input id="model-profile-model" maxlength="256" autocomplete="off"></label>
           <label><span data-i18n="web.endpoint">Endpoint</span><input id="model-profile-endpoint" type="url" autocomplete="off" placeholder="Provider base URL" data-i18n-placeholder="web.provider_base_url"></label>
           <label><span data-i18n="web.request_path">Request path</span><input id="model-profile-path" value="/chat/completions" autocomplete="off"></label>
-          <label><span data-i18n="web.api_key">API key</span><input id="model-profile-key" type="password" autocomplete="new-password" placeholder="Not returned by the host" data-i18n-placeholder="web.not_returned_by_the_host"></label>
+          <label><span data-i18n="web.api_key">API key</span><span class="model-key-field"><input id="model-profile-key" type="password" autocomplete="new-password" placeholder="Not returned by the host" data-i18n-placeholder="web.not_returned_by_the_host"><span id="model-profile-key-actions" class="model-key-actions" hidden></span></span></label>
         </div>
         <label><input id="model-profile-clear-key" type="checkbox"> <span data-i18n="web.clear_the_stored_api_key">Clear the stored API key</span></label>
         <p id="model-profile-key-state" role="status"></p>

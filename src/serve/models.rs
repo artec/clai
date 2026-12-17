@@ -24,6 +24,9 @@ pub(crate) fn dispatch(
     if method.starts_with("model.preset.") {
         return preset(method, params, &app);
     }
+    if method.starts_with("model.credential.") {
+        return credential(method, params, &app);
+    }
     match method {
         "model.thinking.cycle" => {
             if !params.is_empty() {
@@ -145,6 +148,49 @@ fn preset(
     }
 }
 
+fn credential(
+    method: &str,
+    params: &serde_json::Map<String, Value>,
+    app: &crate::application::TrustedProjectApplication,
+) -> Result<Value, RpcError> {
+    let profile = optional_text(params, "profile")?;
+    let vendor = optional_text(params, "vendor")?;
+    let entry = optional_text(params, "entry")?;
+    match (method, profile.as_deref(), vendor.as_deref()) {
+        ("model.credential.reveal", Some(profile), None) if entry.is_none() => {
+            Ok(json!({"api_key": app.reveal_profile_key(profile).map_err(failure)?}))
+        }
+        ("model.credential.reveal", None, Some(vendor)) => Ok(json!({
+            "api_key": app.reveal_preset_key(vendor, entry.as_deref()).map_err(failure)?
+        })),
+        ("model.credential.clear", Some(profile), None) if entry.is_none() => {
+            app.clear_profile_key(profile).map_err(failure)?;
+            Ok(json!({"cleared": true}))
+        }
+        ("model.credential.clear", None, Some(vendor)) => {
+            app.clear_preset_key(vendor, entry.as_deref())
+                .map_err(failure)?;
+            Ok(json!({"cleared": true}))
+        }
+        ("model.credential.reveal" | "model.credential.clear", _, _) => {
+            Err(RpcError::bad_request("name either a profile or a vendor"))
+        }
+        _ => Err(RpcError::bad_request("unknown model method")),
+    }
+}
+
+fn optional_text(
+    params: &serde_json::Map<String, Value>,
+    key: &str,
+) -> Result<Option<String>, RpcError> {
+    match params.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) if !value.trim().is_empty() => Ok(Some(value.clone())),
+        Some(Value::String(_)) => Ok(None),
+        _ => Err(RpcError::bad_request("credential target must be a string")),
+    }
+}
+
 fn name(params: &serde_json::Map<String, Value>) -> Result<&str, RpcError> {
     params
         .get("name")
@@ -234,5 +280,77 @@ fn activation(
             Ok(json!({"saved": true}))
         }
         _ => Err(RpcError::bad_request("invalid model activation request")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::protocol;
+    use super::super::state::ServeShared;
+    use crate::test_support::{TestBehavior, TestProviderPlugin};
+    use serde_json::json;
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn saved_model_keys_round_trip_through_credential_rpc() {
+        let (storage, project_root) = crate::test_support::roots("credential-rpc");
+        std::fs::create_dir_all(&storage).unwrap();
+        std::fs::create_dir_all(&project_root).unwrap();
+        let application =
+            crate::BootstrapApplication::open(crate::Project::new(&project_root), storage.clone())
+                .unwrap()
+                .with_permission_modes()
+                .authorize_and_mount_with_provider(Arc::new(TestProviderPlugin {
+                    behavior: TestBehavior::Success,
+                }))
+                .unwrap();
+        let preset = crate::presets::preset_by_id("k3.1-pro").unwrap();
+        let mut config = crate::ModelConfig::default();
+        preset.apply(&mut config);
+        let mut credentials = crate::ProviderCredentials::for_protocol(config.protocol);
+        credentials.set_value(0, "rpc-kimi-secret".into());
+        application.save_model_state(&config, &credentials).unwrap();
+        let app = Arc::new(Mutex::new(application));
+        let shared = Arc::new(ServeShared::new(Arc::clone(&app), "unit".into(), 0));
+        let revealed = protocol::dispatch(
+            "model.credential.reveal",
+            &json!({"vendor": "Kimi Coding Plan"}),
+            &shared,
+        )
+        .unwrap();
+        assert_eq!(revealed["api_key"], "rpc-kimi-secret");
+        let settings = protocol::dispatch("model.settings.get", &json!({}), &shared).unwrap();
+        assert!(!settings.to_string().contains("rpc-kimi-secret"));
+        protocol::dispatch(
+            "model.credential.clear",
+            &json!({"vendor": "Kimi Coding Plan"}),
+            &shared,
+        )
+        .unwrap();
+        let after = protocol::dispatch("model.settings.get", &json!({}), &shared).unwrap();
+        assert_eq!(after["current"]["credential_set"], false);
+        let missing = protocol::dispatch(
+            "model.credential.reveal",
+            &json!({"vendor": "Kimi Coding Plan"}),
+            &shared,
+        )
+        .unwrap_err();
+        assert!(!missing.message.contains("rpc-kimi-secret"));
+        {
+            let locked = app.lock().unwrap();
+            assert!(
+                locked
+                    .vendor_key(preset.protocol, preset.endpoint)
+                    .is_none()
+            );
+        }
+        drop(shared);
+        let application = Arc::try_unwrap(app)
+            .ok()
+            .expect("sole application owner")
+            .into_inner()
+            .unwrap();
+        application.close().unwrap();
+        crate::test_support::cleanup_tree(storage.parent().unwrap());
     }
 }

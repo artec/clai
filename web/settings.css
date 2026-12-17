@@ -166,8 +166,15 @@
 #settings-dialog .model-vendor-entry { display:flex; align-items:center; gap:4px 14px; flex:none; font-size:11px; color:var(--text-soft); white-space:nowrap; }
 #settings-dialog .model-vendor-entry label { display:inline-flex; align-items:center; gap:5px; cursor:pointer; }
 #settings-dialog .model-vendor-controls { display:flex; flex-wrap:wrap; gap:10px; }
-#settings-dialog .model-vendor-controls > :is(select,input) { flex:1 1 190px; width:0; }
+#settings-dialog .model-vendor-controls > :is(select,input,.model-key-field) { flex:1 1 190px; width:0; min-width:0; }
 #settings-dialog .model-vendor-controls > button { flex:none; }
+#settings-dialog .model-key-field { display:flex; align-items:center; gap:4px; min-width:0; }
+#settings-dialog .model-form-grid .model-key-field { width:100%; }
+#settings-dialog .model-key-field > input { flex:1 1 auto; width:0; min-width:0; }
+#settings-dialog .model-key-actions { display:inline-flex; align-items:center; flex:none; }
+#settings-dialog .model-key-actions[hidden] { display:none; }
+#settings-dialog .model-key-actions > .icon-button { width:28px; height:28px; min-height:28px; padding:4px; }
+#settings-dialog .model-key-actions > .icon-button svg { width:15px; height:15px; }
 #settings-dialog .model-profiles { margin:0; border:0; }
 #settings-dialog .model-profile-row strong { flex:1;min-width:0;overflow-wrap:anywhere;font-size:13px;font-weight:500; }
 #settings-dialog .model-profile-row { display:flex;align-items:center;gap:8px; margin:0; padding:14px 0; border:0; border-bottom:1px solid var(--line); border-radius:0; background:transparent; }

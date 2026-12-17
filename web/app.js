@@ -628,6 +628,8 @@ const ICON_PATHS = {
     'M8.73 15.27 15.27 8.73',
   ],
   vision: ['M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6S2.5 12 2.5 12Z', 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z'],
+  eye: ['M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6S2.5 12 2.5 12Z', 'M12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z'],
+  'eye-off': ['M3 4.5 20 19.5', 'M9.9 5.6A9.7 9.7 0 0 1 12 5.2c6 0 9.5 6.8 9.5 6.8a17 17 0 0 1-3.1 3.7', 'M6.1 7.2C3.8 8.9 2.5 12 2.5 12s3.5 6.8 9.5 6.8c1.4 0 2.7-.4 3.8-.9', 'M9.9 9.9a2.5 2.5 0 0 0 3.4 3.4'],
   // 微信、Telegram、飞书与艾聊互联单色轮廓（24x24，统一走 FILL_ICONS 填充管线，随通道主题色渲染）。
   atlink: ['M12 2C6.48 2 2 6.32 2 11.64c0 2.28.82 4.38 2.2 6.04l-.84 2.86a.78.78 0 0 0 1.03.96l2.98-1.16c1.38.62 2.94.96 4.63.96 2.1 0 4.06-.58 5.68-1.6a1.45 1.45 0 1 0-1.54-2.46A7.3 7.3 0 0 1 12 18.42c-3.96 0-7.12-3-7.12-6.78C4.88 7.86 8.04 4.88 12 4.88s7.1 2.98 7.1 6.76c0 1.82-.68 2.98-1.52 2.98-.48 0-.78-.34-.78-1.02V9.1a1.28 1.28 0 0 0-2.5-.38 4.55 4.55 0 1 0-.08 5.96c.66.96 1.66 1.66 3.02 1.66 2.74 0 4.76-2.14 4.76-4.7C22 6.32 17.52 2 12 2Zm-.18 7.28a2.32 2.32 0 1 1 0 4.64 2.32 2.32 0 0 1 0-4.64Z'],
   wechat: ['M8.691 2.188C3.891 2.188 0 5.476 0 9.53c0 2.212 1.17 4.203 3.002 5.55a.59.59 0 0 1 .213.665l-.39 1.48c-.019.07-.048.141-.048.213 0 .163.13.295.29.295a.326.326 0 0 0 .167-.054l1.903-1.114a.864.864 0 0 1 .717-.098 10.16 10.16 0 0 0 2.837.403c.276 0 .543-.027.811-.05-.857-2.578.157-4.972 1.932-6.446 1.703-1.415 3.882-1.98 5.853-1.838-.576-3.583-4.196-6.348-8.596-6.348zM5.785 5.991c.642 0 1.162.529 1.162 1.18a1.17 1.17 0 0 1-1.162 1.178A1.17 1.17 0 0 1 4.623 7.17c0-.651.52-1.18 1.162-1.18zm5.813 0c.642 0 1.162.529 1.162 1.18a1.17 1.17 0 0 1-1.162 1.178 1.17 1.17 0 0 1-1.162-1.178c0-.651.52-1.18 1.162-1.18zm5.34 2.867c-1.797-.052-3.746.512-5.28 1.786-1.72 1.428-2.687 3.72-1.78 6.22.942 2.453 3.666 4.229 6.884 4.229.826 0 1.622-.12 2.361-.336a.722.722 0 0 1 .598.082l1.584.926a.272.272 0 0 0 .14.047c.134 0 .24-.111.24-.247 0-.06-.023-.12-.038-.177l-.327-1.233a.582.582 0 0 1-.023-.156.49.49 0 0 1 .201-.398C23.024 18.48 24 16.82 24 14.98c0-3.21-2.931-5.837-6.656-6.088V8.89c-.135-.01-.27-.027-.407-.03zm-2.53 3.274c.535 0 .969.44.969.982a.976.976 0 0 1-.969.983.976.976 0 0 1-.969-.983c0-.542.434-.982.97-.982zm4.844 0c.535 0 .969.44.969.982a.976.976 0 0 1-.969.983.976.976 0 0 1-.969-.983c0-.542.434-.982.969-.982z'],
@@ -3909,7 +3911,7 @@ function selectSettingsCategory(category) {
     category = 'remote';
     dom['settings-dialog'].dispatchEvent(new CustomEvent('clat:remote-channel-link', { detail: channel }));
   }
-  if(currentSettingsCategory !== category) { pageSettingsLeave(); for(const input of dom['settings-dialog'].querySelectorAll('input[type=password]')) input.value = ''; }
+  if(currentSettingsCategory !== category) { pageSettingsLeave(); concealModelKeys(); for(const input of dom['settings-dialog'].querySelectorAll('input[type=password]')) input.value = ''; }
   settingsLayout?.capture(currentSettingsCategory);
   currentSettingsCategory = category;refreshViewContext();
   for (const panel of document.querySelectorAll('[data-settings-panel]')) {
@@ -4015,6 +4017,7 @@ if (window.__TAURI__) {
 }
 
 const modelField = (name) => document.getElementById('model-' + name);
+installProfileKeyActions();
 let modelSettingsRefresh = 0;
 let utilitySettingsRefresh = 0;
 let utilityFormGeneration = 0;
@@ -4034,6 +4037,8 @@ modelField('profile-new').addEventListener('click', () => {
   modelField('profile-protocol').value = 'open_ai_compatible';
   modelField('profile-path').value = '/chat/completions';
   modelField('profile-clear-key').checked = false;
+  resetProfileKeyField();
+  syncProfileKeyActions(false);
   CLATI18n.bind(modelField('profile-key-state'), "textContent", () => '');
   CLATI18n.bind(modelField('settings-saved'), "textContent", () => '');
   CLATI18n.bind(modelField('settings-error'), "textContent", () => '');
@@ -4202,6 +4207,8 @@ async function loadModelProfile(name) {
   }
   modelField('profile-key').value = '';
   modelField('profile-clear-key').checked = false;
+  resetProfileKeyField();
+  syncProfileKeyActions(Boolean(view.credential_set));
   CLATI18n.bind(modelField('profile-key-state'), "textContent", () => CLATI18n.msg("web.line_key_valuevalue",{value1:((view.credential_set ? CLATI18n.msg("web.key_set",{},"is set") : CLATI18n.msg("web.is_not_set", {}, "is not set"))),value2:((view.advanced_settings_present ? CLATI18n.msg("web.advanced_settings_are_retained_only_on_an_unchanged_route", {}, " · Advanced settings are retained only on an unchanged route.") : ''))},"Key {value1}{value2}"));
   modelField('profile-editor').open = true;
 }
@@ -4234,7 +4241,7 @@ modelField('profile-save').addEventListener('click', (event) => modelAction(even
 
 dom['settings-dialog'].addEventListener('clat:page-leave', () => {
   modelProfileGeneration++;
-  modelField('profile-key').value = '';
+  concealModelKeys();
 });
 
 function readUtilitySettingsForm() {

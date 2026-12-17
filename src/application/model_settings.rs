@@ -1,4 +1,5 @@
-//! Transport-neutral, secret-write-only model editing contract.
+//! Transport-neutral model editing contract. Ordinary reads stay redacted.
+//! The Models page reveals or clears one saved key through explicit methods.
 use super::*;
 use crate::presets::{
     GlmCodingEntry, MiniMaxPlanEntry, ModelPreset, VaPlanEntry, preset_accepts_endpoint,
@@ -12,6 +13,7 @@ use tuning::ModelProfileTuning;
 mod auth;
 use auth::ModelProfileAuth;
 mod body;
+mod credentials;
 mod headers;
 pub(super) mod setup;
 pub use setup::{ModelSetupOperation, ModelSetupView};
@@ -40,7 +42,19 @@ pub struct ModelSettingsView {
     /// Hy Token Plan 套餐（2026-11-28，"hy"/"common"；旧 Host 缺省 hy）。
     #[serde(default)]
     pub hy_tier: String,
+    /// Saved-key flags for the Models page. The key itself stays on reveal.
+    #[serde(default)]
+    pub preset_keys: Vec<PresetKeySlot>,
     pub utility: UtilitySettingsView,
+}
+
+/// Whether a built-in vendor slot already has a saved API key.
+#[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
+pub struct PresetKeySlot {
+    pub vendor: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<String>,
+    pub configured: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
@@ -75,7 +89,8 @@ pub struct ModelPresetView {
 }
 
 /// Deliberately not ModelConfig: headers, bodies, auth prefixes and credentials
-/// may contain secrets. Those fields never enter any transport read surface.
+/// may contain secrets. Those fields never enter this read model. A saved key
+/// is returned only by the explicit reveal call.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ModelRouteView {
     #[serde(default)]
@@ -233,26 +248,8 @@ impl TrustedProjectApplication {
             active_profile: self.active_model_profile()?,
             profiles: profiles.into_iter().map(|item| item.name).collect(),
             profile_image_input,
-            presets: crate::presets::MODEL_PRESETS
-                .iter()
-                // 订阅档位可见性（2026-11-28）：Kimi Plus 档隐藏 Pro
-                // 门槛预设、Hy 档隐藏通用套餐预设——web/desktop 从本
-                // 视图取名单，与 TUI picker/editor 同源
-                //（hidden_by_plan_tier 单一规则）。
-                .filter(|preset| {
-                    !preset_hidden_by_plan_tier(
-                        preset,
-                        self.control.kimi_tier(),
-                        self.control.hy_tier(),
-                    )
-                })
-                .map(|preset| ModelPresetView {
-                    id: preset.id.into(),
-                    name: preset.name.into(),
-                    vendor: preset.vendor.into(),
-                    image_input: preset.owned_capabilities().accepts_image_input(),
-                })
-                .collect(),
+            presets: self.visible_presets(),
+            preset_keys: credentials::preset_key_slots(self, &config, &credentials),
             // VP-2C 单选回显的单一事实源（2026-11-21 负责人报告"设置页
             // 单选显示百炼但实际记忆千问"）：当前模型是 Qwen Token Plan
             // 预设时按配置端点；否则按 "Qwen" 记忆槽 key 平台前缀
@@ -285,6 +282,25 @@ impl TrustedProjectApplication {
             hy_tier: self.control.hy_tier().as_str().to_owned(),
             utility: self.utility_settings_view_locked()?,
         })
+    }
+
+    fn visible_presets(&self) -> Vec<ModelPresetView> {
+        let kimi = self.control.kimi_tier();
+        let hy = self.control.hy_tier();
+        crate::presets::MODEL_PRESETS
+            .iter()
+            // 订阅档位可见性（2026-11-28）：Kimi Plus 档隐藏 Pro
+            // 门槛预设、Hy 档隐藏通用套餐预设——web/desktop 从本
+            // 视图取名单，与 TUI picker/editor 同源
+            //（hidden_by_plan_tier 单一规则）。
+            .filter(|preset| !preset_hidden_by_plan_tier(preset, kimi, hy))
+            .map(|preset| ModelPresetView {
+                id: preset.id.into(),
+                name: preset.name.into(),
+                vendor: preset.vendor.into(),
+                image_input: preset.owned_capabilities().accepts_image_input(),
+            })
+            .collect()
     }
 
     pub fn utility_settings_view(&self) -> Result<UtilitySettingsView, ApplicationError> {

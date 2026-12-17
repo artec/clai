@@ -205,6 +205,8 @@ pub(crate) const RPC_METHODS: &[&str] = &[
     "model.profile.save",
     "model.profile.activate",
     "model.profile.delete",
+    "model.credential.reveal",
+    "model.credential.clear",
     "model.preset.select",
     "model.preset.entry",
     "model.preset.tier",

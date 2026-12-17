@@ -4688,11 +4688,14 @@ that explicit action. Permission confirmation, unsaved form recovery and credent
 clearing continue to apply. This layout does not add new Agent capabilities.
 
 Built-in model settings show the Host catalog grouped by the same vendors as
-the TUI picker. Choose a model, optionally supply its write-only API key, then
+the TUI picker. Choose a model, optionally supply its API key, then
 Apply model to activate it across projects. A blank key retains that vendor's
-saved key. Custom profiles remain available below. Leaving Settings clears
-unsubmitted keys. The project page's alternate-tab links are browser-only; Desktop
-uses same-window project switching.
+saved key. A saved key can be shown, copied, or cleared. Clearing removes the
+remembered key and returns the active route to not configured when that key is
+the one in use. Custom profiles remain available below and offer the same
+controls when a key is saved. Leaving Settings clears unsubmitted keys. The
+project page's alternate-tab links are browser-only; Desktop uses same-window
+project switching.
 
 The status panel’s Recent tab shows the conversation title above its project on
 macOS and Windows, with how long since it last ended on the right. Less than a

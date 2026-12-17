@@ -34,6 +34,7 @@ function renderSettingsPresets(view) {
     row.active.hidden = !active;
     if (!row.edited && active) row.select.value = view.current.preset;
     row.entry?.sync(view);
+    row.keys?.sync(view);
     if (row.tier && !row.tierPending) {
       const currentTier = vendor === 'Kimi Coding Plan'
         ? (view.kimi_tier === 'pro' ? 'pro' : 'plus')
@@ -55,7 +56,7 @@ function settingsPresetEntry(choice, active, key, apply) {
     group.append(label);
     return radio;
   });
-  let current = choice.values[0], pending = null;
+  let current = choice.values[0], pending = null, notify = () => {};
   const paint = () => { for (const radio of radios) radio.checked = radio.value === (pending ?? current); };
   const disable = disabled => { for (const radio of radios) radio.disabled = disabled; };
   const clear = () => { pending = null; paint(); };
@@ -64,6 +65,7 @@ function settingsPresetEntry(choice, active, key, apply) {
     if (!radios.includes(event.target) || event.target.disabled) return;
     const requested = event.target.value;
     pending = requested;
+    notify();
     if (active.hidden) return;
     disable(true);
     void modelAction(apply, async () => {
@@ -78,6 +80,8 @@ function settingsPresetEntry(choice, active, key, apply) {
   return {
     group, disable, clear,
     get pending() { return pending; },
+    displayed() { return pending ?? current; },
+    onPending(fn) { notify = fn; },
     sync(view) {
       const value = view[choice.field];
       current = choice.values.includes(value) ? value : choice.values[0];
@@ -86,94 +90,67 @@ function settingsPresetEntry(choice, active, key, apply) {
   };
 }
 
+function settingsPlanTier(vendor, apply) {
+  const plan = vendor === 'Kimi Coding Plan'
+    ? { field: 'kimi_tier', name: 'kimi-coding-plan-tier', values: ['plus', 'pro'], method: 'model.preset.tier' }
+    : vendor === 'Hy Token Plan'
+      ? { field: 'hy_tier', name: 'hy-token-plan-tier', values: ['common', 'hy'], method: 'model.preset.hy_tier' }
+      : null;
+  if (!plan) return null;
+  const tier = el('div', 'model-vendor-entry');
+  tier.setAttribute('role', 'radiogroup');
+  CLATI18n.attribute(tier, 'aria-label', () => settingsUi(plan.field));
+  for (const value of plan.values) {
+    const label = el('label'), radio = el('input');
+    radio.type = 'radio'; radio.name = plan.name; radio.value = value; radio.checked = value === plan.values[0];
+    label.append(radio, el('span', '', () => settingsUi(plan.field + '_' + value)));
+    tier.append(label);
+  }
+  let tierPending = null;
+  tier.addEventListener('change', event => {
+    if (event.target.type !== 'radio' || tierPending) return;
+    tierPending = event.target.value;
+    for (const radio of tier.querySelectorAll('input')) radio.disabled = true;
+    apply.disabled = true;
+    void (async () => {
+      try {
+        await rpc(plan.method, { tier: tierPending });
+        await refreshWorkbench();
+      } catch (error) {
+        CLATI18n.bind(modelField('settings-error'), 'textContent', () => error.message);
+      } finally {
+        tierPending = null;
+        for (const radio of tier.querySelectorAll('input')) radio.disabled = false;
+        apply.disabled = false;
+        await refreshModelSettings();
+      }
+    })();
+  });
+  return { element: tier, get pending() { return tierPending; } };
+}
+
 function settingsPresetRow(vendor) {
   const element = el('article', 'settings-card model-vendor'), heading = el('div', 'model-vendor-heading');
   const active = el('small', '', () => settingsUi('active_model'));
   const controls = el('div', 'model-vendor-controls'), select = el('select'), key = el('input');
   const apply = el('button', 'secondary', () => settingsUi('apply_preset')); apply.type = 'button';
+  preparePresetKey(key, vendor);
+  let row;
+  const keys = mountPresetKey(vendor, key, () => row);
   heading.append(el('strong', '', vendor));
   const entryChoice = settingsPresetEntries.get(vendor);
   const entry = entryChoice ? settingsPresetEntry(entryChoice, active, key, apply) : null;
-  let tier = null, tierPending = null;
-  if (entry) {
-    heading.append(entry.group);
-    heading.classList.add('has-entry');
-  }
-  if (vendor === 'Kimi Coding Plan') {
-    tier = el('div', 'model-vendor-entry');
-    tier.setAttribute('role', 'radiogroup');
-    CLATI18n.attribute(tier, 'aria-label', () => settingsUi('kimi_tier'));
-    for (const value of ['plus', 'pro']) {
-      const label = el('label'), radio = el('input');
-      radio.type = 'radio'; radio.name = 'kimi-coding-plan-tier'; radio.value = value;
-      radio.checked = value === 'plus';
-      label.append(radio, el('span', '', () => settingsUi('kimi_tier_' + value)));
-      tier.append(label);
-    }
-    tier.addEventListener('change', event => {
-      if (event.target.type !== 'radio' || tierPending) return;
-      tierPending = event.target.value;
-      for (const radio of tier.querySelectorAll('input')) radio.disabled = true;
-      apply.disabled = true;
-      void (async () => {
-        try {
-          await rpc('model.preset.tier', { tier: tierPending });
-          await refreshWorkbench();
-        } catch (error) {
-          CLATI18n.bind(modelField('settings-error'), 'textContent', () => error.message);
-        } finally {
-          tierPending = null;
-          for (const radio of tier.querySelectorAll('input')) radio.disabled = false;
-          apply.disabled = false;
-          await refreshModelSettings();
-        }
-      })();
-    });
-    heading.append(tier);
-    heading.classList.add('has-entry');
-  }
-  if (vendor === 'Hy Token Plan') {
-    tier = el('div', 'model-vendor-entry');
-    tier.setAttribute('role', 'radiogroup');
-    CLATI18n.attribute(tier, 'aria-label', () => settingsUi('hy_tier'));
-    for (const value of ['common', 'hy']) {
-      const label = el('label'), radio = el('input');
-      radio.type = 'radio'; radio.name = 'hy-token-plan-tier'; radio.value = value;
-      radio.checked = value === 'common';
-      label.append(radio, el('span', '', () => settingsUi('hy_tier_' + value)));
-      tier.append(label);
-    }
-    tier.addEventListener('change', event => {
-      if (event.target.type !== 'radio' || tierPending) return;
-      tierPending = event.target.value;
-      for (const radio of tier.querySelectorAll('input')) radio.disabled = true;
-      apply.disabled = true;
-      void (async () => {
-        try {
-          await rpc('model.preset.hy_tier', { tier: tierPending });
-          await refreshWorkbench();
-        } catch (error) {
-          CLATI18n.bind(modelField('settings-error'), 'textContent', () => error.message);
-        } finally {
-          tierPending = null;
-          for (const radio of tier.querySelectorAll('input')) radio.disabled = false;
-          apply.disabled = false;
-          await refreshModelSettings();
-        }
-      })();
-    });
-    heading.append(tier);
-    heading.classList.add('has-entry');
-  }
+  const tier = settingsPlanTier(vendor, apply);
+  if (entry) { heading.append(entry.group); heading.classList.add('has-entry'); }
+  if (tier) { heading.append(tier.element); heading.classList.add('has-entry'); }
   heading.append(active);
   CLATI18n.attribute(select, 'aria-label', () => vendor + ' · ' + CLATI18n.msg('web.model_id'));
-  key.type = 'password'; key.autocomplete = 'new-password'; key.maxLength = 4096;
-  CLATI18n.attribute(key, 'aria-label', () => vendor + ' · ' + CLATI18n.msg('web.api_key'));
-  CLATI18n.attribute(key, 'placeholder', () => settingsUi('preset_key_hint'));
-  const row = {
-    element, active, select, entry, edited: false,
-    get tier() { return tier; }, get tierPending() { return tierPending; },
+  row = {
+    element, active, select, entry, keys, edited: false, view: null,
+    get tier() { return tier ? tier.element : null; },
+    get tierPending() { return tier ? tier.pending : null; },
   };
+  entry?.onPending(() => { if (row.view) row.keys.sync(row.view); });
   select.onchange = () => { row.edited = true; };
   apply.onclick = async () => {
     const params = { id: select.value };
@@ -187,15 +164,200 @@ function settingsPresetRow(vendor) {
         await rpc('model.preset.select', params);
         row.edited = false;
         entry?.clear();
-        if (key.value === submittedKey) key.value = '';
+        if (key.value === submittedKey) keys.conceal(true);
       });
     } finally {
       select.disabled = false;
       entry?.disable(false);
     }
   };
-  controls.append(select, key, apply); element.append(heading, controls);
+  controls.append(select, keys.field, apply); element.append(heading, controls);
   return row;
+}
+
+function preparePresetKey(input, vendor) {
+  input.type = 'password'; input.autocomplete = 'new-password'; input.maxLength = 4096;
+  CLATI18n.attribute(input, 'aria-label', () => vendor + ' · ' + CLATI18n.msg('web.api_key'));
+  CLATI18n.attribute(input, 'placeholder', () => settingsUi('preset_key_hint'));
+}
+
+function keyIconButton() {
+  const button = el('button', 'icon-button');
+  button.type = 'button';
+  return button;
+}
+
+function paintKeyActions(showButton, copyButton, clearButton, shown) {
+  showButton.replaceChildren(svgIcon(shown ? 'eye-off' : 'eye'));
+  showButton.setAttribute('aria-pressed', shown ? 'true' : 'false');
+  CLATI18n.attribute(showButton, 'aria-label', () => settingsUi(shown ? 'hide_key' : 'show_key'));
+  CLATI18n.bind(showButton, 'title', () => settingsUi(shown ? 'hide_key' : 'show_key'));
+  copyButton.replaceChildren(svgIcon('copy'));
+  CLATI18n.attribute(copyButton, 'aria-label', () => settingsUi('copy_key'));
+  CLATI18n.bind(copyButton, 'title', () => settingsUi('copy_key'));
+  clearButton.replaceChildren(svgIcon('trash'));
+  CLATI18n.attribute(clearButton, 'aria-label', () => settingsUi('clear_key'));
+  CLATI18n.bind(clearButton, 'title', () => settingsUi('clear_key'));
+}
+
+function runKeyAction(button, action) {
+  const target = document.getElementById('model-settings-error');
+  if (target) CLATI18n.bind(target, 'textContent', () => '');
+  button.disabled = true;
+  return Promise.resolve()
+    .then(action)
+    .catch((error) => { if (target) CLATI18n.bind(target, 'textContent', () => error.message); })
+    .finally(() => { button.disabled = false; });
+}
+
+function bindKeyReveal(button, input, request, state, paint) {
+  button.addEventListener('click', () => runKeyAction(button, async () => {
+    if (state.shown) { state.shown = false; input.type = 'password'; paint(); return; }
+    const body = await rpc('model.credential.reveal', request());
+    state.revealed = body.api_key || '';
+    input.value = state.revealed;
+    input.type = 'text';
+    state.shown = true;
+    paint();
+  }));
+}
+
+function bindKeyCopy(button, input, request, paint) {
+  button.addEventListener('click', () => runKeyAction(button, async () => {
+    let text = input.value;
+    if (!text) text = (await rpc('model.credential.reveal', request())).api_key || '';
+    if (!text || !navigator.clipboard?.writeText) throw CLATI18n.error(CLATI18n.msg('web.copy_failed', {}, 'Copy failed'));
+    await navigator.clipboard.writeText(text);
+    button.replaceChildren(svgIcon('check'));
+    CLATI18n.attribute(button, 'aria-label', () => CLATI18n.msg('web.copied', {}, 'Copied'));
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    paint();
+  }));
+}
+
+function bindKeyClear(button, request, label, conceal, host, afterClear) {
+  button.addEventListener('click', () => runKeyAction(button, async () => {
+    const name = label();
+    const message = CLATI18n.msg('settings_ui.clear_key_confirm', { name }, 'Clear the saved API key for {name}? This route returns to not configured.');
+    if (!await CLATDialog.confirm(message)) return;
+    await rpc('model.credential.clear', request());
+    conceal(true);
+    host.hidden = true;
+    if (afterClear) await afterClear();
+  }));
+}
+
+function mountKeyActions(input, host, request, label, afterClear) {
+  const showButton = keyIconButton(), copyButton = keyIconButton(), clearButton = keyIconButton();
+  host.append(showButton, copyButton, clearButton);
+  const state = { shown: false, revealed: '' };
+  let bound = null;
+  const paint = () => paintKeyActions(showButton, copyButton, clearButton, state.shown);
+  function conceal(force) {
+    const drop = force || input.value === state.revealed;
+    state.shown = false;
+    input.type = 'password';
+    if (drop) input.value = '';
+    state.revealed = '';
+    paint();
+  }
+  bindKeyReveal(showButton, input, request, state, paint);
+  bindKeyCopy(copyButton, input, request, paint);
+  bindKeyClear(clearButton, request, label, conceal, host, afterClear);
+  paint();
+  return {
+    conceal,
+    secret() { return state.revealed; },
+    ifBlank() {
+      if (input.value) return;
+      state.shown = false;
+      input.type = 'password';
+      state.revealed = '';
+      paint();
+    },
+    noteSlot(id) {
+      if (bound !== null && bound !== id && input.value && input.value === state.revealed) conceal(true);
+      else if (bound !== null && bound !== id) { state.shown = false; input.type = 'password'; state.revealed = ''; paint(); }
+      bound = id;
+    },
+    syncConfigured(configured) {
+      if (!configured) conceal(false);
+      host.hidden = !configured;
+    },
+  };
+}
+
+function presetKeySlots(vendor, row) {
+  return (row?.view?.preset_keys || []).filter((slot) => slot.vendor === vendor);
+}
+
+function mountPresetKey(vendor, input, rowOf) {
+  const host = el('span', 'model-key-actions');
+  host.hidden = true;
+  const field = el('div', 'model-key-field');
+  field.append(input, host);
+  const request = () => {
+    const row = rowOf();
+    const split = presetKeySlots(vendor, row).some((slot) => slot.entry);
+    return split ? { vendor, entry: row?.entry?.displayed() } : { vendor };
+  };
+  const label = () => {
+    const row = rowOf();
+    const entry = row?.entry?.displayed();
+    const choice = settingsPresetEntries.get(vendor);
+    if (!entry || !presetKeySlots(vendor, row).some((slot) => slot.entry) || !choice) return vendor;
+    return vendor + ' · ' + settingsUi(choice.field + '_' + entry);
+  };
+  const actions = mountKeyActions(input, host, request, label, async () => {
+    await refreshModelSettings();
+    await refreshWorkbench();
+  });
+  return {
+    field,
+    conceal: actions.conceal,
+    sync(view) {
+      const row = rowOf();
+      if (row) row.view = view;
+      const slots = (view.preset_keys || []).filter((slot) => slot.vendor === vendor);
+      const split = slots.some((slot) => slot.entry);
+      const entry = split ? (row?.entry?.displayed() || '') : '';
+      actions.noteSlot(vendor + '\n' + entry);
+      actions.ifBlank();
+      actions.syncConfigured(slots.some((slot) => slot.configured && (!split || slot.entry === entry)));
+    },
+  };
+}
+
+let profileKeyControls = null;
+
+function installProfileKeyActions() {
+  const input = document.getElementById('model-profile-key');
+  const host = document.getElementById('model-profile-key-actions');
+  if (!input || !host || profileKeyControls) return;
+  profileKeyControls = mountKeyActions(input, host, () => ({
+    profile: document.getElementById('model-profile-name').value.trim(),
+  }), () => document.getElementById('model-profile-name').value.trim() || CLATI18n.msg('web.profile_name', {}, 'Profile'), async () => {
+    const name = document.getElementById('model-profile-name').value.trim();
+    await refreshModelSettings();
+    await refreshWorkbench();
+    if (name) await loadModelProfile(name);
+  });
+  document.getElementById('model-profile-name').addEventListener('input', () => {
+    if (input.value && input.value === profileKeyControls.secret()) profileKeyControls.conceal(true);
+  });
+}
+
+function syncProfileKeyActions(configured) {
+  profileKeyControls?.syncConfigured(Boolean(configured));
+}
+
+function resetProfileKeyField() {
+  profileKeyControls?.conceal(true);
+}
+
+function concealModelKeys() {
+  profileKeyControls?.conceal(true);
+  for (const row of settingsPresetRows.values()) row.keys?.conceal(true);
 }
 
 function thinkingLevelLabel(level) {

@@ -355,13 +355,18 @@ vendor · model name, using the same vendor label each round's model-request
 trace shows; a route that does not match a built-in preset shows the model
 name alone.
 
-API keys are write-only. Read responses expose only whether a key is set, never
-its value, extra headers, extra request bodies, or authentication prefixes.
-Leaving the preset key blank uses the remembered key for that vendor. In a
-custom profile, a blank key preserves the old key only if the full route is
-unchanged. Changing protocol, model, endpoint, or request path starts with clean
-credentials and advanced settings; use the clear-key checkbox to remove a key
-explicitly. Saving a profile does not activate it: choose **Use** afterwards.
+Ordinary reads expose only whether a key is set, never its value, extra
+headers, extra request bodies, or authentication prefixes. On this page a saved
+key can be shown, copied, or cleared. Showing or copying reads that one key.
+Clearing a vendor key removes the remembered slot and, when that preset is the
+active route, returns the route to not configured. Clearing a profile key
+removes that profile's key and, when the profile is active, the live route as
+well. Leaving a preset field blank still keeps the remembered key. In a custom
+profile, a blank key preserves the old key only if the full route is unchanged.
+Changing protocol, model, endpoint, or request path starts with clean
+credentials and advanced settings. The clear-key checkbox still removes a key
+when the profile is saved. Saving a profile does not activate it: choose
+**Use** afterwards.
 
 Choose **New profile** to clear the editor and start a separate profile without
 changing any saved profile. Delayed profile reads cannot replace newer form
@@ -373,11 +378,12 @@ updating its active pointer are a single settings-file commit. A vision probe
 that finishes after model settings changed cannot replace the newer settings.
 
 The additive host methods are `model.settings.get`, `model.profile.get`,
-`model.profile.save`, `model.profile.activate`, `model.profile.delete`, and
+`model.profile.save`, `model.profile.activate`, `model.profile.delete`,
+`model.credential.reveal`, `model.credential.clear`, and
 `model.preset.select`, plus `model.preset.entry` (GLM/Qwen entry),
 `model.preset.tier` (Kimi tier), `model.overrides.set`, `model.thinking.cycle`
 and `model.utility.get` /
-`model.utility.set`; the secret-free notification is `models`.
+`model.utility.set`. The `models` notification stays secret-free.
 
 ## Attached terminal support
 

@@ -115,8 +115,9 @@ Native Web access is owned by `web_tools::WebService`. Tools prepare a
 configuration snapshot before ordinary Network permission review, then use
 the existing HTTP/DNS authority for public-address validation, connection pins
 and bounded decoding. Credentials remain in control storage; model selection
-does not select the Web backend. Frontends use the same secret-write-only
-configuration ports. See [Pages and search](web.md).
+does not select the Web backend. Frontends use the same configuration ports.
+Ordinary model reads stay redacted; revealing or clearing a saved key is an
+explicit Models-page call. See [Pages and search](web.md).
 
 CLAT uses a Rust-native plugin kernel for compile-time components. Explicit
 catalogs choose and order built-in plugins; there is no dynamic Rust library or
