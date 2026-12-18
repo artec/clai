@@ -1,12 +1,15 @@
-//! VA Coding Plan（火山方舟 Coding Plan）预设（2026-12-03 负责人令；
+//! VA Token Plan（火山方舟订阅）预设（2026-12-03 负责人令接入；
 //! 同日二次令裁名单：去掉 deepseek-v4.1-flash-economy 与
 //! deepseek-v4-flash，十预设收窄为八）。
 //!
 //! 接入口径（官方套餐概览 docs.volcengine.com/docs/ark/
 //! coding-plan-personal-plan-overview，2026-12-03 核验；模型动态
 //! feature-release 同日核验至 2026-11-25 条目）：
-//! - **厂商名 `VA Coding Plan`**（负责人令：Volcengine Ark Coding
-//!   Plan 简写）；预设 id 加 `va-` 前缀（hy-/OC- 先例）——网关模型 id
+//! - **厂商名 `VA Token Plan`**（2026-12-18 负责人令改名，原名
+//!   「VA Coding Plan」——厂商名只是文案：实为 **VA 订阅**，入口
+//!   1=Coding Plan、2=Agent Plan，旧名易被误读成整个厂商即 Coding
+//!   Plan；Volcengine Ark 简写 VA 沿用）；预设 id 加 `va-` 前缀
+//!   （hy-/OC- 先例）——网关模型 id
 //!   与直连/百炼/Hy 预设撞名（`glm-5.3`、`deepseek-v4-pro` 等），
 //!   前缀让 `preset_by_id` 各方可达、持久化引用互不串道；
 //!   **MiniMax 条目（2026-12-09 负责人令）**：`minimax-m4` 上架
@@ -124,7 +127,7 @@ const fn va_coding_preset(
         capabilities,
         name,
         description,
-        vendor: "VA Coding Plan",
+        vendor: "VA Token Plan",
         protocol: ModelProtocol::OpenAiCompatible,
         model,
         endpoint: "https://ark.cn-beijing.volces.com/api/coding/v3",
@@ -158,7 +161,7 @@ pub(super) const VA_DOUBAO_SEED_21_PRO: ModelPreset = va_coding_preset(
     Some("va-doubao-seed-2.1-lite"),
     OFFICIAL_VISION_CAPS,
     "Doubao Seed 2.1 Pro",
-    "ByteDance flagship agent model via VA Coding Plan (reads images)",
+    "ByteDance flagship agent model via VA Token Plan (reads images)",
     "doubao-seed-2.1-pro",
     1_048_576,
     262_144,
@@ -173,7 +176,7 @@ pub(super) const VA_DOUBAO_SEED_21_LITE: ModelPreset = va_coding_preset(
     None,
     OFFICIAL_VISION_CAPS,
     "Doubao Seed 2.1 Lite",
-    "ByteDance light coding tier via VA Coding Plan (reads images)",
+    "ByteDance light coding tier via VA Token Plan (reads images)",
     "doubao-seed-2.1-lite",
     1_048_576,
     262_144,
@@ -188,7 +191,7 @@ pub(super) const VA_GLM_53: ModelPreset = va_coding_preset(
     Some("va-doubao-seed-2.1-lite"),
     TEXT_CAPS,
     "GLM 5.3",
-    "Zhipu coding model via VA Coding Plan",
+    "Zhipu coding model via VA Token Plan",
     "glm-5.3",
     1_048_576,
     131_072,
@@ -203,7 +206,7 @@ pub(super) const VA_GLM_53_FLASH: ModelPreset = va_coding_preset(
     Some("va-doubao-seed-2.1-lite"),
     OFFICIAL_VISION_CAPS,
     "GLM 5.3 Flash",
-    "Zhipu multimodal vision model via VA Coding Plan (reads images)",
+    "Zhipu multimodal vision model via VA Token Plan (reads images)",
     "glm-5.3-flash",
     1_048_576,
     131_072,
@@ -218,7 +221,7 @@ pub(super) const VA_DEEPSEEK_V41_FLASH: ModelPreset = va_coding_preset(
     Some("va-doubao-seed-2.1-lite"),
     OFFICIAL_VISION_CAPS,
     "DeepSeek V4.1 Flash",
-    "DeepSeek multimodal flash via VA Coding Plan (reads images)",
+    "DeepSeek multimodal flash via VA Token Plan (reads images)",
     "deepseek-v4.1-flash",
     1_048_576,
     393_216,
@@ -233,7 +236,7 @@ pub(super) const VA_DEEPSEEK_V4_PRO: ModelPreset = va_coding_preset(
     Some("va-doubao-seed-2.1-lite"),
     TEXT_CAPS,
     "DeepSeek V4.0 Pro",
-    "DeepSeek V4 Pro flagship via VA Coding Plan",
+    "DeepSeek V4 Pro flagship via VA Token Plan",
     "deepseek-v4-pro",
     1_048_576,
     393_216,
@@ -252,7 +255,7 @@ pub(super) const VA_KIMI_K31_PRO: ModelPreset = va_coding_preset(
     Some("va-doubao-seed-2.1-lite"),
     OFFICIAL_VISION_CAPS,
     "Kimi K3.1 Pro",
-    "Moonshot flagship via VA Coding Plan (reads images)",
+    "Moonshot flagship via VA Token Plan (reads images)",
     "kimi-k3.1-pro",
     1_048_576,
     131_072,
@@ -267,7 +270,7 @@ pub(super) const VA_KIMI_K28_PREVIEW: ModelPreset = va_coding_preset(
     Some("va-doubao-seed-2.1-lite"),
     OFFICIAL_VISION_CAPS,
     "Kimi K2.8 Preview",
-    "Non-thinking Kimi coding tier via VA Coding Plan (reads images)",
+    "Non-thinking Kimi coding tier via VA Token Plan (reads images)",
     "kimi-k2.8-preview",
     1_048_576,
     131_072,

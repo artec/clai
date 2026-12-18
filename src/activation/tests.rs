@@ -110,7 +110,7 @@ fn five_hour_vendors_automatically_resolve_cheapest_flash_models() {
     assert!(vendor_has_five_hour_limit("OpenCode Go"));
     assert!(vendor_has_five_hour_limit("MiniMax M Plan"));
     // 2026-12-04 负责人令接入授权中心（AK/SK 读管控面 GetCodingPlanUsage）。
-    assert!(vendor_has_five_hour_limit("VA Coding Plan"));
+    assert!(vendor_has_five_hour_limit("VA Token Plan"));
 
     assert_eq!(
         cheapest_vendor_preset("GLM Coding Plan").map(|p| p.model),
@@ -129,7 +129,7 @@ fn five_hour_vendors_automatically_resolve_cheapest_flash_models() {
         Some("MiniMax-M3.1-Flash")
     );
     assert_eq!(
-        cheapest_vendor_preset("VA Coding Plan").map(|p| p.model),
+        cheapest_vendor_preset("VA Token Plan").map(|p| p.model),
         Some("doubao-seed-2.1-lite")
     );
 

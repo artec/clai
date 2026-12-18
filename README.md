@@ -103,7 +103,7 @@ The optional ATLink remote sync natively embeds the open ATLink v0 reverse-dial 
   continuation; and depth-1 explorer/reviewer delegation confined to three
   project-relative read tools, available by default in trusted projects.
 - **Models** — built-in DeepSeek, GLM, Qwen, Kimi, Tencent Hy, OpenCode Go,
-  Volcengine Ark (VA) Coding Plan and MiniMax M Plan
+  Volcengine Ark (VA) Token Plan and MiniMax M Plan
   presets; named custom
   profiles; OpenAI Responses and OpenAI-compatible protocols; reasoning,
   usage, cache, context, and quota telemetry. Vision-capable routes use

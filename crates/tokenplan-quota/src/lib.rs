@@ -100,7 +100,7 @@ pub use tencent::{
     TokenHubClient, beijing_time_to_epoch_ms,
 };
 pub use transport::{HttpRequest, HttpResponse, HttpTransport, Method, UreqTransport};
-pub use volcengine::{VolcArkClient, VolcCredential, VolcUsageWindow};
+pub use volcengine::{PlanUsage, VolcArkClient, VolcCredential, VolcUsageWindow};
 
 #[cfg(test)]
 mod tests {

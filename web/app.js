@@ -4055,8 +4055,10 @@ async function refreshModelSettings() {
     CLATI18n.bind(modelField('current'), "textContent", () => CLATI18n.msg("web.line_value_key_value",{value1:((view.current.model || CLATI18n.msg("web.no_model_selected", {}, "No model selected"))),value2:((view.current.credential_set ? CLATI18n.msg('pages.configured') : CLATI18n.msg("web.not_set", {}, "not set")))},"{value1} · key {value2}"));
     renderModelPicker(view);
     renderSettingsPresets(view);
+    const savedProfiles = view.profiles || [];
     modelField('profiles').replaceChildren();
-    for (const name of view.profiles) renderModelProfile(name, name === view.active_profile, view.profile_image_input?.[name]);
+    for (const name of savedProfiles) renderModelProfile(name, name === view.active_profile, view.profile_image_input?.[name]);
+    document.getElementById('model-saved-profiles').hidden = savedProfiles.length === 0;
     // 表单代次围栏（与 profile 编辑器同款）：正在实时保存或用户刚修改过的表单
     // 不被迟到的后台读取重绘——策态（#suggest 门）仍随最新数据更新。
     if (utilityFormGenerationAtIssue === utilityFormGeneration && !utilitySaveInFlight && !utilitySaveQueued) {
@@ -4178,13 +4180,14 @@ function renderUtilitySettings(settings) {
   document.getElementById('utility-followups-enabled').checked = settings.automatic_followups !== false;
 }
 
-function setProfileEditorOpen(open) {
+function setProfileEditorOpen(open, editing = false) {
   const editor = modelField('profile-editor');
   if (!editor) return;
   editor.hidden = !open;
   modelField('profile-new').hidden = open;
-  modelField('profile-save').hidden = !open;
-  modelField('profile-cancel').hidden = !open;
+  const heading = document.getElementById('model-profile-heading');
+  if (heading) CLATI18n.bind(heading, 'textContent', () => CLATI18n.msg(editing ? 'web.edit_short' : 'web.new_profile', {}, editing ? 'Edit' : 'New profile'));
+  if (open) editor.closest('.settings-group-block')?.scrollIntoView({ block: 'nearest' });
 }
 
 function renderModelProfile(name, active, imageInput) {
@@ -4219,7 +4222,7 @@ async function loadModelProfile(name) {
   resetProfileKeyField();
   syncProfileKeyActions(Boolean(view.credential_set));
   CLATI18n.bind(modelField('profile-key-state'), "textContent", () => CLATI18n.msg("web.line_key_valuevalue",{value1:((view.credential_set ? CLATI18n.msg("web.key_set",{},"is set") : CLATI18n.msg("web.is_not_set", {}, "is not set"))),value2:((view.advanced_settings_present ? CLATI18n.msg("web.advanced_settings_are_retained_only_on_an_unchanged_route", {}, " · Advanced settings are retained only on an unchanged route.") : ''))},"Key {value1}{value2}"));
-  setProfileEditorOpen(true);
+  setProfileEditorOpen(true, true);
 }
 
 async function modelAction(button, action) {
@@ -4254,6 +4257,7 @@ modelField('profile-cancel').addEventListener('click', () => {
   setProfileEditorOpen(false);
   CLATI18n.bind(modelField('settings-saved'), "textContent", () => '');
   CLATI18n.bind(modelField('settings-error'), "textContent", () => '');
+  modelField('profile-new').focus();
 });
 
 dom['settings-dialog'].addEventListener('clat:page-leave', () => {
@@ -4336,7 +4340,7 @@ function renderWorkspaceDirectory(projects){
     const more=context.organization.menuButton(workspace);context.organization.bind(row,workspace,more);
     row.dataset.projectId = workspace.project_id || '';
     row.dataset.pinned = workspace.pinned ? 'true' : 'false';
-    row.append(svgIcon('folder'),copy,open);if(!window.__TAURI__)row.append(link);row.append(more);list.append(row);
+    row.append(svgIcon('folder'),copy,more,open);if(!window.__TAURI__)row.append(link);list.append(row);
   }
   if (!list.dataset.reorder) {
     list.dataset.reorder = '1';

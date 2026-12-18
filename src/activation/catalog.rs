@@ -259,7 +259,7 @@ fn quota_console_provider(endpoint: &str) -> Option<&'static str> {
     {
         Some("tencent")
     } else if lower.contains("volces.com/api/coding") {
-        // VA Coding Plan 数据面端点；额度读数在火山管控面（账号 AK/SK）。
+        // VA Token Plan 数据面端点；额度读数在火山管控面（账号 AK/SK）。
         Some("volcengine")
     } else if lower.contains("volces.com/api/plan") {
         // VA Agent Plan 数据面端点（2026-12-05）；额度走 GetAFPUsage，

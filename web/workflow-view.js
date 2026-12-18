@@ -118,7 +118,7 @@ function renderWorkflowGoalFeedback(view,goal){
 const goalAllowanceVendor = {
   deepseek:'DeepSeek', glm:'GLM Coding Plan', kimi:'Kimi Coding Plan',
   minimax:'MiniMax M Plan', opencode:'OpenCode Go', qianwen:'Qwen Token Plan', bailian:'Alibaba Cloud', tencent:'Tencent TokenHub',
-  volcengine:'VA Coding Plan', 'volcengine-agent':'VA Agent Plan',
+  volcengine:'VA Token Plan (Coding)', 'volcengine-agent':'VA Token Plan (Agent)',
 };
 function handoffModelProvider(model) {
   return model.entry === 'zai' ? 'Z.ai' : model.entry === 'bigmodel' ? 'BigModel' : goalAllowanceVendor[model.provider];

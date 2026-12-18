@@ -51,6 +51,17 @@ impl App {
             );
             return rows;
         }
+        // 无有效订阅是套餐生命周期应答（Host 状态 "reclaimed"）：
+        // 诚实显示「该套餐暂无有效订阅」，绝不落回「暂时无法读取
+        // 额度」的读失败措辞——读得出来，答案是套餐不在。
+        if value["status"] == "reclaimed" {
+            rows.extend(
+                wrap_text(self.locale.text("rail.plan_reclaimed"), width)
+                    .into_iter()
+                    .map(|line| Line::styled(line, theme::style(theme::Role::Dim))),
+            );
+            return rows;
+        }
         let now_ms = jiff::Timestamp::now().as_millisecond();
         if !append_allowance_body(&mut rows, value, width, now_ms, self.locale) {
             return rows;

@@ -39,7 +39,7 @@ impl AccountAllowance {
 
 fn vendor_provider(provider: &str) -> &str {
     // The Models page groups both Qwen entry points under Qwen Token Plan
-    // and both VA plan entries under VA Coding Plan.
+    // and both VA plan entries under VA Token Plan.
     match provider {
         "qianwen" => "bailian",
         "volcengine-agent" => "volcengine",
@@ -478,7 +478,7 @@ mod tests {
         }
         assert_eq!(rows.map(|(_, name)| name).as_slice(), expected.as_slice());
         assert_eq!(vendor("qianwen"), vendor("bailian"));
-        // VA Agent Plan 读数（volcengine-agent）同归 VA Coding Plan 行
+        // VA Agent Plan 读数（volcengine-agent）同归 VA Token Plan 行
         //（2026-12-05 双入口；同一厂商一行，tray 不丢该读数）。
         assert_eq!(vendor("volcengine-agent"), vendor("volcengine"));
     }

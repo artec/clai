@@ -93,7 +93,7 @@ Windows 当前通过 GitHub 面向开发者和进阶用户分发；安装包尚�
 - **Agent 智能**——不允许模型写入的显式 project/user 本地记忆；
   每会话一个带 CAS 的持久 goal 及仅由用户显式开启的持续续跑；可信项目默认
   可用的只读探索与审查委派，深度为 1，子 Agent 只拥有三个项目相对只读工具。
-- **模型**——DeepSeek、GLM、Qwen、Kimi、腾讯混元、OpenCode Go、火山方舟（VA Coding Plan）、MiniMax M Plan 内置预设，命名自定义档案，
+- **模型**——DeepSeek、GLM、Qwen、Kimi、腾讯混元、OpenCode Go、火山方舟（VA Token Plan）、MiniMax M Plan 内置预设，命名自定义档案，
   OpenAI Responses 与 OpenAI 兼容协议，思考/用量/缓存/上下文/配额遥测；
   具备视觉输入能力的路由支持结构化 TUI 图片草稿、多路径选择、显式剪贴板
   导入、纯图片消息与运行中图片插话。

@@ -554,7 +554,7 @@ fn cycling_preset_applies_official_deepseek_parameters() {
     // 端点级钉值：plan/v3 上零思考参数（TC-0，hy4 先例）。
     assert_eq!(config.endpoint, "https://tokenhub.tencentmaas.com/plan/v3");
     assert_eq!(config.extra_body, serde_json::json!({}));
-    // VA Coding Plan（2026-12-03，presets/va_plan.rs；同日二次令裁掉
+    // VA Token Plan（2026-12-03，presets/va_plan.rs；同日二次令裁掉
     // economy 与 v4-flash 后八条）：2026-12-07 负责人排位令升至
     // OpenCode Go 前，腾讯预设之后接连排布。
     for expected in [
@@ -673,7 +673,7 @@ fn picker_key(code: KeyCode) -> KeyEvent {
 #[test]
 fn picker_lists_vendors_then_models_in_two_levels() {
     let mut picker = new_picker();
-    // 一级：八个厂商 + Custom（2026-12-03 VA Coding Plan 与 MiniMax
+    // 一级：八个厂商 + Custom（2026-12-03 VA Token Plan 与 MiniMax
     // M Plan 相继接入）= 9 行。
     assert_eq!(picker.row_count(), 9);
 
@@ -705,7 +705,7 @@ fn picker_esc_backtracks_one_level_then_cancels() {
         picker.handle_key(picker_key(KeyCode::Esc)),
         PickerAction::Continue
     ));
-    // 2026-12-03：VA Coding Plan + MiniMax M Plan 接入后一级 = 八厂商
+    // 2026-12-03：VA Token Plan + MiniMax M Plan 接入后一级 = 八厂商
     // + Custom = 9 行。
     assert_eq!(picker.row_count(), 9);
     // 一级 Esc 关闭。

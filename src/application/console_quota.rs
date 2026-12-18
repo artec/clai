@@ -109,7 +109,7 @@ pub(super) fn console_provider(endpoint: &str) -> Option<&'static str> {
         // 百炼 Token Plan 入口（ap-southeast-1 与 cn-beijing 变体同判）。
         Some("bailian")
     } else if endpoint.contains("volces.com/api/coding") {
-        // VA Coding Plan 数据面端点（ark.<region>.volces.com/api/coding）；
+        // VA Token Plan 数据面端点（ark.<region>.volces.com/api/coding）；
         // 额度读数在火山管控面（账号 AK/SK，V4 签名）。
         Some("volcengine")
     } else if endpoint.contains("volces.com/api/plan") {
@@ -302,7 +302,9 @@ fn authorization_view(
     let (allowance, refreshing) = if row.is_some() {
         // 火山卡读数跟随活动入口（2026-12-05 负责人令：选择哪个显示
         // 哪个，与边栏同源）——活动端点在 Agent 入口时读
-        // volcengine-agent（GetAFPUsage），否则 Coding（GetCodingPlanUsage）。
+        // volcengine-agent（GetAFPUsage），否则 Coding（GetCodingPlanUsage）；
+        // 活动模型不在火山上时跟随用户配置的 VA 入口（2026-12-18
+        // 补充裁定，见 `volcengine_card_provider`）。
         let reader = if provider == "volcengine" {
             volcengine_card_provider(app)
         } else {
@@ -321,15 +323,27 @@ fn authorization_view(
     }))
 }
 
-/// 火山授权卡的读数 provider：活动模型端点在火山双入口上时跟随其
-/// 套餐（coding→volcengine / agent→volcengine-agent）；其余情况回落
-/// Coding 读数（与 `console_allowance` 的边栏判据同源）。
+/// 火山授权卡的读数 provider（2026-12-05 负责人令 + 2026-12-18 补充
+/// 裁定）：活动模型端点在火山双入口上时跟随其套餐（coding→
+/// volcengine / agent→volcengine-agent，与 `console_allowance` 的
+/// 边栏判据同源）；活动模型在别的厂商上时跟随**用户配置的 VA 入口**
+/// （`vaEntry`）——授权卡显示用户实际在用的套餐，与千问/腾讯卡同律
+/// （不选该厂商也照常显示自己的套餐读数）。旧「恒回落 Coding」行为
+/// 会把从未订阅过 Coding Plan 的 Agent-only 用户导向一个不存在的
+/// 套餐读数。
 fn volcengine_card_provider(app: &TrustedProjectApplication) -> &'static str {
-    app.model_state()
+    if let Some(active) = app
+        .model_state()
         .ok()
         .and_then(|(config, _)| console_provider(&config.endpoint))
-        .filter(|active| matches!(*active, "volcengine" | "volcengine-agent"))
-        .unwrap_or("volcengine")
+        && matches!(active, "volcengine" | "volcengine-agent")
+    {
+        return active;
+    }
+    match app.control.va_entry() {
+        crate::presets::VaPlanEntry::Agent => "volcengine-agent",
+        crate::presets::VaPlanEntry::Coding => "volcengine",
+    }
 }
 
 fn remove_credential(
@@ -655,11 +669,7 @@ fn volcengine_allowance(control: &ControlStorage) -> ProviderAllowance {
     };
     let transport = UreqTransport::new(FETCH_TIMEOUT);
     let client = VolcArkClient::new(&transport, credential);
-    match client.coding_plan_usage() {
-        Ok(windows) if !windows.is_empty() => remaining_allowance(windows),
-        Ok(_) => ProviderAllowance::state("failed"),
-        Err(_) => ProviderAllowance::state("failed"),
-    }
+    volc_usage_allowance(client.coding_plan_usage())
 }
 
 /// 火山方舟 Agent Plan 额度（2026-12-05）：`GetAFPUsage` 报 AFP 燃料值
@@ -671,9 +681,21 @@ fn volcengine_agent_allowance(control: &ControlStorage) -> ProviderAllowance {
     };
     let transport = UreqTransport::new(FETCH_TIMEOUT);
     let client = VolcArkClient::new(&transport, credential);
-    match client.afp_usage() {
-        Ok(windows) if !windows.is_empty() => remaining_allowance(windows),
-        Ok(_) => ProviderAllowance::state("failed"),
+    volc_usage_allowance(client.afp_usage())
+}
+
+/// 火山两套餐共用：一次读数 → 展示状态。「无有效订阅」是套餐生命
+/// 周期应答（2026-12-18 活体：未订阅或已回收的套餐，
+/// `GetCodingPlanUsage`/`GetAFPUsage` 只回 `Status:"Reclaimed"`、不
+/// 带任何用量行；对该应答无法区分从未订阅与已被回收）——诚实映射为
+/// 独立的 `reclaimed` 状态，授权卡显示「该套餐暂无有效订阅」而不是
+/// 误导性的「暂时无法读取额度」（读得出来，答案是套餐不在）。
+fn volc_usage_allowance(
+    usage: Result<tokenplan_quota::PlanUsage, tokenplan_quota::QuotaError>,
+) -> ProviderAllowance {
+    match usage {
+        Ok(tokenplan_quota::PlanUsage::Windows(windows)) => remaining_allowance(windows),
+        Ok(tokenplan_quota::PlanUsage::Reclaimed) => ProviderAllowance::state("reclaimed"),
         Err(_) => ProviderAllowance::state("failed"),
     }
 }
@@ -725,6 +747,9 @@ fn needs_auth(provider: &str) -> ProviderAllowance {
 fn cache_ttl(value: &ProviderAllowance) -> Duration {
     match value.status.as_str() {
         "available" => AVAILABLE_TTL,
+        // 无有效订阅是稳定应答：同 60s 档（订阅后一分钟内自然翻新），
+        // 绝不每次读都打真网。
+        "reclaimed" => AVAILABLE_TTL,
         "failed" => FAILED_TTL,
         // needs_auth 无网络（纯存储读）；2s 只为挡线程风暴。
         "needs_auth" => Duration::from_secs(2),
@@ -919,11 +944,15 @@ mod tests {
         assert!(unseal("AAAA").is_err());
     }
 
-    /// 火山授权卡读数跟随活动入口（2026-12-05 负责人令：不并排、
-    /// 选择哪个显示哪个）——判别锚：删掉跟随判据（卡恒读 Coding）后，
-    /// Agent 入口活动时此测试红。预置缓存离线取证，不打真网。
+    /// 火山授权卡读数来源（2026-12-05 负责人令 + 2026-12-18 补充裁定）：
+    /// 活动模型在火山入口上 → 跟随活动入口（不并排、选择哪个显示哪个）；
+    /// 活动模型在别的厂商 → 跟随用户配置的 VA 入口（`vaEntry`，授权卡
+    /// 显示「用户实际在用的套餐」——与千问/腾讯卡同律：不选该厂商也照常
+    /// 显示自己的套餐读数；Agent-only 用户不再被迫看 Coding Plan——
+    /// 那可能是ta从未订阅过的套餐）。判别锚：删掉 vaEntry 回落（回退
+    /// 恒读 Coding）后，Agent 配置腿红。预置缓存离线取证，不打真网。
     #[test]
-    fn volcengine_authorization_card_follows_the_active_entry() {
+    fn volcengine_authorization_card_follows_active_then_configured_entry() {
         use crate::application::tests::mount;
         use crate::test_support::{TestBehavior, roots};
 
@@ -974,6 +1003,7 @@ mod tests {
                 .unwrap()["allowance"]
                 .clone()
         };
+        let card_percent = || card_allowance()["items"][0]["value"].clone();
         // 活动模型在 Agent 入口 → 卡读 Agent 套餐（25%）。
         app.select_model_preset(
             "va-doubao-seed-2.1-pro",
@@ -981,17 +1011,36 @@ mod tests {
             Some("agent"),
         )
         .unwrap();
-        assert_eq!(
-            card_allowance()["items"][0]["value"],
-            serde_json::json!("25.0")
-        );
+        assert_eq!(card_percent(), serde_json::json!("25.0"));
         // 边栏同源：console_allowance 也是 Agent 读数。
         assert_eq!(app.console_allowance().unwrap().items[0].value, "25.0");
         // 切回 Coding 入口 → 卡读 Coding 套餐（55%）。
         app.set_model_preset_entry("coding", None).unwrap();
+        assert_eq!(card_percent(), serde_json::json!("55.0"));
+        // 活动模型切去别的厂商（vaEntry 仍是 coding）→ 卡跟 vaEntry
+        // 读 Coding（55%）。
+        app.select_model_preset("deepseek-v4-pro", Some("sk-probe".into()), None)
+            .unwrap();
         assert_eq!(
-            card_allowance()["items"][0]["value"],
-            serde_json::json!("55.0")
+            card_percent(),
+            serde_json::json!("55.0"),
+            "away from VA the card follows the configured coding entry"
+        );
+        // 再把 VA 入口配置回 agent（vaEntry=agent），切走活动模型 →
+        // 卡必须读 Agent 套餐（25%）——Agent-only 用户的核心腿。
+        app.select_model_preset(
+            "va-doubao-seed-2.1-pro",
+            Some("agent-plan-key".into()),
+            Some("agent"),
+        )
+        .unwrap();
+        assert_eq!(card_percent(), serde_json::json!("25.0"));
+        app.select_model_preset("deepseek-v4-pro", Some("sk-probe".into()), None)
+            .unwrap();
+        assert_eq!(
+            card_percent(),
+            serde_json::json!("25.0"),
+            "away from VA the card follows the configured agent entry, never a plan the user never subscribed to"
         );
         drop(app);
         crate::test_support::cleanup_tree(storage.parent().unwrap());
@@ -1092,6 +1141,70 @@ mod tests {
         };
         assert_eq!(tencent_window_hours(&week), Some(168));
         assert_eq!(tencent_window_hours(&package), None);
+    }
+
+    /// PRE-RED：回收（套餐生命周期终态）是稳定状态——新回收读数在 TTL
+    /// 内不得每次 read 都 spawn 拉取。旧 `cache_ttl` 对未知状态回
+    /// `ZERO`，授权卡/边栏每读一次打一次真网。判别锚：把 "reclaimed"
+    /// 归入 60s 档后此测试绿；回退 ZERO（或删除该档）即红。
+    #[test]
+    fn a_reclaimed_reading_is_a_stable_state_not_refetched_per_read() {
+        use crate::application::tests::mount;
+        use crate::test_support::{TestBehavior, roots};
+
+        let (storage, project) = roots("volc-reclaimed-ttl");
+        std::fs::create_dir_all(&project).unwrap();
+        let app = mount(
+            &crate::Project::new(&project),
+            &storage,
+            TestBehavior::Success,
+        );
+        let key = cache_key(&app.control, "volcengine");
+        CACHE
+            .lock()
+            .unwrap()
+            .get_or_insert_with(HashMap::new)
+            .insert(
+                key,
+                CachedAllowance {
+                    last: Some((Instant::now(), ProviderAllowance::state("reclaimed"))),
+                    ..Default::default()
+                },
+            );
+        let (value, refreshing) = app.console_quota().read_allowance("volcengine", false);
+        assert_eq!(value.status, "reclaimed");
+        assert!(
+            !refreshing,
+            "a fresh reclaimed reading must not refetch on every read"
+        );
+        drop(app);
+        crate::test_support::cleanup_tree(storage.parent().unwrap());
+    }
+
+    /// 回收读数的展示映射（判别锚）：`Reclaimed` 必须映射为独立诚实
+    /// 状态 `reclaimed`，绝不能并进 `failed`——后者会让授权卡退回
+    /// 误导性的「暂时无法读取额度」（本 bug 的表象）。真实读数和
+    /// 失败路径同时钉住。
+    #[test]
+    fn volc_usage_allowance_maps_reclaimed_away_from_failure() {
+        let reclaimed = volc_usage_allowance(Ok(tokenplan_quota::PlanUsage::Reclaimed));
+        assert_eq!(reclaimed.status, "reclaimed");
+        assert!(reclaimed.items.is_empty());
+        let failed = volc_usage_allowance(Err(tokenplan_quota::QuotaError::Transport(
+            "probe timeout".into(),
+        )));
+        assert_eq!(failed.status, "failed");
+        assert!(failed.items.is_empty());
+        let live = volc_usage_allowance(Ok(tokenplan_quota::PlanUsage::Windows(vec![
+            tokenplan_quota::VolcUsageWindow {
+                window_hours: 5,
+                used_percent: 25.0,
+                reset_at_ms: Some(1),
+            },
+        ])));
+        assert_eq!(live.status, "available");
+        assert_eq!(live.items.len(), 1);
+        assert_eq!(live.items[0].value, "75");
     }
 
     #[test]

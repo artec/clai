@@ -45,6 +45,14 @@ function authorizationQuota(row, view) {
   if (!view?.configured) return;
   // 火山卡读数由 Host 跟随活动入口下发（选哪个套餐显示哪个，2026-12-05）。
   const { allowance, refreshing } = view;
+  // Reclaimed is the plan-lifecycle answer with no usage rows (Host
+  // status "reclaimed": reclaimed or never subscribed — the wire cannot
+  // tell them apart): an honest "no active subscription" line, never the
+  // misleading "temporarily unavailable" read-failure wording.
+  if (allowance?.status === 'reclaimed') {
+    row.append(el('p', '', () => authorizationText('plan_reclaimed')));
+    return;
+  }
   const windows = (allowance?.items || []).filter(item => item.kind === 'quota' && Number.isFinite(Number(item.value)));
   if (!windows.length) {
     const key = refreshing ? 'checking_quota' : 'quota_unavailable';

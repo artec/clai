@@ -69,6 +69,26 @@ fn utc_datetime(timestamp_secs: u64) -> String {
     format!("{year:04}{month:02}{day:02}T{hour:02}{minute:02}{second:02}Z")
 }
 
+/// One plan-usage action's outcome: the live windows, or the control
+/// plane's reclaimed-lifecycle answer that carries no windows at all.
+///
+/// Wire facts (live 2026-12-18): a reclaimed subscription answers
+/// `{"Status":"Reclaimed","UpdateTimestamp":…,"HasReward":false}` with no
+/// usage rows — a plan state, not a failure and not a shape error. Only
+/// the live-verified status value is recognized; unknown statuses without
+/// windows stay shape errors (fail-closed).
+#[derive(Debug, Clone, PartialEq)]
+pub enum PlanUsage {
+    Windows(Vec<VolcUsageWindow>),
+    Reclaimed,
+}
+
+/// `Result` carries the plan lifecycle instead of usage rows once the
+/// subscription was reclaimed (both usage actions share the convention).
+fn plan_was_reclaimed(result: &Value) -> bool {
+    result.get("Status").and_then(Value::as_str) == Some("Reclaimed")
+}
+
 /// One Coding Plan usage window as the provider reports it: the share
 /// **used** (0..100) and the reset instant (epoch **seconds**, as sent).
 #[derive(Debug, Clone, PartialEq)]
@@ -145,16 +165,17 @@ impl<'a> VolcArkClient<'a> {
     }
 
     /// `GetCodingPlanUsage` — the Coding Plan's 5-hour/weekly/monthly
-    /// usage windows.
-    pub fn coding_plan_usage(&self) -> Result<Vec<VolcUsageWindow>, QuotaError> {
+    /// usage windows, or its reclaimed lifecycle answer.
+    pub fn coding_plan_usage(&self) -> Result<PlanUsage, QuotaError> {
         let response = self.call("GetCodingPlanUsage")?;
         parse_coding_plan_usage(&response)
     }
 
     /// `GetAFPUsage` — the Agent Plan's AFP 燃料值 across the
     /// 5-hour/daily/weekly/monthly windows (official get-afp-usage-api
-    /// doc; same control plane, same account AK/SK).
-    pub fn afp_usage(&self) -> Result<Vec<VolcUsageWindow>, QuotaError> {
+    /// doc; same control plane, same account AK/SK), or the same
+    /// reclaimed lifecycle answer.
+    pub fn afp_usage(&self) -> Result<PlanUsage, QuotaError> {
         let response = self.call("GetAFPUsage")?;
         parse_afp_usage(&response)
     }
@@ -213,12 +234,18 @@ impl<'a> VolcArkClient<'a> {
 
 /// `Result.QuotaUsage[]`: `Level` session/weekly/monthly, `Percent` is the
 /// share used (number or numeric string), `ResetTimestamp` is epoch
-/// seconds. Unknown levels are dropped, missing resets stay absent.
-pub fn parse_coding_plan_usage(result: &Value) -> Result<Vec<VolcUsageWindow>, QuotaError> {
-    let rows = result
-        .get("QuotaUsage")
-        .and_then(Value::as_array)
-        .ok_or_else(|| QuotaError::shape("coding plan usage has no QuotaUsage rows"))?;
+/// seconds. Unknown levels are dropped, missing resets stay absent. A
+/// result without `QuotaUsage` rows is the reclaimed lifecycle when the
+/// control plane says so; anything else stays a shape error.
+pub fn parse_coding_plan_usage(result: &Value) -> Result<PlanUsage, QuotaError> {
+    let Some(rows) = result.get("QuotaUsage").and_then(Value::as_array) else {
+        if plan_was_reclaimed(result) {
+            return Ok(PlanUsage::Reclaimed);
+        }
+        return Err(QuotaError::shape(
+            "coding plan usage has no QuotaUsage rows",
+        ));
+    };
     let mut windows = Vec::new();
     for row in rows {
         let Some(window_hours) = row
@@ -247,7 +274,7 @@ pub fn parse_coding_plan_usage(result: &Value) -> Result<Vec<VolcUsageWindow>, Q
             "coding plan usage carries no known window",
         ));
     }
-    Ok(windows)
+    Ok(PlanUsage::Windows(windows))
 }
 
 fn numeric(value: Option<&Value>) -> Option<f64> {
@@ -275,8 +302,9 @@ fn afp_window_hours(name: &str) -> Option<u64> {
 /// `AFPMonthly` objects with string-or-number `Quota`/`Used` AFP points
 /// (remaining is derived, not reported) and `ResetTime` epoch
 /// **milliseconds**. Windows without a positive quota stay out; no known
-/// window at all is a shape error.
-pub fn parse_afp_usage(result: &Value) -> Result<Vec<VolcUsageWindow>, QuotaError> {
+/// window at all is the reclaimed lifecycle when the control plane says
+/// so, and a shape error otherwise.
+pub fn parse_afp_usage(result: &Value) -> Result<PlanUsage, QuotaError> {
     let Some(rows) = result.as_object() else {
         return Err(QuotaError::shape("afp usage result is not an object"));
     };
@@ -301,12 +329,15 @@ pub fn parse_afp_usage(result: &Value) -> Result<Vec<VolcUsageWindow>, QuotaErro
         });
     }
     if windows.is_empty() {
+        if plan_was_reclaimed(result) {
+            return Ok(PlanUsage::Reclaimed);
+        }
         return Err(QuotaError::shape("afp usage carries no known window"));
     }
     // 具名窗口在 JSON 对象里按字母序到达（AFPDaily 先于 AFPFiveHour）；
     // 按窗口时长升序输出，读数展示顺序稳定。
     windows.sort_by_key(|window| window.window_hours);
-    Ok(windows)
+    Ok(PlanUsage::Windows(windows))
 }
 
 #[cfg(test)]
@@ -417,7 +448,9 @@ mod tests {
             region: DEFAULT_REGION.into(),
             now: Some(1_764_000_000),
         };
-        let windows = client.coding_plan_usage().unwrap();
+        let PlanUsage::Windows(windows) = client.coding_plan_usage().unwrap() else {
+            panic!("a live plan carries windows");
+        };
         assert_eq!(windows.len(), 3);
         assert_eq!(windows[0].window_hours, 5);
         assert_eq!(windows[0].used_percent, 10.5);
@@ -472,12 +505,76 @@ mod tests {
         );
         assert!(parse_coding_plan_usage(&serde_json::json!({"QuotaUsage":[]})).is_err());
         assert!(parse_coding_plan_usage(&serde_json::json!({})).is_err());
+        // Unknown plan statuses never invent a state: only the live-verified
+        // "Reclaimed" lifecycle answer is a state (mutation guard — widening
+        // the match to any Status makes these legs red).
+        assert!(parse_coding_plan_usage(&serde_json::json!({"Status":"Expired"})).is_err());
+        assert!(parse_coding_plan_usage(&serde_json::json!({"Status":"ok"})).is_err());
+        assert!(parse_afp_usage(&serde_json::json!({"Status":"Paused"})).is_err());
         // A missing reset stays absent; zero reset stays absent.
-        let windows = parse_coding_plan_usage(&serde_json::json!({"QuotaUsage":[
+        let PlanUsage::Windows(windows) =
+            parse_coding_plan_usage(&serde_json::json!({"QuotaUsage":[
             {"Level":"session","Percent":0,"ResetTimestamp":0}]}))
-        .unwrap();
+            .unwrap()
+        else {
+            panic!("usage rows always parse as windows");
+        };
         assert_eq!(windows[0].used_percent, 0.0);
         assert_eq!(windows[0].reset_at_ms, None);
+    }
+
+    /// PRE-RED（2026-12-18 活体捕获）：套餐被回收后管控面只答套餐生命
+    /// 周期、不带用量行——`GetCodingPlanUsage` 回
+    /// `{"Status":"Reclaimed","UpdateTimestamp":…,"HasReward":false}`，
+    /// 无 `QuotaUsage`。已回收是一个状态，不是响应形状错误。
+    #[test]
+    fn coding_plan_usage_reports_a_reclaimed_plan() {
+        let body = r#"{"Result":{"Status":"Reclaimed","UpdateTimestamp":1797569416,"HasReward":false},"ResponseMetadata":{}}"#;
+        let transport = Scripted {
+            response: HttpResponse {
+                status: 200,
+                body: body.into(),
+            },
+            sent: Mutex::new(None),
+        };
+        let client = VolcArkClient {
+            transport: &transport,
+            credential: VolcCredential {
+                access_key_id: "id".into(),
+                secret_access_key: "key".into(),
+            },
+            region: DEFAULT_REGION.into(),
+            now: Some(1_797_569_400),
+        };
+        assert!(
+            matches!(client.coding_plan_usage(), Ok(PlanUsage::Reclaimed)),
+            "a reclaimed plan is a state, not a shape error"
+        );
+    }
+
+    /// PRE-RED（同款生命周期应答，Agent Plan 侧对称）：已回收套餐的
+    /// `GetAFPUsage` 也只有 `Status`、没有任何具名窗口——同样是状态。
+    #[test]
+    fn afp_usage_reports_a_reclaimed_plan() {
+        let body = r#"{"Result":{"Status":"Reclaimed","UpdateTimestamp":1797569416,"HasReward":false},"ResponseMetadata":{}}"#;
+        let transport = Scripted {
+            response: HttpResponse {
+                status: 200,
+                body: body.into(),
+            },
+            sent: Mutex::new(None),
+        };
+        let client = VolcArkClient::new(
+            &transport,
+            VolcCredential {
+                access_key_id: "id".into(),
+                secret_access_key: "key".into(),
+            },
+        );
+        assert!(
+            matches!(client.afp_usage(), Ok(PlanUsage::Reclaimed)),
+            "a reclaimed agent plan is a state, not a shape error"
+        );
     }
 
     /// Official get-afp-usage-api shape: PlanType plus four named AFP
@@ -507,7 +604,9 @@ mod tests {
             region: DEFAULT_REGION.into(),
             now: Some(1_764_000_000),
         };
-        let windows = client.afp_usage().unwrap();
+        let PlanUsage::Windows(windows) = client.afp_usage().unwrap() else {
+            panic!("a live agent plan carries windows");
+        };
         assert_eq!(windows.len(), 4);
         assert_eq!(windows[0].window_hours, 5);
         assert_eq!(windows[0].used_percent, 25.025);
@@ -535,14 +634,16 @@ mod tests {
         // Zero/missing quota or unreadable used → window dropped, but a
         // remaining valid window keeps the readout alive; nothing known
         // at all is a shape error.
-        let windows = parse_afp_usage(&serde_json::json!({
+        let PlanUsage::Windows(windows) = parse_afp_usage(&serde_json::json!({
             "PlanType":"Small",
             "AFPFiveHour":{"Quota":"0","Used":"1"},
             "AFPDaily":{"Used":"1"},
             "AFPWeekly":{"Quota":"100","Used":"x"},
             "AFPMonthly":{"Quota":"100","Used":25,"ResetTime":0}
         }))
-        .unwrap();
+        .unwrap() else {
+            panic!("usage rows always parse as windows");
+        };
         assert_eq!(windows.len(), 1);
         assert_eq!(windows[0].window_hours, 720);
         assert_eq!(windows[0].used_percent, 25.0);

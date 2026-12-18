@@ -2,7 +2,7 @@
 /* The window shell is never a scroll owner, including focus/scrollIntoView. */
 html, body { overflow: clip; }
 .project-view, .project-context { height: 100%; min-width: 0; overflow: clip; }
-.project-directory { display: flex; flex-direction: column; gap: 20px; padding: 8px 8px 24px; }
+.project-directory { display: flex; flex-direction: column; gap: 2px; padding: 8px 8px 24px; }
 .project-directory-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; text-align: start; color: var(--text-soft); }
 .project-directory-row:hover { background: var(--surface-input); color: var(--text); }
 .project-directory-row[aria-current="true"] { color: var(--text); }
@@ -103,9 +103,9 @@ html[data-native-frame="windows"] .application-toolbar { padding-right: 150px; }
 .project-group .project-directory-row { cursor: grab; }
 .project-group.is-dragging { opacity: 0.55; }
 .project-group.is-dragging .project-directory-row { cursor: grabbing; }
-.project-reorder-line { position: fixed; z-index: 40; height: 2px; margin-top: -1px; border-radius: 1px; background: var(--accent); pointer-events: none; }
+.project-reorder-line { position: fixed; z-index: 40; height: 2px; transform: translateY(-50%); border-radius: 1px; background: var(--accent); pointer-events: none; }
 body > .project-reorder-ghost { position: fixed; z-index: 60; margin: 0; opacity: 0.78; pointer-events: none; border-radius: 8px; background: var(--surface-raised); box-shadow: 0 10px 28px rgb(0 0 0 / 28%); }
-.project-group-head { position: relative; display: flex; align-items: center; gap: 2px; padding-inline: var(--project-row-inset); }
+.project-group-head { position: relative; display: flex; align-items: center; gap: 2px; min-height: 36px; padding-inline: var(--project-row-inset); }
 .project-group-head { border-radius: 8px; }
 .project-group-head:is(:hover, :focus-within) { background: var(--surface-raised); }
 .project-group-head > .project-directory-row:hover { background: transparent; }
@@ -122,7 +122,7 @@ body > .project-reorder-ghost { position: fixed; z-index: 60; margin: 0; opacity
 .project-group-toggle svg { width: 12px; height: 12px; transition: transform 120ms var(--ease); }
 .project-group-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
 .project-new-session svg { width: 15px; height: 15px; }
-.project-group .project-directory-row { min-width: 0; gap: 8px; padding: 4px; font-size: var(--text-size-ui); font-weight: 600; }
+.project-group .project-directory-row { min-width: 0; gap: 8px; padding: 7px 4px; font-size: var(--text-size-ui); font-weight: 600; }
 .project-group .project-directory-row > svg { flex: none; width: 16px; height: 16px; }
 .project-group .project-directory-name { flex: 1; }
 .project-group .session-list { padding: 4px 0 0; overflow: visible; }

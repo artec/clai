@@ -750,7 +750,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
     HY_MINIMAX_M4,
     HY_MINIMAX_M31_FLASH,
     HY_STEP_5,
-    // VA Coding Plan（2026-12-03 负责人令；同日二次令裁掉 economy 与
+    // VA Token Plan（2026-12-03 负责人令；同日二次令裁掉 economy 与
     // v4-flash，十收窄为八）：火山方舟订阅网关八预设——Doubao 主力+
     // 辅助两条、GLM 两条、DeepSeek 两条（v4.1-flash 多模态 + v4-pro
     // 旗舰）、Kimi 两条。glm-5.4 不收（负责人令）；kimi-k3 即将下线
@@ -815,7 +815,7 @@ pub fn presets_by_vendor(vendor: &str) -> Vec<&'static ModelPreset> {
 /// 具备五小时限额窗口的内置厂商清单（唯一元数据源）。
 /// GLM Coding Plan、Kimi Coding Plan、OpenCode Go、MiniMax M Plan
 /// （2026-12-04 起经 `GET /v1/token_plan/remains` 接入可读额度来源，
-/// M Plan FAQ 方式三）具备五小时窗口且可读额度；VA Coding Plan
+/// M Plan FAQ 方式三）具备五小时窗口且可读额度；VA Token Plan
 /// （2026-12-04 负责人令接入授权中心）经火山管控面
 /// `GetCodingPlanUsage`（账号 AK/SK V4 签名，凭据存于授权中心）读数，
 /// 同日登记；DeepSeek 为余额制，Qwen/Hy 为月额度，不在此列。
@@ -824,11 +824,7 @@ pub fn presets_by_vendor(vendor: &str) -> Vec<&'static ModelPreset> {
 pub fn vendor_has_five_hour_limit(vendor: &str) -> bool {
     matches!(
         vendor,
-        "GLM Coding Plan"
-            | "Kimi Coding Plan"
-            | "OpenCode Go"
-            | "MiniMax M Plan"
-            | "VA Coding Plan"
+        "GLM Coding Plan" | "Kimi Coding Plan" | "OpenCode Go" | "MiniMax M Plan" | "VA Token Plan"
     )
 }
 
@@ -1369,7 +1365,7 @@ mod tests {
         assert_eq!(caps.tool_result_modalities, vec![Modality::Text]);
     }
 
-    /// VA Coding Plan 金测（2026-12-03 负责人令接入，以 va-doubao-
+    /// VA Token Plan 金测（2026-12-03 负责人令接入，以 va-doubao-
     /// seed-2.1-pro / kimi-k3.1-pro / kimi-k2.8-preview 为代表）：
     /// 端点（coding 腿而非按量 /api/v3）、厂商简写名、逐模型钉值、
     /// 负责人令名单裁定逐字段钉死。判别：删任一钉值、端点写错成
@@ -1380,7 +1376,7 @@ mod tests {
         // 输入、effort 官方默认 high；伴生 = 官方轻档 lite。
         let pro = preset_by_id("va-doubao-seed-2.1-pro").expect("preset exists");
         assert_eq!(pro.model, "doubao-seed-2.1-pro");
-        assert_eq!(pro.vendor, "VA Coding Plan");
+        assert_eq!(pro.vendor, "VA Token Plan");
         // Coding Plan 专用 OpenAI 兼容端点——官方明示按量 /api/v3 不
         // 消耗套餐额度而产生额外费用。
         assert_eq!(
@@ -1519,7 +1515,7 @@ mod tests {
         // v4-flash）：glm-5.4 不收；kimi-k3 即将下线不收；2026-12-09
         // 负责人令追加 minimax-m4（仅 Agent Plan 表在列）。整份九条
         // 名单逐条钉死——增删任一模型此断言红。
-        let va_models: Vec<&str> = presets_by_vendor("VA Coding Plan")
+        let va_models: Vec<&str> = presets_by_vendor("VA Token Plan")
             .iter()
             .map(|preset| preset.model)
             .collect();
@@ -2091,7 +2087,7 @@ mod tests {
         // 2026-11-28 负责人令：Kimi Coding Plan 紧随 GLM Coding Plan，
         // Qwen Token Plan 居后（表内首次出现顺序）；2026-12-03 负责人
         // 令：MiniMax M Plan 紧随 Kimi Coding Plan；2026-12-07 负责人令：
-        // VA Coding Plan 升至 OpenCode Go 前，OpenCode Go 保持最末。
+        // VA Token Plan 升至 OpenCode Go 前，OpenCode Go 保持最末。
         assert_eq!(
             vendors,
             vec![
@@ -2101,7 +2097,7 @@ mod tests {
                 "MiniMax M Plan",
                 "Qwen Token Plan",
                 "Hy Token Plan",
-                "VA Coding Plan",
+                "VA Token Plan",
                 "OpenCode Go",
             ]
         );
@@ -2177,12 +2173,12 @@ mod tests {
             "opencode-claude-haiku-5-5"
         );
         assert_eq!(presets_by_vendor("OpenCode Go")[14].id, "opencode-grok-4.7");
-        // 2026-12-03：VA Coding Plan 八预设（二次令裁掉 economy 与
+        // 2026-12-03：VA Token Plan 八预设（二次令裁掉 economy 与
         // v4-flash 后）；2026-12-09 追加 minimax-m4 后九预设。MiniMax
         // M Plan 两预设（双入口 cn/io）。
-        assert_eq!(presets_by_vendor("VA Coding Plan").len(), 9);
+        assert_eq!(presets_by_vendor("VA Token Plan").len(), 9);
         assert_eq!(
-            presets_by_vendor("VA Coding Plan")[0].id,
+            presets_by_vendor("VA Token Plan")[0].id,
             "va-doubao-seed-2.1-pro"
         );
         assert_eq!(presets_by_vendor("MiniMax M Plan").len(), 3);
@@ -2369,7 +2365,7 @@ mod tests {
                     | "opencode-gpt-6-luna"
                     | "opencode-gemini-4-argon"
                     | "opencode-grok-4.7"
-                    // VA Coding Plan（2026-12-03；同日二次令裁掉
+                    // VA Token Plan（2026-12-03；同日二次令裁掉
                     // economy）：官方套餐表输入模态列声明图片的六条
                     //（doubao 双条、glm-5.3-flash、deepseek-v4.1-flash、
                     // kimi 双条）；glm-5.3 与 deepseek-v4-pro 官方列仅

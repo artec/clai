@@ -1,4 +1,12 @@
 /* Project-scoped settings. The Host owns the effective view and all token counts. */
+function promptRefreshButton(click) {
+  const button = el('button', 'secondary');
+  button.type = 'button';
+  button.dataset.promptAction = 'refresh';
+  button.append(svgIcon('refresh'), el('span', '', () => CLATI18n.msg('prompts.refresh')));
+  button.onclick = click;
+  return button;
+}
 function installPromptSettings() {
   const page = dom['settings-dialog'];
   const panel = page.querySelector('[data-settings-panel=prompts]');
@@ -18,7 +26,7 @@ function installPromptSettings() {
   notice.setAttribute('role', 'status');
   const body = el('div', 'prompt-body');
   const toolbar = el('div', 'prompt-toolbar');
-  toolbar.append(scopes, button('refresh', () => { if (!draft) load(); }));
+  toolbar.append(scopes, promptRefreshButton(() => { if (!draft) load(); }));
   panel.append(toolbar, notice, body);
   let epoch = 0, scope = 'project', view = null, draft = null, saving = false;
   for (const key of ['user', 'project']) {

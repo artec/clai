@@ -29,10 +29,10 @@ vision icon only when the active route accepts images. Its settings icon opens
 
 Choose **Built-in presets** or **Custom models** first. Built-in presets are
 grouped by **connection channel** (DeepSeek, GLM Coding Plan, Qwen Token Plan,
-Kimi Coding Plan, Hy Token Plan, VA Coding Plan, OpenCode Go and MiniMax M
+Kimi Coding Plan, Hy Token Plan, VA Token Plan, OpenCode Go and MiniMax M
 Plan; owner ordering 2026-12-07 puts VA ahead of OpenCode Go, which stays
 last); choosing a channel reveals only its models. The channel is not the
-maker: OpenCode Go, VA Coding Plan and MiniMax M Plan can serve models from
+maker: OpenCode Go, VA Token Plan and MiniMax M Plan can serve models from
 several makers. Saved custom profiles are displayed directly as a separate list.
 The picker does not ask for an API key; configure or change credentials under
 **Settings → Models**. Existing saved keys and all preset routing semantics
@@ -80,15 +80,15 @@ The shipped catalog is the source used by both the picker and runtime:
 | MiniMax M4 · Hy Common | `hy-minimax-m4` | `https://tokenhub.tencentmaas.com/plan/v3` | 1M | 256K |
 | MiniMax M3.1 Flash · Hy Common | `hy-minimax-m3.1-flash` | `https://tokenhub.tencentmaas.com/plan/v3` | 1M | 128K |
 | Step 5 · Hy Common | `hy-step-5` | `https://tokenhub.tencentmaas.com/plan/v3` | 1M | 64K |
-| Doubao Seed 2.1 Pro · VA Coding Plan | `va-doubao-seed-2.1-pro` | `https://ark.cn-beijing.volces.com/api/coding/v3` | 1M | 256K |
-| Doubao Seed 2.1 Lite · VA Coding Plan | `va-doubao-seed-2.1-lite` | `https://ark.cn-beijing.volces.com/api/coding/v3` | 1M | 256K |
-| GLM 5.3 · VA Coding Plan | `va-glm-5.3` | `https://ark.cn-beijing.volces.com/api/coding/v3` | 1M | 128K |
-| GLM 5.3 Flash · VA Coding Plan | `va-glm-5.3-flash` | `https://ark.cn-beijing.volces.com/api/coding/v3` | 1M | 128K |
-| DeepSeek V4.1 Flash · VA Coding Plan | `va-deepseek-v4.1-flash` | `https://ark.cn-beijing.volces.com/api/coding/v3` | 1M | 384K |
-| DeepSeek V4.0 Pro · VA Coding Plan | `va-deepseek-v4-pro` | `https://ark.cn-beijing.volces.com/api/coding/v3` | 1M | 384K |
-| Kimi K3.1 Pro · VA Coding Plan | `va-kimi-k3.1-pro` | `https://ark.cn-beijing.volces.com/api/coding/v3` | 1M | 128K |
-| Kimi K2.8 Preview · VA Coding Plan | `va-kimi-k2.8-preview` | `https://ark.cn-beijing.volces.com/api/coding/v3` | 1M | 128K |
-| MiniMax M4 · VA Coding Plan | `va-minimax-m4` | `https://ark.cn-beijing.volces.com/api/coding/v3` | 1M | 256K |
+| Doubao Seed 2.1 Pro · VA Token Plan | `va-doubao-seed-2.1-pro` | `https://ark.cn-beijing.volces.com/api/coding/v3` | 1M | 256K |
+| Doubao Seed 2.1 Lite · VA Token Plan | `va-doubao-seed-2.1-lite` | `https://ark.cn-beijing.volces.com/api/coding/v3` | 1M | 256K |
+| GLM 5.3 · VA Token Plan | `va-glm-5.3` | `https://ark.cn-beijing.volces.com/api/coding/v3` | 1M | 128K |
+| GLM 5.3 Flash · VA Token Plan | `va-glm-5.3-flash` | `https://ark.cn-beijing.volces.com/api/coding/v3` | 1M | 128K |
+| DeepSeek V4.1 Flash · VA Token Plan | `va-deepseek-v4.1-flash` | `https://ark.cn-beijing.volces.com/api/coding/v3` | 1M | 384K |
+| DeepSeek V4.0 Pro · VA Token Plan | `va-deepseek-v4-pro` | `https://ark.cn-beijing.volces.com/api/coding/v3` | 1M | 384K |
+| Kimi K3.1 Pro · VA Token Plan | `va-kimi-k3.1-pro` | `https://ark.cn-beijing.volces.com/api/coding/v3` | 1M | 128K |
+| Kimi K2.8 Preview · VA Token Plan | `va-kimi-k2.8-preview` | `https://ark.cn-beijing.volces.com/api/coding/v3` | 1M | 128K |
+| MiniMax M4 · VA Token Plan | `va-minimax-m4` | `https://ark.cn-beijing.volces.com/api/coding/v3` | 1M | 256K |
 | DeepSeek V4 Pro · OpenCode Go | `opencode-deepseek-v4-pro` | `https://opencode.ai/inference/go/v1` | 1M | 384K |
 | DeepSeek V4.1 Flash · OpenCode Go | `opencode-deepseek-v4.1-flash` | `https://opencode.ai/inference/go/v1` | 1M | 384K |
 | Kimi K3.1 Pro · OpenCode Go | `opencode-kimi-k3.1-pro` | `https://opencode.ai/inference/go/v1` | 1M | 256K |
@@ -115,7 +115,7 @@ key from the platform you choose. The international entry uses
 The MiniMax M Plan heading has the same kind of **cn/io** entry choice
 (`https://api.minimax.cn/v1` China default, `https://api.minimax.io/v1`
 international; separate keys, official M Plan subscription keys only).
-The VA Coding Plan heading has a **Coding Plan / Agent Plan** choice:
+The VA Token Plan heading has a **Coding Plan / Agent Plan** choice:
 both subscriptions serve the same model table on the same gateway, but
 each issues its own dedicated API key — Coding uses
 `https://ark.cn-beijing.volces.com/api/coding/v3` (default), Agent uses
@@ -144,7 +144,7 @@ All use the OpenAI-compatible protocol. The catalog also owns request paths,
 reasoning parameters, usage streaming, context-window seeds, and vendor-specific
 headers. For example, GLM preserves thinking, Qwen uses its
 `low`/`medium`/`xhigh` ladder, the Kimi Coding, OpenCode Go, MiniMax M Plan and
-VA Coding Plan presets send
+VA Token Plan presets send
 CLAT's own `clat/<version>` User-Agent (Kimi's coding-agent allowlist gate was
 verified withdrawn on 2026-11-21; MiniMax/VA adopted the identity UA on
 2026-12-04 so the consoles' usage-source columns can name CLAT), the OpenCode
@@ -169,7 +169,7 @@ presets (`opencode-deepseek-v4.1-flash`, `opencode-kimi-k3.1-pro`,
 `opencode-minimax-m3.1-flash`, `opencode-step-5`,
 `opencode-claude-haiku-5-5`, `opencode-gpt-6-luna`,
 `opencode-gemini-4-argon`, `opencode-grok-4.7`; gateway `/v1/models`
-metadata), as do the seven VA Coding Plan vision routes
+metadata), as do the seven VA Token Plan vision routes
 (`va-doubao-seed-2.1-pro`, `va-doubao-seed-2.1-lite`, `va-glm-5.3-flash`,
 `va-deepseek-v4.1-flash`, `va-kimi-k3.1-pro`, `va-kimi-k2.8-preview`; the
 plan's official supported-models table), as do `minimax-m4`,
@@ -369,10 +369,12 @@ credentials and advanced settings. The clear-key checkbox still removes a key
 when the profile is saved. Saving a profile does not activate it: choose
 **Use** afterwards.
 
-The custom-profile editor stays closed until **New profile** or **Edit**. It
-opens under that button, and the button row becomes **Save profile** and
-**Cancel**. Cancel closes the editor without writing. New profile clears the
+The custom-profile editor stays closed until **New profile** or **Edit**, using
+the same open, save, and cancel arrangement as Skills and MCP. **Save profile**
+and **Cancel** sit at the bottom of the form. Cancel closes the editor without
+writing. New profile clears the
 editor and starts a separate profile without changing any saved profile.
+The saved-profiles list stays hidden until at least one profile exists.
 Delayed profile reads cannot replace newer form input or reopen an editor
 after settings have been closed.
 

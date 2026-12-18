@@ -434,16 +434,14 @@
       </div>
       <p id="model-current" class="mono-detail" role="status"></p>
       <div id="model-presets" class="model-vendor-list"></div>
-      <section class="settings-group-block"><h4 data-i18n="web.saved_profiles">Saved profiles</h4><div class="settings-card settings-form">
+      <section id="model-saved-profiles" class="settings-group-block" hidden><h4 data-i18n="web.saved_profiles">Saved profiles</h4><div class="settings-card settings-form">
       <div id="model-profiles" class="model-profiles" aria-label="Saved model profiles" data-i18n-aria-label="web.saved_model_profiles"></div>
-      <div class="model-profile-actions">
-        <button id="model-profile-new" class="ghost" type="button" data-i18n="web.new_profile">New profile</button>
-        <button id="model-profile-save" class="primary" type="button" data-i18n="web.save_profile" hidden>Save profile</button>
-        <button id="model-profile-cancel" class="ghost" type="button" data-i18n="web.cancel" hidden>Cancel</button>
-      </div>
-      </div>
-      <div id="model-profile-editor" class="settings-card settings-form" hidden>
-        <h4 data-i18n="web.create_or_edit_a_custom_profile">Create or edit a custom profile</h4>
+      </div></section>
+      <section class="settings-group-block">
+      <h4 id="model-profile-heading" data-i18n="web.new_profile">New profile</h4>
+      <div class="settings-card settings-form managed-settings-editor">
+      <button id="model-profile-new" class="primary" type="button" data-i18n="web.new_profile">New profile</button>
+      <div id="model-profile-editor" class="managed-settings-fields" hidden>
         <p class="settings-copy" data-i18n="web.keys_are_write_only_blank_keeps_a_key_only_on_an_unchanged_route_changing_the_rout">A saved key can be shown, copied, or cleared. Leaving the field blank keeps the saved key. Changing the route resets advanced settings and credentials.</p>
         <div class="model-form-grid">
           <label><span data-i18n="web.profile_name">Profile name</span><input id="model-profile-name" maxlength="128" autocomplete="off"></label>
@@ -453,8 +451,13 @@
           <label><span data-i18n="web.request_path">Request path</span><input id="model-profile-path" value="/chat/completions" autocomplete="off"></label>
           <label><span data-i18n="web.api_key">API key</span><span class="model-key-field"><input id="model-profile-key" type="password" autocomplete="new-password" placeholder="Not returned by the host" data-i18n-placeholder="web.not_returned_by_the_host"><span id="model-profile-key-actions" class="model-key-actions" hidden></span></span></label>
         </div>
-        <label><input id="model-profile-clear-key" type="checkbox"> <span data-i18n="web.clear_the_stored_api_key">Clear the stored API key</span></label>
+        <label class="model-profile-clear"><input id="model-profile-clear-key" type="checkbox"> <span data-i18n="web.clear_the_stored_api_key">Clear the stored API key</span></label>
         <p id="model-profile-key-state" role="status"></p>
+        <div class="settings-actions">
+          <button id="model-profile-save" class="primary" type="button" data-i18n="web.save_profile">Save profile</button>
+          <button id="model-profile-cancel" class="secondary" type="button" data-i18n="web.cancel">Cancel</button>
+        </div>
+      </div>
       </div>
       </section>
       <p id="model-settings-error" class="error" role="alert"></p>

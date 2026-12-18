@@ -57,15 +57,41 @@ function managedSettingsEditor(section, t) {
   };
 }
 
+let managedScopeSerial = 0;
+function managedScopeSwitch(label, option) {
+  const scopes = el('fieldset', 'segmented');
+  const group = 'managed-scope-' + (++managedScopeSerial);
+  CLATI18n.attribute(scopes, 'aria-label', label);
+  const radios = {};
+  const control = {
+    element: scopes,
+    onchange: null,
+    get value() { return radios.project.checked ? 'project' : 'user'; },
+    set value(next) { (radios[next] || radios.user).checked = true; },
+  };
+  for (const value of ['user', 'project']) {
+    const item = el('label');
+    const radio = el('input');
+    radio.type = 'radio';
+    radio.name = group;
+    radio.value = value;
+    radio.checked = value === 'user';
+    radio.addEventListener('change', () => { if (radio.checked && control.onchange) control.onchange(); });
+    item.append(radio, el('span', '', () => option(value)));
+    scopes.append(item);
+    radios[value] = radio;
+  }
+  return control;
+}
+
 function installMcpSettings(){
   const page=dom['settings-dialog'],nav=page.querySelector('.settings-nav'),host=page.querySelector('.settings-content');
   const t=key=>CLATI18n.msg('mcp_settings.'+key);
   const navButton=el('button','',()=>t('title'));navButton.type='button';navButton.dataset.settingsCategory='mcp';navButton.onclick=()=>selectSettingsCategory('mcp');nav.append(navButton);
   const section=el('section','settings-section');section.dataset.settingsPanel='mcp';section.hidden=true;
   section.append(el('h2','',()=>t('title')),el('p','settings-note',()=>t('description')));
-  const scope=el('select');CLATI18n.attribute(scope,'aria-label',()=>t('scope'));
-  for(const value of ['user','project']){const option=el('option','',()=>t(value));option.value=value;scope.append(option);}
-  const heading=el('div','settings-group-heading');heading.append(el('strong','',()=>t('scope')),scope);
+  const scope=managedScopeSwitch(()=>t('scope'),value=>t(value));
+  const heading=el('div','settings-group-heading');heading.append(scope.element);
   const list=el('div','settings-card managed-settings-list'),summary=el('p','settings-note');
   section.append(heading,list,summary);host.append(section);
   const editor=managedSettingsEditor(section,t);
@@ -181,9 +207,8 @@ function installSkillSettings(){
   button.onclick=()=>selectSettingsCategory('skills');nav.append(button);
   const section=el('section','settings-section');section.dataset.settingsPanel='skills';section.hidden=true;
   section.append(el('h2','',()=>t('title')),el('p','settings-note',()=>t('description')));
-  const scope=el('select');CLATI18n.attribute(scope,'aria-label',()=>t('scope'));
-  for(const value of ['user','project']){const o=el('option','',()=>t(value));o.value=value;scope.append(o);}
-  const bar=el('div','settings-group-heading');bar.append(el('strong','',()=>t('scope')),scope);
+  const scope=managedScopeSwitch(()=>t('scope'),value=>t(value));
+  const bar=el('div','settings-group-heading');bar.append(scope.element);
   const list=el('div','settings-card managed-settings-list'),summary=el('p','settings-note');
   section.append(bar,list,summary);content.append(section);
   const editor=managedSettingsEditor(section,t);

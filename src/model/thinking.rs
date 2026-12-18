@@ -106,7 +106,7 @@ fn bailian_third_party_ladder(vendor: ModelVendor, model: &str) -> bool {
 /// 一律 `Other`（不提供该功能，显示层隐藏相关内容）。OpenCode
 /// （OC-Go，2026-11-18 接入）：opencode.ai 合规网关提供思考档位
 /// （网关统一 low/medium/high/max）与额度查询（`/usage` 三窗）。
-/// Volcengine（VA Coding Plan，2026-12-03 接入）：ark.cn-beijing.
+/// Volcengine（VA Token Plan，2026-12-03 接入）：ark.cn-beijing.
 /// volces.com 订阅网关提供思考档位（`reasoning_effort` 顶层，逐模型
 /// 默认值与归并表见官方深度思考文档；thinking 对象不发送——服务端
 /// 默认思考开启，Kimi 系官方明示"不使用 thinking 参数"）。
@@ -181,7 +181,7 @@ pub fn endpoint_vendor(endpoint: &str) -> ModelVendor {
         // `x-opencode-session` 头的门控（openai_compatible.rs）一致。
         ModelVendor::OpenCode
     } else if endpoint.contains("volces.com") {
-        // VA Coding Plan（2026-12-03）：火山方舟订阅网关。Coding Plan
+        // VA Token Plan（2026-12-03）：火山方舟订阅网关。Coding Plan
         // 专用 OpenAI 兼容端点 ark.cn-beijing.volces.com/api/coding/v3
         // 与按量端点 /api/v3 同域，key 记忆槽与思考显示不因路径漂移
         // （官方文档明示按量端点不消耗套餐额度，预设只钉 coding 腿）。
@@ -221,7 +221,7 @@ pub fn thinking_levels(vendor: ModelVendor) -> &'static [ThinkingLevel] {
         // 的（OC-17），实际可用档位以 [`model_thinking_levels`] 的
         // 逐模型表为准；此函数保留作非网关路径的厂商默认。
         ModelVendor::OpenCode => &[ThinkingLevel::Low, ThinkingLevel::High, ThinkingLevel::Max],
-        // VA Coding Plan：已知套餐模型走 [`model_thinking_levels`] 的
+        // VA Token Plan：已知套餐模型走 [`model_thinking_levels`] 的
         // 逐模型阶梯（官方深度思考文档逐模型归并表，2026-12-03）；
         // 厂商级默认留空 fail-closed——volces.com 上的自定义按量模型
         // 不提供无证据的档位（Tencent 同款口径）。
@@ -271,7 +271,7 @@ pub fn model_thinking_levels(vendor: ModelVendor, model: &str) -> &'static [Thin
             // 起在列的是 Step 5——m3 已随升级令退役）。
             _ => &[],
         },
-        // VA Coding Plan（2026-12-03；同日二次令裁名单后 DeepSeek 家族
+        // VA Token Plan（2026-12-03；同日二次令裁名单后 DeepSeek 家族
         // 仅剩 v4.1-flash 与 v4-pro）：官方深度思考文档的逐模型
         // `reasoning_effort` 归并表钉阶梯——doubao-seed 2.1 系官方行
         // "传入 xhigh/max：将映射为 high"（Max 档无差别效果，不留
@@ -436,7 +436,7 @@ pub(crate) fn supports_internal_thinking_off(config: &ModelConfig) -> bool {
                 "deepseek-v4.1-flash" | "glm-5.3-flash" | "gpt-6-luna"
             )
         }
-        // VA Coding Plan 未做关思考真机验证（官方归并表列 doubao 系
+        // VA Token Plan 未做关思考真机验证（官方归并表列 doubao 系
         // `none`→关闭，但未实测不盲发），fail-closed。
         ModelVendor::Volcengine => false,
         // MiniMax 官方模型明示 effort none → 400（思考不可关闭），永不

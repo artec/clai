@@ -887,7 +887,7 @@ fn opencode_model_ladders_match_the_gateway_arrays() {
     );
 }
 
-/// VA Coding Plan（2026-12-03 接入）：端点识别、key 记忆槽、逐模型
+/// VA Token Plan（2026-12-03 接入）：端点识别、key 记忆槽、逐模型
 /// 思考阶梯与官方深度思考文档的 `reasoning_effort` 归并表一致——
 /// doubao-seed 2.1 系官方行"传入 xhigh/max：将映射为 high"（Max 档
 /// 无差别效果，不留谎话档）；glm/deepseek/kimi-k3.1-pro 三档原生

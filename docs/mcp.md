@@ -11,8 +11,8 @@ language runtime. For portable in-process local tools, compare
 ## First-class MCP Server settings
 
 MCP Servers are **not** user-installed plugins. Open **Settings → MCP Servers**
-in the PWA or Desktop client. Choose **User** (all trusted projects) or
-**Current project**, then add a local stdio command or a Streamable HTTP URL.
+in the PWA or Desktop client. Switch **User** (all trusted projects) or
+**Current project** with the same control as System prompts, then add a local stdio command or a Streamable HTTP URL.
 You can edit, enable, disable, delete, or explicitly **Test** a connection.
 **Project Settings** links to the project's MCP configuration and inherited
 servers. A test actually negotiates MCP and calls `tools/list`; it may start

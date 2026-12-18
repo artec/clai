@@ -67,15 +67,15 @@ The preset catalog configures the OpenAI-compatible adapter:
 | MiniMax M4 · Hy Common | `hy-minimax-m4` | 1M | 256K | — (always on) |
 | MiniMax M3.1 Flash · Hy Common | `hy-minimax-m3.1-flash` | 1M | 128K | — (always on) |
 | Step 5 · Hy Common | `hy-step-5` | 1M | 64K | — (always on) |
-| Doubao Seed 2.1 Pro · VA Coding Plan | `va-doubao-seed-2.1-pro` | 1M | 256K | `high` |
-| Doubao Seed 2.1 Lite · VA Coding Plan | `va-doubao-seed-2.1-lite` | 1M | 256K | `high` |
-| GLM 5.3 · VA Coding Plan | `va-glm-5.3` | 1M | 128K | `high` |
-| GLM 5.3 Flash · VA Coding Plan | `va-glm-5.3-flash` | 1M | 128K | `high` |
-| DeepSeek V4.1 Flash · VA Coding Plan | `va-deepseek-v4.1-flash` | 1M | 384K | `high` |
-| DeepSeek V4.0 Pro · VA Coding Plan | `va-deepseek-v4-pro` | 1M | 384K | `high` |
-| Kimi K3.1 Pro · VA Coding Plan | `va-kimi-k3.1-pro` | 1M | 128K | `high` |
-| Kimi K2.8 Preview · VA Coding Plan | `va-kimi-k2.8-preview` | 1M | 128K | — (no thinking) |
-| MiniMax M4 · VA Coding Plan | `va-minimax-m4` | 1M | 256K | `high` |
+| Doubao Seed 2.1 Pro · VA Token Plan | `va-doubao-seed-2.1-pro` | 1M | 256K | `high` |
+| Doubao Seed 2.1 Lite · VA Token Plan | `va-doubao-seed-2.1-lite` | 1M | 256K | `high` |
+| GLM 5.3 · VA Token Plan | `va-glm-5.3` | 1M | 128K | `high` |
+| GLM 5.3 Flash · VA Token Plan | `va-glm-5.3-flash` | 1M | 128K | `high` |
+| DeepSeek V4.1 Flash · VA Token Plan | `va-deepseek-v4.1-flash` | 1M | 384K | `high` |
+| DeepSeek V4.0 Pro · VA Token Plan | `va-deepseek-v4-pro` | 1M | 384K | `high` |
+| Kimi K3.1 Pro · VA Token Plan | `va-kimi-k3.1-pro` | 1M | 128K | `high` |
+| Kimi K2.8 Preview · VA Token Plan | `va-kimi-k2.8-preview` | 1M | 128K | — (no thinking) |
+| MiniMax M4 · VA Token Plan | `va-minimax-m4` | 1M | 256K | `high` |
 | DeepSeek V4 Pro · OpenCode Go | `opencode-deepseek-v4-pro` | 1M | 384K | `high` |
 | DeepSeek V4.1 Flash · OpenCode Go | `opencode-deepseek-v4.1-flash` | 1M | 384K | `high` |
 | Kimi K3.1 Pro · OpenCode Go | `opencode-kimi-k3.1-pro` | 1M | 256K | `high` |
@@ -110,7 +110,7 @@ OpenCode Go vision routes (`opencode-deepseek-v4.1-flash`,
 `opencode-minimax-m3.1-flash`, `opencode-step-5`, `opencode-claude-haiku-5-5`,
 `opencode-gpt-6-luna`, `opencode-gemini-4-argon`, `opencode-grok-4.7`)
 follow the gateway's own `/v1/models` metadata snapshot — and the seven
-VA Coding Plan vision routes (`va-doubao-seed-2.1-pro`,
+VA Token Plan vision routes (`va-doubao-seed-2.1-pro`,
 `va-doubao-seed-2.1-lite`, `va-glm-5.3-flash`, `va-deepseek-v4.1-flash`,
 `va-kimi-k3.1-pro`, `va-kimi-k2.8-preview`) follow the plan's official
 supported-models table (input-modality column, 2026-12-03), as does
@@ -633,12 +633,12 @@ quota item with its reset time when the gateway reports one
 (`resetsAt` as ISO text or epoch milliseconds); missing reset times stay
 absent rather than invented.
 
-### VA Coding Plan
+### VA Token Plan
 
 Eight presets ride the Volcengine Ark Coding Plan subscription gateway
 `https://ark.cn-beijing.volces.com/api/coding/v3` (owner mandate,
 2026-12-03). The vendor label is the owner-mandated short form
-**VA Coding Plan**; preset ids carry a `va-` prefix because gateway model
+**VA Token Plan**; preset ids carry a `va-` prefix because gateway model
 ids collide with the direct, Bailian-hosted and Hy-gateway presets
 (`glm-5.3`, `deepseek-v4-pro`, …) — the `model` field still uses the raw
 plan model id. The official docs are explicit that the pay-as-you-go
@@ -731,7 +731,15 @@ Agent Plan's `GetAFPUsage` (2026-12-05; official [GetAFPUsage
 doc](https://docs.volcengine.com/docs/ark/get-afp-usage-api?lang=zh))
 reports the 5-hour/daily/weekly/monthly AFP windows as `Quota`/`Used`
 point strings with millisecond `ResetTime`, from which CLAT derives the
-used percentage. Per the official overview the **daily** window only meters
+used percentage. A plan without an active subscription answers the plan
+lifecycle instead of usage rows (`{"Status":"Reclaimed", "UpdateTimestamp":…,
+"HasReward":false}`, no windows — live capture 2026-12-18; the wire answer
+cannot distinguish reclaimed from never-subscribed); CLAT surfaces that as
+an honest `reclaimed` state (「该套餐暂无有效订阅」) on the Volcengine
+authorization card and the TUI allowance panel instead of a read failure,
+caches it like a stable reading, and keeps every other window-less response
+a shape error (fail-closed). Per the official overview the **daily** window
+only meters
 image/video/voice models and Harness (they carry no 5-hour/weekly limits),
 while text and embedding models are bound to the 5-hour/weekly/monthly
 windows only — so a coding-only workload keeps the daily readout at 100%,
@@ -739,11 +747,14 @@ which is faithful accounting, not a misattributed bucket. The monthly pool
 is shared by both kinds of traffic (multimodal usage draws it without
 touching the 5-hour/weekly coding windows), and the daily cap is a rate
 limit, not a reservation: coding-only workloads can spend the whole
-monthly quota. The entry that
-is active decides which action the rail
-**and the Volcengine authorization card** read (owner ruling 2026-12-05:
-whichever entry is selected is the one shown, never both side by side),
-and both share the one Volcengine authorization (same account
+monthly quota. The entry that is active decides which action the rail
+reads (owner ruling 2026-12-05: whichever entry is selected is the one
+shown, never both side by side). The Volcengine authorization card also
+follows the active entry, and while the active model sits on another
+vendor it follows the **configured VA entry** (`vaEntry`; 2026-12-18
+owner ruling) so an agent-only user's card keeps reading the plan they
+actually use instead of a Coding Plan they never subscribed to. Both
+entries share the one Volcengine authorization (same account
 AK/SK) while keeping separate read caches. The rail quota icon offers the same
 key-glyph ring as Tencent Hy on this route: click it to open
 **Settings → Authorizations** and paste a Volcengine **Access Key ID /
@@ -925,8 +936,8 @@ rung, Step 5 declares no effort array at all (empty ladder, no parameter
 sent), and a saved out-of-ladder level is not sent — the preset pin goes
 out instead.
 
-On VA Coding Plan the same applies with the platform's official per-model
-normalization table (see the VA Coding Plan section): the Doubao 2.1 pair
+On VA Token Plan the same applies with the platform's official per-model
+normalization table (see the VA Token Plan section): the Doubao 2.1 pair
 stops at High because the gateway maps `max` back to `high`, Kimi K2.8
 Preview and unknown `volces.com` models have no ladder, and the gateway
 accepts all effort spellings and normalizes them per model.
@@ -1088,7 +1099,7 @@ secondary sources are recorded rather than silently followed.
 | Hy Token Plan (`hy4`, `hy4-flash`) | TokenHub plan/calling guides (2026-11-04/11-07 updates) behind the [TokenHub console](https://console.cloud.tencent.com/tokenhub/tokenplan), plus the TC-0 live probe (`docs/research/tc0-probe/`) |
 | OpenCode Go (12 presets) | The gateway's own public `GET https://opencode.ai/inference/go/v1/models` — snapshots 2026-11-18 and 2026-11-19 (zero drift between them); [console docs](https://opencode.ai/docs/console/go) for policy |
 | MiniMax M Plan (2 presets) | MiniMax [M Plan overview](https://platform.minimax.cn/docs/m-plan/intro) + FAQ (tier check; quota-query method three `GET /v1/token_plan/remains` with response semantics cross-checked against the official CLI's `resolveQuotaCounts`/quota fixtures, 2026-12-04), the [Chat Completions API reference](https://platform.minimaxi.com/docs/api-reference/text-chat-openai.md) (effort enum, output ceilings, stream usage, `image_url`) and the tool-config pages for both entries (api.minimax.cn / api.minimax.io) — checked 2026-12-03/04 |
-| VA Coding Plan (8 presets) | Volcengine Ark [Coding Plan overview](https://docs.volcengine.com/docs/ark/coding-plan-personal-plan-overview) (supported-models table), [feature release](https://docs.volcengine.com/docs/ark/coding-plan-personal-feature-release) (roster rotation, checked through the 2026-11-25 entry), the [deep-thinking guide](https://docs.volcengine.com/docs/ark/deep-thinking) (per-model effort tables), the tool-config pages for the OpenAI-compatible base URL, the [Base URL and authentication](https://docs.volcengine.com/docs/ark/base-url-and-authentication) page (control-plane AK/SK signing; quota wired 2026-12-04 through `GetCodingPlanUsage` with the V4 signer pinned against SDK-captured signatures) and the [IAM API key doc](https://docs.volcengine.com/docs/iam/api-access-key-management?lang=zh) (console key steps) — checked 2026-12-03/04 |
+| VA Token Plan (9 presets) | Volcengine Ark [Coding Plan overview](https://docs.volcengine.com/docs/ark/coding-plan-personal-plan-overview) (supported-models table), [feature release](https://docs.volcengine.com/docs/ark/coding-plan-personal-feature-release) (roster rotation, checked through the 2026-11-25 entry), the [deep-thinking guide](https://docs.volcengine.com/docs/ark/deep-thinking) (per-model effort tables), the tool-config pages for the OpenAI-compatible base URL, the [Base URL and authentication](https://docs.volcengine.com/docs/ark/base-url-and-authentication) page (control-plane AK/SK signing; quota wired 2026-12-04 through `GetCodingPlanUsage` with the V4 signer pinned against SDK-captured signatures) and the [IAM API key doc](https://docs.volcengine.com/docs/iam/api-access-key-management?lang=zh) (console key steps) — checked 2026-12-03/04 |
 
 Two cross-check databases confirm or challenge the pins and are consulted
 when a value changes:

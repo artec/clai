@@ -59,26 +59,53 @@
     const pinned = options.pinned(item);
     return [...container.querySelectorAll(options.item)].filter((el) => options.pinned(el) === pinned && el.dataset.projectId);
   }
-  function reorderBox(item, options) {
-    const anchor = options.anchor ? item.querySelector(options.anchor) : null;
-    return (anchor || item).getBoundingClientRect();
+  function reorderBox(item) {
+    return item.getBoundingClientRect();
   }
-  function reorderTarget(peers, item, clientY, options) {
+  function reorderSlot(peers, item, clientY) {
+    const index = peers.indexOf(item);
+    const next = peers[index + 1] || null;
+    const self = reorderBox(item);
+    if (clientY >= self.top && clientY <= self.bottom) return { before: next, moved: false };
+    let before = null;
     for (const peer of peers) {
       if (peer === item) continue;
-      const rect = reorderBox(peer, options);
-      if (clientY < rect.top + rect.height / 2) return peer;
+      const rect = reorderBox(peer);
+      if (clientY < rect.top + rect.height / 2) { before = peer; break; }
     }
-    return null;
+    return { before, moved: before !== next };
   }
-  function placeReorderLine(line, item, before, peers, options) {
-    const others = peers.filter((peer) => peer !== item);
-    const anchor = before || others.at(-1) || item;
-    const rect = reorderBox(anchor, options);
+  function placeReorderLine(line, peers, item, before) {
+    const rest = peers.filter((peer) => peer !== item);
+    let above = null;
+    let below = null;
+    if (before) {
+      const index = rest.indexOf(before);
+      below = before;
+      above = index > 0 ? rest[index - 1] : null;
+    } else above = rest.at(-1) || null;
+    const aboveRect = above ? reorderBox(above) : null;
+    const belowRect = below ? reorderBox(below) : null;
+    let top = 0;
+    let left = 0;
+    let width = 0;
+    if (aboveRect && belowRect) {
+      top = (aboveRect.bottom + belowRect.top) / 2;
+      left = Math.min(aboveRect.left, belowRect.left);
+      width = Math.max(aboveRect.width, belowRect.width);
+    } else if (belowRect) {
+      top = belowRect.top;
+      left = belowRect.left;
+      width = belowRect.width;
+    } else if (aboveRect) {
+      top = aboveRect.bottom;
+      left = aboveRect.left;
+      width = aboveRect.width;
+    } else return;
     line.hidden = false;
-    line.style.top = (before ? rect.top : rect.bottom) + 'px';
-    line.style.left = rect.left + 'px';
-    line.style.width = rect.width + 'px';
+    line.style.top = top + 'px';
+    line.style.left = left + 'px';
+    line.style.width = width + 'px';
   }
   function createReorderGhost(item, options, event) {
     const source = (options.anchor && item.querySelector(options.anchor)) || item;
@@ -134,8 +161,10 @@
       event.preventDefault();
       drag.ghost.node.style.transform = `translate(${event.clientX - drag.ghost.x}px, ${event.clientY - drag.ghost.y}px)`;
       const peers = reorderPeers(container, drag.item, options);
-      drag.before = reorderTarget(peers, drag.item, event.clientY, options);
-      placeReorderLine(line, drag.item, drag.before, peers, options);
+      const slot = reorderSlot(peers, drag.item, event.clientY);
+      drag.before = slot.before;
+      if (!slot.moved) { line.hidden = true; return; }
+      placeReorderLine(line, peers, drag.item, drag.before);
       container.dataset.reorderSuppressUntil = String(Date.now() + 1000);
     }
     container.addEventListener('pointerdown', (event) => {

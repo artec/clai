@@ -3110,7 +3110,7 @@ fn model_editor_escape_returns_to_the_picker_in_place() {
     let mut harness = Harness::trusted("snap-model-editor-back", 80, 24);
     harness.type_text("/model ");
     harness.key(KeyCode::Enter);
-    // 2026-12-03：VA Coding Plan + MiniMax M Plan 接入后一级为八厂商
+    // 2026-12-03：VA Token Plan + MiniMax M Plan 接入后一级为八厂商
     // + Custom——Custom 行在索引 8。
     for _ in 0..8 {
         harness.key(KeyCode::Down);

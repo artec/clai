@@ -1014,8 +1014,8 @@ the message that should use the skill.
 - An unknown name fails with the catalog's candidate list.
 
 Skills can also be created, edited or deleted without touching their files:
-**Settings → Skills** in PWA/Desktop has **User** and **Current project**
-scopes. **Project Settings** links to the project view. The authenticated Host
+**Settings → Skills** in PWA/Desktop switches **User** and **Current project**
+with the same control as System prompts. **Project Settings** links to the project view. The authenticated Host
 validates and atomically saves `SKILL.md`; each new run reads its catalog afresh.
 This form manages the instruction text only. Skills with sibling
 `references/`, `scripts/` or `assets/` resources are not deleted by this form;
@@ -1617,7 +1617,7 @@ spanning all eight vendors, open image input — officially-declared for
 `hy4`, `hy4-flash`,
 `hy-deepseek-v4.1-flash-1214`, `hy-k3.1-pro`, `hy-k3`,
 `hy-minimax-m4`, `hy-minimax-m3.1-flash`, `hy-step-5`, the MiniMax M Plan hosted `minimax-deepseek-flash` and thirteen OpenCode Go presets (from the gateway's model
-metadata), plus the seven VA Coding Plan routes following the plan's
+metadata), plus the seven VA Token Plan routes following the plan's
 supported-models table (`va-doubao-seed-2.1-pro`, `va-doubao-seed-2.1-lite`,
 `va-glm-5.3-flash`, `va-deepseek-v4.1-flash`, `va-kimi-k3.1-pro`,
 `va-kimi-k2.8-preview`, `va-minimax-m4` — the last one from the Agent Plan
@@ -2431,7 +2431,7 @@ closure revokes final publication, including diagnostic writes from late replies
 Under **Settings → Capabilities → Smart assistance** (alongside **Model handoff**), **Model activation** lets
 the shared Host keep 5-hour quota windows started for selected built-in vendors that
 carry a 5-hour rolling/periodic window (currently GLM Coding Plan, Kimi Coding Plan,
-OpenCode Go, MiniMax M Plan and VA Coding Plan — MiniMax since 2026-12-04 through the
+OpenCode Go, MiniMax M Plan and VA Token Plan — MiniMax since 2026-12-04 through the
 official `GET /v1/token_plan/remains` quota endpoint. Before that window has
 actually opened, MiniMax answers with a full five hours whose end slides
 forward on every refresh; CLAT treats that full unused span as not started
@@ -3579,11 +3579,11 @@ for the same turn, including after reopening. Each request uses at most 12 recen
 user/assistant messages, 1000 characters per message and 6000 characters total,
 without tools. An unreadable or damaged scheduling file pauses automatic naming,
 but does not disable manual suggestions.
-Built-in DeepSeek, GLM, Qwen, Kimi, Hy, OpenCode Go, VA Coding Plan and
+Built-in DeepSeek, GLM, Qwen, Kimi, Hy, OpenCode Go, VA Token Plan and
 MiniMax M Plan routes use the table-declared
 companion for naming (for example, `k3.1-pro` uses `kimi-for-coding`,
 `hy4` uses `hy4-flash`, `opencode-glm-5.3` uses `opencode-glm-5.3-flash`,
-the VA Coding Plan routes share `va-doubao-seed-2.1-lite`, and
+the VA Token Plan routes share `va-doubao-seed-2.1-lite`, and
 `minimax-m4` uses `minimax-m3.1-flash`); other models and customized routes use the primary
 model. Companion requests
 keep the same endpoint and credentials, use the companion's model settings,
@@ -4720,6 +4720,8 @@ menu and the same right-click menu: Rename project, Pin/Unpin project, and Use
 directory name. The menu button appears on hover or keyboard focus without
 reserving blank text space; touch devices keep it available. In conversation and
 terminal project rows, the menu sits immediately left of the new-item plus button.
+In Settings → Projects it sits immediately left of the same-window switch button,
+so that button stays aligned when the menu appears.
 Renaming uses a
 small form (Enter saves, Escape cancels); failed saves keep the entered name.
 Custom names are trimmed, allow 1–128 Unicode characters, and reject controls.
