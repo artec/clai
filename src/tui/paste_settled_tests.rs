@@ -188,6 +188,16 @@ fn paste_draft_preview_is_bounded_and_double_click_expands_the_chip() {
     );
     assert!(screen.contains("⋮ ("), "{screen}");
     assert!(!screen.contains("Paste preview"), "{screen}");
+    let buffer = harness.terminal.backend().buffer();
+    let preview = (0..buffer.area.height)
+        .flat_map(|y| (0..buffer.area.width).map(move |x| (x, y)))
+        .find(|&(x, y)| buffer[(x, y)].symbol() == "O")
+        .expect("preview shows the first pasted line");
+    assert_eq!(
+        buffer[preview].bg,
+        super::theme::current().bg_base,
+        "the paste preview uses the same fill as other dialogs"
+    );
     let area = harness.app.input_area;
     let buffer = harness.terminal.backend().buffer();
     let (x, y) = (area.y + 1..area.bottom() - 1)

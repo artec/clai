@@ -338,6 +338,47 @@ fn project_pinning_is_a_stable_display_projection_not_restore_order() {
 }
 
 #[test]
+fn project_drag_reorders_within_a_pin_group_and_rejects_the_other_group() {
+    let (root, mut host, _, _) = fixture("directory-drag-order");
+    let mut ids = Vec::new();
+    for name in ["a", "b", "c"] {
+        ids.push(
+            host.storage
+                .control
+                .register_workspace(&format!("/unavailable/{name}"), name, &[])
+                .unwrap(),
+        );
+    }
+    for index in [2, 1] {
+        host.update_workspace(
+            Some(&ids[index]),
+            None,
+            super::super::WorkspaceUpdate {
+                pinned: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    let titles = |host: &super::super::HostApplication| {
+        host.workspace_directory()[..3]
+            .iter()
+            .map(|row| row.title.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(titles(&host), vec!["b", "c", "a"]);
+    host.reorder_workspace(&ids[2], Some(&ids[1])).unwrap();
+    assert_eq!(titles(&host), vec!["c", "b", "a"]);
+    assert!(host.reorder_workspace(&ids[2], Some(&ids[0])).is_err());
+    assert_eq!(titles(&host), vec!["c", "b", "a"]);
+    host.reorder_workspace(&ids[2], None).unwrap();
+    assert_eq!(titles(&host), vec!["b", "c", "a"]);
+    host.close().unwrap();
+    drop(host);
+    crate::test_support::cleanup_tree(&root);
+}
+
+#[test]
 fn removed_project_keeps_files_and_session_identity_and_can_be_readded() {
     let (root, mut host, first, _) = fixture("directory-remove");
     let app = host.attach(first.clone()).unwrap();

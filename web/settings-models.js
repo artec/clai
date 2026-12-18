@@ -1,4 +1,6 @@
 /* Built-in routes come from the same Host catalog as TUI, never a second model table. */
+const SAVED_KEY_MASK = '**********';
+const revealedKeys = new WeakMap();
 const settingsPresetRows = new Map();
 const settingsPresetEntries = new Map([
   ['Qwen Token Plan', { field: 'qwen_entry', values: ['aliyun', 'qianwen'] }],
@@ -31,6 +33,7 @@ function renderSettingsPresets(view) {
     }
     if (restored) row.select.value = previous; else row.edited = false;
     const active = !view.active_profile && presets.some(preset => preset.id === view.current.preset);
+    row.element.classList.toggle('is-current', active);
     row.active.hidden = !active;
     if (!row.edited && active) row.select.value = view.current.preset;
     row.entry?.sync(view);
@@ -69,12 +72,12 @@ function settingsPresetEntry(choice, active, key, apply) {
     if (active.hidden) return;
     disable(true);
     void modelAction(apply, async () => {
-      const submittedKey = key.value;
+      const submittedKey = presetKeyDraft(key);
       const params = { entry: requested };
       if (submittedKey) params.api_key = submittedKey;
       await rpc('model.preset.entry', params);
       current = requested;
-      if (key.value === submittedKey) key.value = '';
+      if (submittedKey && key.value === submittedKey) key.value = '';
     }).finally(() => { clear(); disable(false); });
   });
   return {
@@ -136,7 +139,7 @@ function settingsPresetRow(vendor) {
   const apply = el('button', 'secondary', () => settingsUi('apply_preset')); apply.type = 'button';
   preparePresetKey(key, vendor);
   let row;
-  const keys = mountPresetKey(vendor, key, () => row);
+  const keys = mountPresetKey(vendor, key, () => row, () => paintPresetApply(apply, key, keys.saved()));
   heading.append(el('strong', '', vendor));
   const entryChoice = settingsPresetEntries.get(vendor);
   const entry = entryChoice ? settingsPresetEntry(entryChoice, active, key, apply) : null;
@@ -153,8 +156,9 @@ function settingsPresetRow(vendor) {
   entry?.onPending(() => { if (row.view) row.keys.sync(row.view); });
   select.onchange = () => { row.edited = true; };
   apply.onclick = async () => {
+    const submittedKey = presetKeyDraft(key);
+    if (!submittedKey && !keys.saved()) return;
     const params = { id: select.value };
-    const submittedKey = key.value;
     if (submittedKey) params.api_key = submittedKey;
     if (entry?.pending) params.entry = entry.pending;
     select.disabled = true;
@@ -173,6 +177,21 @@ function settingsPresetRow(vendor) {
   };
   controls.append(select, keys.field, apply); element.append(heading, controls);
   return row;
+}
+
+function presetKeyDraft(input) {
+  const value = input.value.trim();
+  const revealed = revealedKeys.get(input) || '';
+  if (!value || value === SAVED_KEY_MASK || (revealed && value === revealed)) return '';
+  return value;
+}
+
+function paintPresetApply(apply, input, saved) {
+  const draft = presetKeyDraft(input);
+  apply.disabled = !draft && !saved;
+  CLATI18n.bind(apply, 'textContent', () => settingsUi(draft ? 'save_key' : 'apply_preset'));
+  if (apply.disabled) CLATI18n.bind(apply, 'title', () => settingsUi('key_required'));
+  else apply.removeAttribute('title');
 }
 
 function preparePresetKey(input, vendor) {
@@ -212,20 +231,32 @@ function runKeyAction(button, action) {
 
 function bindKeyReveal(button, input, request, state, paint) {
   button.addEventListener('click', () => runKeyAction(button, async () => {
-    if (state.shown) { state.shown = false; input.type = 'password'; paint(); return; }
+    if (state.shown) {
+      state.shown = false;
+      if (input.value === state.revealed) {
+        input.type = 'text';
+        input.value = SAVED_KEY_MASK;
+      } else input.type = 'password';
+      revealedKeys.delete(input);
+      paint();
+      state.onEdit?.();
+      return;
+    }
     const body = await rpc('model.credential.reveal', request());
     state.revealed = body.api_key || '';
+    revealedKeys.set(input, state.revealed);
     input.value = state.revealed;
     input.type = 'text';
     state.shown = true;
     paint();
+    state.onEdit?.();
   }));
 }
 
 function bindKeyCopy(button, input, request, paint) {
   button.addEventListener('click', () => runKeyAction(button, async () => {
     let text = input.value;
-    if (!text) text = (await rpc('model.credential.reveal', request())).api_key || '';
+    if (!text || text === SAVED_KEY_MASK) text = (await rpc('model.credential.reveal', request())).api_key || '';
     if (!text || !navigator.clipboard?.writeText) throw CLATI18n.error(CLATI18n.msg('web.copy_failed', {}, 'Copy failed'));
     await navigator.clipboard.writeText(text);
     button.replaceChildren(svgIcon('check'));
@@ -247,10 +278,10 @@ function bindKeyClear(button, request, label, conceal, host, afterClear) {
   }));
 }
 
-function mountKeyActions(input, host, request, label, afterClear) {
+function mountKeyActions(input, host, request, label, afterClear, onEdit) {
   const showButton = keyIconButton(), copyButton = keyIconButton(), clearButton = keyIconButton();
   host.append(showButton, copyButton, clearButton);
-  const state = { shown: false, revealed: '' };
+  const state = { shown: false, revealed: '', onEdit };
   let bound = null;
   const paint = () => paintKeyActions(showButton, copyButton, clearButton, state.shown);
   function conceal(force) {
@@ -277,7 +308,8 @@ function mountKeyActions(input, host, request, label, afterClear) {
     },
     noteSlot(id) {
       if (bound !== null && bound !== id && input.value && input.value === state.revealed) conceal(true);
-      else if (bound !== null && bound !== id) { state.shown = false; input.type = 'password'; state.revealed = ''; paint(); }
+      else if (bound !== null && bound !== id && input.value === SAVED_KEY_MASK) input.value = '';
+      else if (bound !== null && bound !== id) { state.shown = false; input.type = 'password'; revealedKeys.delete(input); state.revealed = ''; paint(); }
       bound = id;
     },
     syncConfigured(configured) {
@@ -291,7 +323,7 @@ function presetKeySlots(vendor, row) {
   return (row?.view?.preset_keys || []).filter((slot) => slot.vendor === vendor);
 }
 
-function mountPresetKey(vendor, input, rowOf) {
+function mountPresetKey(vendor, input, rowOf, onEdit) {
   const host = el('span', 'model-key-actions');
   host.hidden = true;
   const field = el('div', 'model-key-field');
@@ -308,13 +340,19 @@ function mountPresetKey(vendor, input, rowOf) {
     if (!entry || !presetKeySlots(vendor, row).some((slot) => slot.entry) || !choice) return vendor;
     return vendor + ' · ' + settingsUi(choice.field + '_' + entry);
   };
+  let saved = false;
+  input.addEventListener('input', () => {
+    if (presetKeyDraft(input)) input.type = 'password';
+    onEdit?.();
+  });
   const actions = mountKeyActions(input, host, request, label, async () => {
     await refreshModelSettings();
     await refreshWorkbench();
-  });
+  }, onEdit);
   return {
     field,
     conceal: actions.conceal,
+    saved() { return saved; },
     sync(view) {
       const row = rowOf();
       if (row) row.view = view;
@@ -323,7 +361,21 @@ function mountPresetKey(vendor, input, rowOf) {
       const entry = split ? (row?.entry?.displayed() || '') : '';
       actions.noteSlot(vendor + '\n' + entry);
       actions.ifBlank();
-      actions.syncConfigured(slots.some((slot) => slot.configured && (!split || slot.entry === entry)));
+      const currentSaved = slots.some((slot) => slot.configured && (!split || slot.entry === entry));
+      saved = currentSaved;
+      const revealed = revealedKeys.get(input) || '';
+      const showingSecret = revealed && input.value === revealed;
+      if (!presetKeyDraft(input) && !showingSecret) {
+        input.type = currentSaved ? 'text' : 'password';
+        input.value = currentSaved ? SAVED_KEY_MASK : '';
+      }
+      actions.syncConfigured(currentSaved);
+      onEdit?.();
+      if (!row?.entry) return;
+      for (const radio of row.entry.group.querySelectorAll('input')) {
+        const keyed = slots.some((slot) => slot.configured && (!slot.entry || slot.entry === radio.value));
+        radio.closest('label')?.classList.toggle('has-key', keyed);
+      }
     },
   };
 }

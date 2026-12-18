@@ -100,6 +100,11 @@ html[data-native-frame="windows"] .application-toolbar { padding-right: 150px; }
 #session-panel { min-height: 0; flex: 1; overflow: auto; }
 #session-count { display: none; }
 .project-group { --project-row-inset: 4px; --project-icon-slot: 25px; --session-title-inset: calc(var(--project-row-inset) + var(--project-icon-slot) + 5px); min-width: 0; }
+.project-group .project-directory-row { cursor: grab; }
+.project-group.is-dragging { opacity: 0.55; }
+.project-group.is-dragging .project-directory-row { cursor: grabbing; }
+.project-reorder-line { position: fixed; z-index: 40; height: 2px; margin-top: -1px; border-radius: 1px; background: var(--accent); pointer-events: none; }
+body > .project-reorder-ghost { position: fixed; z-index: 60; margin: 0; opacity: 0.78; pointer-events: none; border-radius: 8px; background: var(--surface-raised); box-shadow: 0 10px 28px rgb(0 0 0 / 28%); }
 .project-group-head { position: relative; display: flex; align-items: center; gap: 2px; padding-inline: var(--project-row-inset); }
 .project-group-head { border-radius: 8px; }
 .project-group-head:is(:hover, :focus-within) { background: var(--surface-raised); }

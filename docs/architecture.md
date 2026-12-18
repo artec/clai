@@ -2371,6 +2371,8 @@ client; changing locale rebinds guide text and refilters the existing search.
 
 `HostApplication::update_workspace` owns validated name/pin patches; the shared
 `WorkspaceUpdate` port and authenticated `workspace.update` RPC expose intent.
+`workspace.reorder` moves a project before another project in the same pin
+group, or to the end of that group when `beforeProjectId` is absent.
 Requests identify a registered `projectId` or an existing mounted `routeId` and
 carry an `edit` object (`title`, `reset_title`, `pinned`). The response contains the
 updated `project` directory entry. Path authority stays in the core. Directory

@@ -48,6 +48,14 @@
       const error = node('p', 'project-directory-error'); error.id = 'project-directory-error'; error.setAttribute('role', 'status');
       const panel = context.root.querySelector('#session-panel');
       panel.append(tree, error);
+      this.host.organization.bindReorder(tree, {
+        handle: '.project-directory-row',
+        item: '.project-group',
+        anchor: '.project-group-head',
+        pinned: (el) => el.classList.contains('pinned'),
+        commit: (id, before) => this.host.organization.reorder(id, before),
+        onError: (error) => this.failure(error),
+      });
       const value = { tree, error, groups: new Map(), list: panel.querySelector('#session-list'), empty: panel.querySelector('#session-empty') };
       this.contexts.set(context, value); return value;
     }
@@ -79,6 +87,8 @@
       });
       toggle.dataset.action = 'toggle-project'; toggle.append(glyph('m9 5 7 7-7 7'));
       const title = button('project-directory-row', () => row.title || row.root, () => {
+        const tree = title.closest('#project-directory');
+        if (tree && Date.now() < Number(tree.dataset.reorderSuppressUntil || 0)) return;
         void this.host.open(row).catch(error => this.failure(error));
       });
       title.dataset.projectRoute = row.route_id || '';
@@ -89,6 +99,8 @@
       // trigger the work-area entry clicks; its disabled state carries the builtin
       // gate. No page globals: this file's scope cannot resolve all of them.
       title.addEventListener('click', () => {
+        const tree = title.closest('#project-directory');
+        if (tree && Date.now() < Number(tree.dataset.reorderSuppressUntil || 0)) return;
         const key = this.key(row), now = Date.now();
         if (lastProjectClick.key === key && now - lastProjectClick.at <= DOUBLE_CLICK_MS) {
           lastProjectClick = { key: null, at: 0 };
@@ -154,6 +166,7 @@
       labelButton(group.toggle, () => text(value.expanded ? 'collapse_project' : 'expand_project', { name: row.title || row.root }));
       group.title.setAttribute('aria-current', String(active));
       group.body.hidden = !value.expanded;
+      group.group.dataset.projectId = row.project_id || '';
       group.group.classList.toggle('pinned', !!row.pinned);
       group.unpin.hidden = !row.pinned;
       CLATI18n.bind(group.title.querySelector('.project-directory-name'),'textContent',()=>row.title||row.root);

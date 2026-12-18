@@ -63,6 +63,8 @@
 //! 方式三，Bearer 订阅 Key；cn/io/www/minimaxi 各 API 主机同路径同答）
 //! 读取 → 已登记 `vendor_has_five_hour_limit`，cn/io 双入口各一个激活
 //! 目标（`minimax:cn`/`minimax:io`，GLM bigmodel/zai 同款语义）。
+//! 计数为 0 且剩余时长仍是整窗的占位不算出倒计时，激活才会发出。
+//! 窗打开后计数可以一直是 0，倒计时改看剩余时长。
 
 use super::{CLAT_UA, MiniMaxPlanEntry, ModelPreset, ModelProtocol, OFFICIAL_VISION_CAPS};
 

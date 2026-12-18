@@ -2432,7 +2432,11 @@ Under **Settings → Capabilities → Smart assistance** (alongside **Model hand
 the shared Host keep 5-hour quota windows started for selected built-in vendors that
 carry a 5-hour rolling/periodic window (currently GLM Coding Plan, Kimi Coding Plan,
 OpenCode Go, MiniMax M Plan and VA Coding Plan — MiniMax since 2026-12-04 through the
-official `GET /v1/token_plan/remains` quota endpoint. GLM, MiniMax and VA each have
+official `GET /v1/token_plan/remains` quota endpoint. Before that window has
+actually opened, MiniMax answers with a full five hours whose end slides
+forward on every refresh; CLAT treats that full unused span as not started
+and still sends the activation request. Once the window is open the countdown
+comes back even if the usage counters stay at zero. GLM, MiniMax and VA each have
 two entries and two key slots. The activation list offers only the entry currently
 chosen in model settings; a key already saved on the other entry stays in that slot
 and is not listed until that entry is the chosen one. VA quota is read through the
@@ -3506,7 +3510,8 @@ keeps its storage-root lease. If every project is active, opening another
 project fails with a capacity error rather than disrupting existing work.
 
 Authenticated clients can call `host.describe`, `workspace.list`, `workspace.directory`,
-`workspace.update`, `workspace.open` (`root`, optional boolean `trust`), and `host.stop`.
+`workspace.update`, `workspace.reorder` (`projectId`, optional `beforeProjectId`),
+`workspace.open` (`root`, optional boolean `trust`), and `host.stop`.
 `host.takeover` additionally requires the exact instance id and a strictly
 newer product version; it serves the native startup upgrade flow described
 earlier and is rejected for same-version or older clients.
@@ -3523,8 +3528,11 @@ compare a CLAT executable identity and continue to attach normally.
 
 `workspace.list` retains its mounted-route listing. `workspace.directory` returns
 a read-only `projects` array merging persisted registrations and mounted runtime
-summaries, with pinned projects first and original registration order retained within
-each group (fresh mounted projects append to the base order). Each entry
+summaries, with pinned projects first. Within the pinned projects, and within the
+other projects, order starts as registration order and changes when a project
+row is dragged. A pinned project cannot be dropped among unpinned projects.
+Sessions stay ordered by the latest exchange. Fresh mounted projects append to
+the base order. Each entry
 separates the persistent `project_id` from the current `route_id`/`api_prefix`;
 an untouched project has a null persistent id, and an unmounted entry has no route.
 Entries include root/title, pinned state, mounted state, active-session pointer, Agent Run and
@@ -4689,8 +4697,9 @@ clearing continue to apply. This layout does not add new Agent capabilities.
 
 Built-in model settings show the Host catalog grouped by the same vendors as
 the TUI picker. Choose a model, optionally supply its API key, then
-Apply model to activate it across projects. A blank key retains that vendor's
-saved key. A saved key can be shown, copied, or cleared. Clearing removes the
+Use model to activate it across projects. A saved key appears as asterisks.
+Editing that field changes the button to Save key, which stores the new key.
+A saved key can be shown, copied, or cleared. Clearing removes the
 remembered key and returns the active route to not configured when that key is
 the one in use. Custom profiles remain available below and offer the same
 controls when a key is saved. Leaving Settings clears unsubmitted keys. The

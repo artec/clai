@@ -46,9 +46,110 @@
     function menuButton(row,extra=[]){const item=button('icon-button project-more',null,()=>menu(row,item,null,extra));item.append(icon('more'));for(const attr of ['aria-label','title'])CLATI18n.attribute(item,attr,()=>text('more'));item.setAttribute('aria-haspopup','menu');return item;}
     function bind(target,row,anchor,extra=[]){target.classList.add('project-organizable');target.oncontextmenu=event=>{event.preventDefault();menu(row,anchor,event,extra);};}
     function close(){closeMenu();closeDialog();}
+    async function reorder(projectId, beforeProjectId){
+      if(!projectId||projectId===beforeProjectId)return false;
+      await request('workspace.reorder',{projectId,beforeProjectId:beforeProjectId||null});
+      await refresh(true);return true;
+    }
     window.addEventListener('clat:project-activated',close);
     window.addEventListener('popstate',close);
-    return {accept,get:root=>records.get(root),rows:()=>ordered,menuButton,bind,setPinned:(row,pinned)=>update(row,{pinned}),close};
+    return {accept,get:root=>records.get(root),rows:()=>ordered,menuButton,bind,setPinned:(row,pinned)=>update(row,{pinned}),reorder,bindReorder,close};
+  }
+  function reorderPeers(container, item, options) {
+    const pinned = options.pinned(item);
+    return [...container.querySelectorAll(options.item)].filter((el) => options.pinned(el) === pinned && el.dataset.projectId);
+  }
+  function reorderBox(item, options) {
+    const anchor = options.anchor ? item.querySelector(options.anchor) : null;
+    return (anchor || item).getBoundingClientRect();
+  }
+  function reorderTarget(peers, item, clientY, options) {
+    for (const peer of peers) {
+      if (peer === item) continue;
+      const rect = reorderBox(peer, options);
+      if (clientY < rect.top + rect.height / 2) return peer;
+    }
+    return null;
+  }
+  function placeReorderLine(line, item, before, peers, options) {
+    const others = peers.filter((peer) => peer !== item);
+    const anchor = before || others.at(-1) || item;
+    const rect = reorderBox(anchor, options);
+    line.hidden = false;
+    line.style.top = (before ? rect.top : rect.bottom) + 'px';
+    line.style.left = rect.left + 'px';
+    line.style.width = rect.width + 'px';
+  }
+  function createReorderGhost(item, options, event) {
+    const source = (options.anchor && item.querySelector(options.anchor)) || item;
+    const rect = source.getBoundingClientRect();
+    const ghost = source.cloneNode(true);
+    ghost.classList.add('project-reorder-ghost');
+    ghost.style.left = rect.left + 'px';
+    ghost.style.top = rect.top + 'px';
+    ghost.style.width = rect.width + 'px';
+    ghost.style.height = rect.height + 'px';
+    document.body.append(ghost);
+    return { node: ghost, x: event.clientX, y: event.clientY };
+  }
+  function bindReorder(container, options) {
+    const line = node('div', 'project-reorder-line');
+    line.hidden = true;
+    document.body.append(line);
+    let drag = null;
+    container.addEventListener('click', (event) => {
+      if (Date.now() >= Number(container.dataset.reorderSuppressUntil || 0)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, true);
+    function endDrag(event, commit) {
+      if (!drag || (event && event.pointerId !== drag.pointer)) return;
+      const current = drag;
+      drag = null;
+      line.hidden = true;
+      current.ghost?.node.remove();
+      current.item.classList.remove('is-dragging');
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', cancel);
+      if (!current.active) return;
+      container.dataset.reorderSuppressUntil = String(Date.now() + 500);
+      if (!commit) return;
+      const peers = reorderPeers(container, current.item, options);
+      const next = peers[peers.indexOf(current.item) + 1] || null;
+      if (current.before === next) return;
+      options.commit(current.id, current.before?.dataset.projectId || null).catch(options.onError);
+    }
+    function finish(event) { endDrag(event, true); }
+    function cancel(event) { endDrag(event, false); }
+    function move(event) {
+      if (!drag || event.pointerId !== drag.pointer) return;
+      if (!drag.active) {
+        if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 6) return;
+        drag.active = true;
+        drag.item.classList.add('is-dragging');
+        drag.ghost = createReorderGhost(drag.item, options, event);
+        container.dataset.reorderSuppressUntil = String(Date.now() + 1000);
+      }
+      event.preventDefault();
+      drag.ghost.node.style.transform = `translate(${event.clientX - drag.ghost.x}px, ${event.clientY - drag.ghost.y}px)`;
+      const peers = reorderPeers(container, drag.item, options);
+      drag.before = reorderTarget(peers, drag.item, event.clientY, options);
+      placeReorderLine(line, drag.item, drag.before, peers, options);
+      container.dataset.reorderSuppressUntil = String(Date.now() + 1000);
+    }
+    container.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0 || drag) return;
+      const handle = event.target.closest(options.handle);
+      if (!handle || !container.contains(handle)) return;
+      if (options.ignore && event.target.closest(options.ignore)) return;
+      const item = handle.closest(options.item);
+      if (!item?.dataset.projectId) return;
+      drag = { pointer: event.pointerId, x: event.clientX, y: event.clientY, item, id: item.dataset.projectId, active: false, before: null, ghost: null };
+      window.addEventListener('pointermove', move, { passive: false });
+      window.addEventListener('pointerup', finish);
+      window.addEventListener('pointercancel', cancel);
+    });
   }
   globalThis.CLATProjectOrganization=Object.freeze({create});
 })();

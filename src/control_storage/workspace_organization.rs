@@ -95,6 +95,19 @@ impl ControlStorage {
             |state| state.registry.update_organization(path, edit),
         )
     }
+
+    pub(crate) fn reorder_workspace(
+        &self,
+        id: &str,
+        before: Option<&str>,
+    ) -> Result<(), ControlError> {
+        self.commit(
+            self.lock(),
+            |state| self.save_registry(state),
+            |state| state.registry.reorder_display(id, before),
+        )?
+        .map_err(|key| ControlError(key.into()))
+    }
 }
 
 #[cfg(test)]

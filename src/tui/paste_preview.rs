@@ -132,10 +132,10 @@ fn preview_block() -> Block<'static> {
     Block::default()
         .borders(Borders::ALL)
         .border_type(glyphs::border_type())
-        .border_style(Style::default().fg(palette.gray))
+        .border_style(Style::default().fg(palette.modal_border))
         .style(
             Style::default()
-                .bg(palette.bg_light)
+                .bg(palette.bg_base)
                 .fg(palette.text_primary),
         )
 }
@@ -165,7 +165,7 @@ fn paint_paste_hint(frame: &mut Frame, area: Rect, hint: Line<'static>) {
     if width < 8 || area.height == 0 {
         return;
     }
-    let background = theme::current().bg_light;
+    let background = theme::current().bg_base;
     let fitted = fit_hint(hint, width, background);
     let hint_area = Rect::new(
         area.x + 2,
@@ -197,14 +197,15 @@ fn draft_preview_rows(
     body: usize,
     locale: LocaleContext,
 ) -> Vec<Line<'static>> {
-    let line = |text| Line::raw(truncate_display_width(text, width));
+    let background = Style::default().bg(theme::current().bg_base);
+    let line = |text| Line::styled(truncate_display_width(text, width), background);
     if lines <= body || body <= 1 {
         return text.split('\n').take(body).map(line).collect();
     }
     let head = body / 2;
     let tail = body - head - 1;
     let mut rows: Vec<_> = text.split('\n').take(head).map(line).collect();
-    rows.push(hidden_row(lines - head - tail, width, locale, false));
+    rows.push(hidden_row(lines - head - tail, width, locale, false).style(background));
     let last: Vec<_> = text.rsplit('\n').take(tail).collect();
     rows.extend(last.into_iter().rev().map(line));
     rows

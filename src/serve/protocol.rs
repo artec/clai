@@ -108,6 +108,7 @@ pub(crate) const RPC_METHODS: &[&str] = &[
     "workspace.list",
     "workspace.directory",
     "workspace.update",
+    "workspace.reorder",
     "workspace.open",
     "workbench.info",
     "jobs.list",

@@ -436,8 +436,11 @@ fn kimi_legacy_allowance_items(body: &Value) -> Option<Vec<AllowanceItem>> {
 /// 周窗 `weekly_boost_permille` 为加成系数（1500=1.5×，官方展示口径
 /// base×permille/1000），保守封顶 100。重置时刻优先绝对 `end_time`/
 /// `weekly_end_time`（epoch 毫秒，官方类型必填），缺失时观测时刻 +
-/// `remains_time`（距窗末毫秒）。类目间同窗取更紧（`general` 与
-/// `video` 的周窗合并，keep_tightest_per_window）。
+/// `remains_time`（距窗末毫秒）。计数都是 0、剩余仍是 100%、剩余时长
+/// 仍是整窗时，窗还没打开：服务端把起止时刻写成「这次查询 + 整窗」，
+/// 每次刷新都重新滑动，不能当成已启动的倒计时。打开后计数可以一直
+/// 是 0，剩余百分比和剩余时长才是实值，倒计时照常保留。类目间同窗
+/// 取更紧（`general` 与 `video` 的周窗合并，keep_tightest_per_window）。
 fn minimax_allowance_items(body: &Value, observed_at: Option<u64>) -> Option<Vec<AllowanceItem>> {
     let rows = body["model_remains"].as_array()?;
     let mut items = Vec::new();
@@ -482,6 +485,41 @@ const MINIMAX_WEEKLY_WINDOW: MinimaxWindowFields = MinimaxWindowFields {
     remains: "weekly_remains_time",
 };
 
+fn minimax_counts_are_zero(row: &Value, fields: &MinimaxWindowFields) -> bool {
+    let count = |name: &str| row.get(name).and_then(numeric).unwrap_or(0.0);
+    count(fields.total) == 0.0 && count(fields.reported) == 0.0
+}
+
+/// 未打开的占位窗：计数是 0、剩余仍是 100%，并且剩余时长还是整窗
+/// （实测只比 5 小时 / 7 天少几毫秒，每次查询都整段滑动）。
+/// 打开之后计数可以一直是 0，剩余百分比和剩余时长才会往下走。
+fn minimax_unopened_placeholder(
+    row: &Value,
+    fields: &MinimaxWindowFields,
+    observed_at: Option<u64>,
+) -> bool {
+    if !minimax_counts_are_zero(row, fields) {
+        return false;
+    }
+    if row
+        .get(fields.percent)
+        .and_then(numeric)
+        .is_some_and(|percent| percent < 100.0)
+    {
+        return false;
+    }
+    let full_ms = fields.hours.saturating_mul(3_600_000);
+    let near_full =
+        |span: u64| span <= full_ms.saturating_add(5_000) && span.saturating_add(5_000) >= full_ms;
+    if let Some(span) = row.get(fields.remains).and_then(Value::as_u64) {
+        return near_full(span);
+    }
+    match (allowance_reset_millis(row.get(fields.ends)), observed_at) {
+        (Some(end), Some(observed)) if end > observed => near_full(end - observed),
+        _ => false,
+    }
+}
+
 fn minimax_window_item(
     row: &Value,
     fields: &MinimaxWindowFields,
@@ -509,12 +547,18 @@ fn minimax_window_item(
     {
         remaining *= permille / 1000.0;
     }
-    let reset_at = allowance_reset_millis(row.get(fields.ends)).or_else(|| {
-        let remains_ms = row.get(fields.remains)?.as_u64().filter(|ms| *ms > 0)?;
-        observed_at
-            .and_then(|observed| observed.checked_add(remains_ms))
-            .filter(|reset| (0..=8_640_000_000_000_000).contains(reset))
-    });
+    // 只有整窗占位才丢掉重置时刻。打开后计数仍可能是 0，
+    // 倒计时要留着。耗尽窗（status 2）同样保留重置时刻。
+    let reset_at = if !exhausted && minimax_unopened_placeholder(row, fields, observed_at) {
+        None
+    } else {
+        allowance_reset_millis(row.get(fields.ends)).or_else(|| {
+            let remains_ms = row.get(fields.remains)?.as_u64().filter(|ms| *ms > 0)?;
+            observed_at
+                .and_then(|observed| observed.checked_add(remains_ms))
+                .filter(|reset| (0..=8_640_000_000_000_000).contains(reset))
+        })
+    };
     Some(AllowanceItem {
         kind: "quota".into(),
         value: format_quota_percent(remaining.clamp(0.0, 100.0)),
@@ -945,6 +989,111 @@ mod tests {
         let login_fail = serde_json::json!({"base_resp":{"status_code":1004,
             "status_msg":"login fail: Please carry the API secret key in the 'Authorization' field of the request header"}});
         assert!(parse_allowance("minimax", &login_fail, None).is_none());
+    }
+
+    /// 窗还没打开时，服务端把 `start_time` 写成本次查询时刻、
+    /// `end_time` 写成整窗之后，计数保持 0。这不是已启动的倒计时，
+    /// 不能带重置时刻，否则激活会把它当成进行中而跳过。
+    #[test]
+    fn minimax_unopened_window_does_not_publish_a_sliding_countdown() {
+        let body = serde_json::json!({"model_remains":[{
+            "model_name":"general",
+            "start_time":1797556428597u64,
+            "end_time":1797574428597u64,
+            "remains_time":17999992u64,
+            "current_interval_total_count":0,
+            "current_interval_usage_count":0,
+            "current_interval_status":1,
+            "current_interval_remaining_percent":100,
+            "current_weekly_total_count":0,
+            "current_weekly_usage_count":0,
+            "weekly_start_time":1797556428597u64,
+            "weekly_end_time":1798161228597u64,
+            "weekly_remains_time":604799992u64,
+            "current_weekly_status":1,
+            "current_weekly_remaining_percent":100
+        }]});
+        let value = parse_allowance("minimax", &body, Some(1797556428597)).unwrap();
+        assert_eq!(value.items.len(), 2);
+        for item in &value.items {
+            assert_eq!(item.value, "100");
+            assert!(
+                item.reset_at.is_none(),
+                "unopened {}h window published a countdown",
+                item.window_hours.unwrap_or(0)
+            );
+        }
+    }
+
+    /// 窗打开后计数可以一直是 0，剩余百分比和 `end_time` 才是实值。
+    /// 已经走了约 11 分钟的 5 小时 / 7 天窗必须保留倒计时。
+    #[test]
+    fn minimax_opened_window_keeps_countdown_when_counts_stay_zero() {
+        let body = serde_json::json!({"model_remains":[{
+            "model_name":"general",
+            "start_time":1797557502260u64,
+            "end_time":1797575502260u64,
+            "remains_time":17325609u64,
+            "current_interval_total_count":0,
+            "current_interval_usage_count":0,
+            "current_interval_status":1,
+            "current_interval_remaining_percent":99,
+            "current_weekly_total_count":0,
+            "current_weekly_usage_count":0,
+            "weekly_start_time":1797557502260u64,
+            "weekly_end_time":1798162302260u64,
+            "weekly_remains_time":604125609u64,
+            "current_weekly_status":1,
+            "current_weekly_remaining_percent":99
+        }]});
+        let value = parse_allowance("minimax", &body, Some(1797558176487)).unwrap();
+        let interval = value
+            .items
+            .iter()
+            .find(|i| i.window_hours == Some(5))
+            .unwrap();
+        let weekly = value
+            .items
+            .iter()
+            .find(|i| i.window_hours == Some(168))
+            .unwrap();
+        assert_eq!(interval.value, "99");
+        assert_eq!(interval.reset_at, Some(1797575502260));
+        assert_eq!(weekly.value, "99");
+        assert_eq!(weekly.reset_at, Some(1798162302260));
+    }
+
+    /// 刚打开、百分比四舍五入仍是 100% 时，剩余时长已经短于整窗，倒计时要留着。
+    #[test]
+    fn minimax_started_window_keeps_countdown_while_percent_still_reads_full() {
+        let body = serde_json::json!({"model_remains":[{
+            "model_name":"general",
+            "end_time":1797574428597u64,
+            "remains_time":17325609u64,
+            "current_interval_total_count":0,
+            "current_interval_usage_count":0,
+            "current_interval_status":1,
+            "current_interval_remaining_percent":100,
+            "weekly_end_time":1798161628597u64,
+            "weekly_remains_time":604125609u64,
+            "current_weekly_total_count":0,
+            "current_weekly_usage_count":0,
+            "current_weekly_status":1,
+            "current_weekly_remaining_percent":100
+        }]});
+        let value = parse_allowance("minimax", &body, Some(1797557102988)).unwrap();
+        let interval = value
+            .items
+            .iter()
+            .find(|i| i.window_hours == Some(5))
+            .unwrap();
+        let weekly = value
+            .items
+            .iter()
+            .find(|i| i.window_hours == Some(168))
+            .unwrap();
+        assert_eq!(interval.reset_at, Some(1797574428597));
+        assert_eq!(weekly.reset_at, Some(1798161628597));
     }
 
     /// `end_time` 缺失时用观测时刻 + `remains_time`（距窗末毫秒）推导

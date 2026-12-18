@@ -163,6 +163,24 @@ impl HostApplication {
         row.pinned = record.pinned;
         Ok(row)
     }
+
+    /// Drag order stays inside the pinned group or inside the other projects.
+    pub fn reorder_workspace(
+        &self,
+        project_id: &str,
+        before: Option<&str>,
+    ) -> Result<(), super::ApplicationError> {
+        self.storage
+            .control
+            .reorder_workspace(project_id, before)
+            .map_err(|error| {
+                if error.0.starts_with("project_org.") {
+                    organization_error(&error.0)
+                } else {
+                    super::ApplicationError::new(error.to_string())
+                }
+            })
+    }
 }
 
 impl TrustedProjectApplication {

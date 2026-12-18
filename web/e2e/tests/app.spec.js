@@ -891,6 +891,7 @@ test(`delayed profile reads cannot overwrite newer form state: ${transition}`, a
   if (transition === 'input') {
     await page.fill('#model-profile-model', 'newer-user-draft-after-read');
   } else if (transition === 'new') {
+    await page.click('#model-profile-cancel');
     await page.click('#model-profile-new');
     await expect(page.locator('#model-profile-name')).toBeFocused();
     await expect(page.locator('#model-profile-key')).toHaveValue('');

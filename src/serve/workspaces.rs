@@ -42,6 +42,7 @@ pub(crate) const HOST_METHODS: &[&str] = &[
     "workspace.list",
     "workspace.directory",
     "workspace.update",
+    "workspace.reorder",
     "terminal.directory",
     "task.directory",
     "workspace.open",
@@ -332,8 +333,8 @@ impl WorkspaceHost {
             let value = reader.read().map_err(super::protocol::app_error)?;
             return serde_json::to_value(value).map_err(|e| RpcError::internal(e.to_string()));
         }
-        if method == "workspace.update" {
-            return self.update_workspace(params);
+        if let Some(value) = self.workspace_edit(method, params)? {
+            return Ok(value);
         }
         if method == "host.account_allowances" {
             return self.account_allowances(params);

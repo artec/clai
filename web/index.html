@@ -430,17 +430,20 @@
     <section class="settings-section model-settings" data-settings-panel="models" hidden>
       <div class="settings-copy">
         <h3><span data-i18n="web.model_profiles">Model profiles</span> <span class="section-kicker" data-i18n="web.shared_by_all_projects">SHARED BY ALL PROJECTS</span></h3>
-        <p data-i18n="web.create_and_maintain_routes_here_choose_the_active_model_beside_send_in_the_compose">Create and maintain routes here. Choose the active model beside Send in the composer.</p>
+        <p data-i18n="web.create_and_maintain_routes_here_choose_the_active_model_beside_send_in_the_compose">Choose a built-in model and enter its API key, or maintain a custom profile below. The Use model button switches the active model for all projects.</p>
       </div>
       <p id="model-current" class="mono-detail" role="status"></p>
       <div id="model-presets" class="model-vendor-list"></div>
       <section class="settings-group-block"><h4 data-i18n="web.saved_profiles">Saved profiles</h4><div class="settings-card settings-form">
       <div id="model-profiles" class="model-profiles" aria-label="Saved model profiles" data-i18n-aria-label="web.saved_model_profiles"></div>
-      <button id="model-profile-new" class="ghost" type="button" data-i18n="web.new_profile">New profile</button>
+      <div class="model-profile-actions">
+        <button id="model-profile-new" class="ghost" type="button" data-i18n="web.new_profile">New profile</button>
+        <button id="model-profile-save" class="primary" type="button" data-i18n="web.save_profile" hidden>Save profile</button>
+        <button id="model-profile-cancel" class="ghost" type="button" data-i18n="web.cancel" hidden>Cancel</button>
       </div>
-      </section>
-      <details id="model-profile-editor" class="settings-card settings-form">
-        <summary data-i18n="web.create_or_edit_a_custom_profile">Create or edit a custom profile</summary>
+      </div>
+      <div id="model-profile-editor" class="settings-card settings-form" hidden>
+        <h4 data-i18n="web.create_or_edit_a_custom_profile">Create or edit a custom profile</h4>
         <p class="settings-copy" data-i18n="web.keys_are_write_only_blank_keeps_a_key_only_on_an_unchanged_route_changing_the_rout">A saved key can be shown, copied, or cleared. Leaving the field blank keeps the saved key. Changing the route resets advanced settings and credentials.</p>
         <div class="model-form-grid">
           <label><span data-i18n="web.profile_name">Profile name</span><input id="model-profile-name" maxlength="128" autocomplete="off"></label>
@@ -452,8 +455,8 @@
         </div>
         <label><input id="model-profile-clear-key" type="checkbox"> <span data-i18n="web.clear_the_stored_api_key">Clear the stored API key</span></label>
         <p id="model-profile-key-state" role="status"></p>
-        <button id="model-profile-save" class="primary" type="button" data-i18n="web.save_profile">Save profile</button>
-      </details>
+      </div>
+      </section>
       <p id="model-settings-error" class="error" role="alert"></p>
       <p id="model-settings-saved" role="status"></p>
     </section>

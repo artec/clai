@@ -157,6 +157,72 @@ impl WorkspaceRegistry {
         &self.file.global
     }
 
+    fn pin_group(&self, id: &str) -> Result<bool, &'static str> {
+        self.file
+            .tables
+            .workspaces
+            .get(id)
+            .filter(|record| !record.removed)
+            .map(|record| record.pinned)
+            .ok_or("project_org.unknown_project")
+    }
+
+    /// Move one project inside its pin group. `workspaceIds` stays the order
+    /// authority; the directory's stable pin sort then keeps the other group.
+    pub(crate) fn reorder_display(
+        &mut self,
+        id: &str,
+        before: Option<&str>,
+    ) -> Result<(), &'static str> {
+        let pinned = self.pin_group(id)?;
+        if let Some(before_id) = before {
+            if before_id == id {
+                return Ok(());
+            }
+            if self.pin_group(before_id)? != pinned {
+                return Err("project_org.reorder_group");
+            }
+        }
+        let mut list = self.file.global.workspace_ids.clone();
+        if !list.iter().any(|item| item == id) {
+            list.push(id.to_owned());
+        }
+        let from = list
+            .iter()
+            .position(|item| item == id)
+            .expect("project id is in the display order");
+        list.remove(from);
+        let insert_at = self.insert_at(&list, pinned, before)?;
+        list.insert(insert_at, id.to_owned());
+        self.file.global.workspace_ids = list;
+        Ok(())
+    }
+
+    fn insert_at(
+        &self,
+        list: &[String],
+        pinned: bool,
+        before: Option<&str>,
+    ) -> Result<usize, &'static str> {
+        if let Some(before_id) = before {
+            return list
+                .iter()
+                .position(|item| item == before_id)
+                .ok_or("project_org.unknown_project");
+        }
+        Ok(list
+            .iter()
+            .rposition(|item| {
+                self.file
+                    .tables
+                    .workspaces
+                    .get(item)
+                    .is_some_and(|row| row.pinned == pinned && !row.removed)
+            })
+            .map(|index| index + 1)
+            .unwrap_or(list.len()))
+    }
+
     /// 显示序视图（排序权威在 `global.workspaceIds`；游离键防御性追加
     /// 到尾——对账会同步修齐）。
     pub(crate) fn ordered(&self) -> Vec<(String, WorkspaceRecord)> {

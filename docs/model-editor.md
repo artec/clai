@@ -361,16 +361,24 @@ key can be shown, copied, or cleared. Showing or copying reads that one key.
 Clearing a vendor key removes the remembered slot and, when that preset is the
 active route, returns the route to not configured. Clearing a profile key
 removes that profile's key and, when the profile is active, the live route as
-well. Leaving a preset field blank still keeps the remembered key. In a custom
+well. A saved preset key is shown as asterisks. Changing that field turns Use model
+into Save key and stores the new key. In a custom
 profile, a blank key preserves the old key only if the full route is unchanged.
 Changing protocol, model, endpoint, or request path starts with clean
 credentials and advanced settings. The clear-key checkbox still removes a key
 when the profile is saved. Saving a profile does not activate it: choose
 **Use** afterwards.
 
-Choose **New profile** to clear the editor and start a separate profile without
-changing any saved profile. Delayed profile reads cannot replace newer form
-input or reopen an editor after settings have been closed.
+The custom-profile editor stays closed until **New profile** or **Edit**. It
+opens under that button, and the button row becomes **Save profile** and
+**Cancel**. Cancel closes the editor without writing. New profile clears the
+editor and starts a separate profile without changing any saved profile.
+Delayed profile reads cannot replace newer form input or reopen an editor
+after settings have been closed.
+
+The vendor card for the active model has a green border. A saved key is shown
+as asterisks in its field. Qwen's two entries share one key, so both are marked
+when that key is saved.
 
 Deleting the active profile atomically activates the first remaining profile,
 or returns to an unconfigured model if none remains. Activating a profile and

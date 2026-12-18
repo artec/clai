@@ -886,7 +886,12 @@ path as the `api.` hosts). The response's `model_remains[]` rows carry a
 (remaining-count reading), `*_status` 2 marks exhaustion and 3 an unlimited/
 absent bucket, and `weekly_boost_permille` scales the weekly percentage per
 the official display math. Windows reset times come from the absolute
-`end_time`/`weekly_end_time` (epoch ms). With a readable quota source the
+`end_time`/`weekly_end_time` (epoch ms). An unopened placeholder keeps both
+counts at zero, remaining percent at 100, and the remaining duration at the
+entire window (a few milliseconds short); that span slides forward on every
+read, so CLAT omits its reset and activation treats it as idle. After the
+window opens the counts can stay zero — remaining percent and the shortened
+remaining duration are the real values, and the countdown stays. With a readable quota source the
 vendor is registered in the five-hour activation catalog with one target per
 entry (`minimax:cn` / `minimax:io`, GLM bigmodel/zai semantics), resolving
 `minimax-m3.1-flash` as the light activation model. Both presets send CLAT's
