@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-desktop-tray-panel-reveal"
+description = "Enables the desktop_tray_panel_reveal command without any pre-configured scope."
+commands.allow = ["desktop_tray_panel_reveal"]
+
+[[permission]]
+identifier = "deny-desktop-tray-panel-reveal"
+description = "Denies the desktop_tray_panel_reveal command without any pre-configured scope."
+commands.deny = ["desktop_tray_panel_reveal"]

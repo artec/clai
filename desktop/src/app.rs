@@ -371,6 +371,7 @@ pub fn run() {
             crate::tray::desktop_take_tray_intent,
             crate::tray::panel::desktop_tray_panel_snapshot,
             crate::tray::panel::desktop_tray_panel_fit,
+            crate::tray::panel::desktop_tray_panel_reveal,
             crate::tray::panel::desktop_tray_panel_act,
             crate::window_frame::desktop_window,
             crate::background::desktop_background

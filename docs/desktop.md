@@ -727,8 +727,10 @@ On macOS, the menu bar icon follows the local shared Host after Desktop has
 launched in the current login session. It stays visible when you quit Desktop
 and disappears after the Host stops. On Windows, the same panel is the CLAT
 tray icon in the taskbar. Either mouse button opens that panel beside the icon.
-The panel is placed on the icon’s current position before it is shown, so a
-moved menu-bar or tray icon does not flash the previous location. Click the
+The panel is placed on the icon’s current position, and its height is fitted
+to the current rows, before it is shown. A moved menu-bar or tray icon does
+not flash the previous location, and the first frame is not a shorter clipped
+panel that then grows. Click the
 icon again, or click outside the panel, to close it. The panel is one
 page on both systems: **CLAT** and the running Host version at the top left, a
 settings gear at the top right, **Allowance** and **Recent** tabs, **Open main

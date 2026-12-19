@@ -15,6 +15,7 @@ fn main() {
             "desktop_take_tray_intent",
             "desktop_tray_panel_snapshot",
             "desktop_tray_panel_fit",
+            "desktop_tray_panel_reveal",
             "desktop_tray_panel_act",
             "desktop_check_update",
             "desktop_download_update",

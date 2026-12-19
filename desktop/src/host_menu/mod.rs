@@ -80,6 +80,7 @@ pub(super) fn run() {
         .invoke_handler(tauri::generate_handler![
             crate::tray::panel::desktop_tray_panel_snapshot,
             crate::tray::panel::desktop_tray_panel_fit,
+            crate::tray::panel::desktop_tray_panel_reveal,
             crate::tray::panel::desktop_tray_panel_act,
         ])
         .on_menu_event(move |app, event| menu::activate(app, &menu_config, event.id().as_ref()))

@@ -20,6 +20,7 @@ const GAP: f64 = 8.0;
 const MARGIN: f64 = 8.0;
 const BLUR_GRACE: Duration = Duration::from_millis(280);
 
+#[derive(Clone, Copy)]
 struct Anchor {
     icon: (f64, f64, f64, f64),
     work: (f64, f64, f64, f64),
@@ -29,6 +30,7 @@ struct Slot {
     hidden_at: Option<Instant>,
     anchor: Option<Anchor>,
     place_gen: u64,
+    awaiting_reveal: bool,
 }
 
 pub(crate) fn is_panel_click(
@@ -52,8 +54,13 @@ pub(crate) fn prepare(app: &tauri::AppHandle) {
 }
 
 pub(crate) fn toggle(app: &tauri::AppHandle, rect: &tauri::Rect) {
-    if let Some(window) = app.get_webview_window(LABEL)
-        && window.is_visible().unwrap_or(false)
+    let awaiting = app
+        .try_state::<Mutex<Slot>>()
+        .is_some_and(|slot| slot.lock().expect("panel slot").awaiting_reveal);
+    if awaiting
+        || app
+            .get_webview_window(LABEL)
+            .is_some_and(|window| window.is_visible().unwrap_or(false))
     {
         hide(app);
         return;
@@ -76,7 +83,9 @@ pub(crate) fn toggle(app: &tauri::AppHandle, rect: &tauri::Rect) {
 
 pub(crate) fn hide(app: &tauri::AppHandle) {
     if let Some(slot) = app.try_state::<Mutex<Slot>>() {
-        slot.lock().expect("panel slot").hidden_at = Some(Instant::now());
+        let mut slot = slot.lock().expect("panel slot");
+        slot.hidden_at = Some(Instant::now());
+        slot.awaiting_reveal = false;
     }
     if let Some(window) = app.get_webview_window(LABEL) {
         let _ = window.hide();
@@ -119,6 +128,7 @@ fn ensure(app: &tauri::AppHandle) -> Option<WebviewWindow> {
             hidden_at: None,
             anchor: None,
             place_gen: 0,
+            awaiting_reveal: false,
         }));
     }
     let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("tray-panel.html".into()))
@@ -167,13 +177,44 @@ fn show_at(app: &tauri::AppHandle, window: &WebviewWindow, rect: &tauri::Rect) {
         let (x, y) = place(icon, (WIDTH, logical_height(window)), work);
         let _ = window.set_position(LogicalPosition::new(x, y));
     }
+    if let Some(slot) = app.try_state::<Mutex<Slot>>() {
+        slot.lock().expect("panel slot").awaiting_reveal = true;
+    }
+    let _ = window.emit("tray-panel-refresh", ());
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(800));
+        let reveal = handle.clone();
+        let _ = handle.run_on_main_thread(move || {
+            if let Some(window) = reveal.get_webview_window(LABEL) {
+                reveal_panel(&reveal, &window);
+            }
+        });
+    });
+}
+
+fn reveal_panel(app: &tauri::AppHandle, window: &WebviewWindow) {
+    let Some(slot) = app.try_state::<Mutex<Slot>>() else {
+        return;
+    };
+    let anchor = {
+        let mut slot = slot.lock().expect("panel slot");
+        if !slot.awaiting_reveal {
+            return;
+        }
+        slot.awaiting_reveal = false;
+        slot.anchor
+    };
+    if let Some(anchor) = anchor {
+        let (x, y) = place(anchor.icon, (WIDTH, logical_height(window)), anchor.work);
+        let _ = window.set_position(LogicalPosition::new(x, y));
+    }
     let _ = window.show();
     let _ = window.set_focus();
     #[cfg(target_os = "macos")]
     if let Some(recheck) = app.try_state::<crate::host_menu::Recheck>() {
         recheck.opened();
     }
-    let _ = window.emit("tray-panel-refresh", ());
 }
 
 fn work_area(
@@ -208,8 +249,8 @@ fn remember(app: &tauri::AppHandle, icon: (f64, f64, f64, f64), work: (f64, f64,
     slot.place_gen = slot.place_gen.wrapping_add(1);
 }
 
-fn fit_may_place(started: u64, current: u64, visible: bool) -> bool {
-    visible && started == current
+fn fit_may_place(started: u64, current: u64, visible: bool, awaiting: bool) -> bool {
+    (visible || awaiting) && started == current
 }
 
 fn logical_height(window: &WebviewWindow) -> f64 {
@@ -466,34 +507,39 @@ pub fn desktop_tray_panel_fit(window: WebviewWindow, height: f64) -> Result<(), 
     let app = window.app_handle();
     let placement = app.try_state::<Mutex<Slot>>().and_then(|slot| {
         let slot = slot.lock().expect("panel slot");
-        slot.anchor.as_ref().map(|anchor| {
-            (
-                slot.place_gen,
-                Anchor {
-                    icon: anchor.icon,
-                    work: anchor.work,
-                },
-            )
-        })
+        slot.anchor
+            .map(|anchor| (slot.place_gen, slot.awaiting_reveal, anchor))
     });
     let limit = placement
         .as_ref()
-        .map(|(_, anchor)| (anchor.work.3 - MARGIN * 2.0).max(MIN_HEIGHT))
+        .map(|(_, _, anchor)| (anchor.work.3 - MARGIN * 2.0).max(MIN_HEIGHT))
         .unwrap_or(MAX_HEIGHT);
     let height = height.clamp(MIN_HEIGHT, limit);
     let _ = window.set_size(LogicalSize::new(WIDTH, height));
-    let Some((started, anchor)) = placement else {
+    let Some((started, awaiting, anchor)) = placement else {
         return Ok(());
     };
     let current = app
         .try_state::<Mutex<Slot>>()
         .map(|slot| slot.lock().expect("panel slot").place_gen)
         .unwrap_or(started);
-    if !fit_may_place(started, current, window.is_visible().unwrap_or(false)) {
+    if !fit_may_place(
+        started,
+        current,
+        window.is_visible().unwrap_or(false),
+        awaiting,
+    ) {
         return Ok(());
     }
     let (x, y) = place(anchor.icon, (WIDTH, height), anchor.work);
     let _ = window.set_position(LogicalPosition::new(x, y));
+    Ok(())
+}
+
+#[tauri::command]
+pub fn desktop_tray_panel_reveal(window: WebviewWindow) -> Result<(), UiMessage> {
+    guard(&window)?;
+    reveal_panel(window.app_handle(), &window);
     Ok(())
 }
 
@@ -598,9 +644,10 @@ mod tests {
 
     #[test]
     fn a_fit_from_the_previous_icon_does_not_move_the_reopened_panel() {
-        assert!(!fit_may_place(1, 2, true));
-        assert!(fit_may_place(2, 2, true));
-        assert!(!fit_may_place(2, 2, false));
+        assert!(!fit_may_place(1, 2, true, false));
+        assert!(fit_may_place(2, 2, true, false));
+        assert!(!fit_may_place(2, 2, false, false));
+        assert!(fit_may_place(2, 2, false, true));
         let work = (0.0, 0.0, 1440.0, 900.0);
         let moved = place((980.0, 0.0, 24.0, 24.0), (288.0, 320.0), work);
         assert_eq!(moved.0, 848.0);

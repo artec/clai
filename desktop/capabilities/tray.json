@@ -7,6 +7,7 @@
     "core:event:allow-listen",
     "allow-desktop-tray-panel-snapshot",
     "allow-desktop-tray-panel-fit",
+    "allow-desktop-tray-panel-reveal",
     "allow-desktop-tray-panel-act"
   ]
 }

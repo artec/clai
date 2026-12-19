@@ -170,24 +170,29 @@ function showTab(name) {
 }
 
 async function render() {
-  const snapshot = await invoke("desktop_tray_panel_snapshot");
-  const texts = snapshot.texts;
-  countdownWidth = texts.countdownWidth || "";
-  allowanceTab.textContent = texts.allowance;
-  recentTab.textContent = texts.recent;
-  settings.setAttribute("aria-label", texts.settings);
-  openButton.querySelector(".pair span").textContent = texts.openMain;
-  quitButton.querySelector(".pair span").textContent = texts.quit;
-  version.textContent = snapshot.subtitle;
-  version.dataset.update = String(snapshot.update);
-  version.disabled = !snapshot.update;
-  if (snapshot.loading) {
-    allowanceList.replaceChildren(labeled("empty", texts.loading));
-  } else {
-    fill(allowanceList, snapshot.allowances, texts.emptyAllowance, allowanceRow);
+  try {
+    const snapshot = await invoke("desktop_tray_panel_snapshot");
+    const texts = snapshot.texts;
+    countdownWidth = texts.countdownWidth || "";
+    allowanceTab.textContent = texts.allowance;
+    recentTab.textContent = texts.recent;
+    settings.setAttribute("aria-label", texts.settings);
+    openButton.querySelector(".pair span").textContent = texts.openMain;
+    quitButton.querySelector(".pair span").textContent = texts.quit;
+    version.textContent = snapshot.subtitle;
+    version.dataset.update = String(snapshot.update);
+    version.disabled = !snapshot.update;
+    if (snapshot.loading) {
+      allowanceList.replaceChildren(labeled("empty", texts.loading));
+    } else {
+      fill(allowanceList, snapshot.allowances, texts.emptyAllowance, allowanceRow);
+    }
+    fill(recentList, snapshot.recents, texts.emptyRecent, recentRow);
+    await fitCard();
+  } finally {
+    await invoke("desktop_tray_panel_reveal").catch(() => {});
+    await fitCard().catch(() => {});
   }
-  fill(recentList, snapshot.recents, texts.emptyRecent, recentRow);
-  await fitCard();
 }
 
 allowanceTab.addEventListener("click", () => showTab("allowance"));
