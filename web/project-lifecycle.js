@@ -108,7 +108,7 @@ function projectLifecycle() {
     openTerminal: id => developmentTerminal.selectById(id),
     createTerminal: (directory,shell) => developmentTerminal.create(directory,shell),
     route:()=>dom.app.dataset.page||workbenchShell?.tools?.location()||'workbench',
-    navigation: () => ({ items: state.sessions, selected: state.sessionId, ready: Boolean(ready()),
+    navigation: () => ({ sessionsLoaded: state.sessionsLoaded, items: state.sessions, selected: state.sessionId, ready: Boolean(ready()),
       locked: state.switching || state.compactionActive || state.desktopUpdateLocked,
       query: dom['session-search'].value, archived: showArchivedSessions }),
     summary: () => ({

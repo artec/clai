@@ -3,7 +3,7 @@
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, Rect};
+use tauri::{AppHandle, PhysicalPosition, PhysicalSize, Rect};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, S_OK, WPARAM};
 use windows_sys::Win32::UI::Shell::{
     DefSubclassProc, NOTIFYICONIDENTIFIER, SetWindowSubclass, Shell_NotifyIconGetRect,
@@ -67,7 +67,7 @@ unsafe extern "system" fn subclass(
         _ => {}
     }
     let _ = (id, data);
-    DefSubclassProc(hwnd, msg, wparam, lparam)
+    unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
 }
 
 fn icon_rect(hwnd: HWND, id: u32) -> bool {

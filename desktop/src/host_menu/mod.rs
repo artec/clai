@@ -197,7 +197,8 @@ impl Recheck {
         self.open.store(false, Ordering::Relaxed);
     }
 
-    pub(crate) fn is_open(&self) -> bool {
+    #[cfg(test)]
+    fn is_open(&self) -> bool {
         self.open.load(Ordering::Relaxed)
     }
 }

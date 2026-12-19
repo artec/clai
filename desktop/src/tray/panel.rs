@@ -248,9 +248,9 @@ struct Context {
 pub fn desktop_tray_panel_snapshot(window: WebviewWindow) -> Result<Snapshot, UiMessage> {
     guard(&window)?;
     let app = window.app_handle();
-    let context = context(&app);
+    let context = context(app);
     let locale = LocaleContext::new(context.locale);
-    let sample = allowance::sample(&app);
+    let sample = allowance::sample(app);
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()

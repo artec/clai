@@ -303,7 +303,8 @@ test('ACP external session sends negotiated attachments and shows plan updates',
     accepted = route.request().postDataJSON();
     return route.fulfill({json:{ok:true,value:{id:'external'}}});
   });
-  await page.locator('[data-action="new-external-session"]').first().click();
+  await page.locator('#project-directory .project-group[data-active=true] .project-more').click();
+  await page.getByRole('menuitem', {name:'New external session',exact:true}).click();
   await page.getByRole('button', {name:'Start',exact:true}).click();
   const dialog = page.locator('dialog[data-acp-session="external"][open]');
   await expect(dialog.getByText('Inspect the attachment', {exact:false})).toBeVisible();

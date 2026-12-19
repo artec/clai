@@ -13,6 +13,7 @@ const PRESENTATION_KEY = 'clat.presentation.v1';
 const AUTH_KEY = 'clat.auth.v1';
 const MOBILE_BREAKPOINT = 760;
 const INSPECTOR_DRAWER_BREAKPOINT = 1180;
+const DEFAULT_INSPECTOR_WIDTH = 320;
 const MAP_ITEM_HEIGHT = 9;
 const MAP_FULL_RENDER_LIMIT = 120;
 const MAP_OVERSCAN = 12;
@@ -430,6 +431,36 @@ function appendMarkdownLines(node, lines, preserveLineBreaks, inline) {
   }
 }
 
+function markdownListItem(line) {
+  const item = /^ {0,3}([-*+]|\d+[.)])\s+(.+)$/.exec(line);
+  return item && { ordered: /\d/.test(item[1][0]), marker: item[1], body: item[2] };
+}
+
+function renderMarkdownList(lines, index, inline) {
+  const first = markdownListItem(lines[index]);
+  const ordered = first.ordered;
+  const group = el(ordered ? 'ol' : 'ul');
+  const start = Number.parseInt(first.marker, 10);
+  if (ordered && start !== 1) group.start = start;
+  while (index < lines.length) {
+    if (!lines[index].trim()) {
+      let look = index + 1;
+      while (look < lines.length && !lines[look].trim()) look += 1;
+      const next = markdownListItem(lines[look] || '');
+      if (!next || next.ordered !== ordered) break;
+      index = look;
+      continue;
+    }
+    const item = markdownListItem(lines[index]);
+    if (!item || item.ordered !== ordered) break;
+    const row = el('li');
+    inline(row, item.body);
+    group.append(row);
+    index += 1;
+  }
+  return { node: group, nextIndex: index };
+}
+
 function renderMarkdown(container, source, options = {}) {
   const inline = (node, text) => appendInlineMarkdown(node, text, options);
   const {preserveLineBreaks = false} = options;
@@ -465,19 +496,10 @@ function renderMarkdown(container, source, options = {}) {
       index += 1;
       continue;
     }
-    const list = /^ {0,3}([-*+]|\d+[.)])\s+(.+)$/.exec(line);
-    if (list) {
-      const ordered = /\d/.test(list[1][0]);
-      const group = el(ordered ? 'ol' : 'ul');
-      while (index < lines.length) {
-        const item = /^ {0,3}([-*+]|\d+[.)])\s+(.+)$/.exec(lines[index]);
-        if (!item || /\d/.test(item[1][0]) !== ordered) break;
-        const row = el('li');
-        inline(row, item[2]);
-        group.append(row);
-        index += 1;
-      }
-      fragment.append(group);
+    if (markdownListItem(line)) {
+      const rendered = renderMarkdownList(lines, index, inline);
+      fragment.append(rendered.node);
+      index = rendered.nextIndex;
       continue;
     }
     if (/^ {0,3}>/.test(line)) {
@@ -574,6 +596,14 @@ const ICON_PATHS = {
   panel: ['M3 5h18v14H3zM9 5v14'],
   'panel-right': ['M3 5h18v14H3zM15 5v14'],
   close: ['m6 6 12 12M18 6 6 18'],
+  'project-folder': [
+    'M2.5 8.5V6a2 2 0 0 1 2-2h4l3 2.5h8a2 2 0 0 1 2 2',
+    'M2.5 9.5h19V18a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2Z',
+  ],
+  'project-folder-open': [
+    'M3 19 2 6a2 2 0 0 1 2-2h4l3 2.5h7a2 2 0 0 1 2 2',
+    'M3 19 6 11.5a2 2 0 0 1 1.9-1.3h13a1.5 1.5 0 0 1 1.4 2l-2.6 6.5a2 2 0 0 1-1.9 1.3H4.5Q3 20 3 19Z',
+  ],
   folder: ['M3 7h7l2-3h9v16H3z'],
   settings: [
     'M10.22 4.30 10 1.69 14 1.69 13.78 4.30A7.9 7.9 0 0 1 17.78 6.61' +
@@ -783,7 +813,7 @@ const state = {
     ? 'closed'
     : (presentation.inspector === 'open' ? 'open' : 'closed'),
   messageLayout: presentation.messageLayout === 'column' ? 'column' : 'bubbles',
-  inspectorWidth: Number.isFinite(presentation.inspectorWidth) ? Math.max(280, Math.min(640, presentation.inspectorWidth)) : 312,
+  inspectorWidth: Number.isFinite(presentation.inspectorWidth) ? Math.max(280, Math.min(640, presentation.inspectorWidth)) : DEFAULT_INSPECTOR_WIDTH,
   processView: originalProcessView,
   showMessageTime: true,
   marketPackages: [],
@@ -791,6 +821,7 @@ const state = {
   marketFallback: false,
   workbenchRequest: 0,
   sessionsRequest: 0,
+  sessionsLoaded: false,
   composerGeneration: 0,
   desktopUpdateLocked: false,
   suggestionRequest: 0,
@@ -987,6 +1018,7 @@ async function openStream() {
   const decoder = new TextDecoder();
   let buffer = '';
   let scanned = 0;
+  let sliceStart = performance.now();
   for (;;) {
     const { done, value } = await reader.read();
     if (state.stream !== controller) return;
@@ -999,6 +1031,13 @@ async function openStream() {
       scanned = 0;
       const frame = parseSseBlock(block);
       if (frame && state.stream === controller) handleFrame(frame);
+      // Buffered reads can drain the whole transcript without a browser task
+      // boundary. Leave room for sidebar input and paint during long replays.
+      if (state.history.replaying && performance.now() - sliceStart >= 12) {
+        await new Promise(resolve => setTimeout(resolve, 0));
+        if (state.stream !== controller) return;
+        sliceStart = performance.now();
+      }
     }
     scanned = Math.max(0, buffer.length - 1);
   }
@@ -1008,6 +1047,10 @@ async function openStream() {
 function setConnStatus(text, stateName) {
   CLATI18n.bind(dom['conn-status'], "textContent", () => text);
   dom['conn-status'].dataset.state = stateName;
+  const loading = document.getElementById('conversation-loading');
+  loading.hidden = stateName === 'live' || (state.sessionsLoaded && !state.switching);
+  CLATI18n.bind(loading, 'textContent', () => CLATI18n.msg(stateName === 'reconnecting'
+    ? 'web.reconnecting' : 'web.loading_conversation'));
   dom['conn-status'].dispatchEvent(new Event('clat:connection-state'));
   dom['sidebar-footnote'].dataset.state = stateName;
   const alert=document.getElementById('context-connection');
@@ -3340,6 +3383,7 @@ async function refreshSessions() {
     const value = await rpc('session.list', {});
     if (request !== state.sessionsRequest || stream !== state.stream || selection !== state.selectionGeneration) return;
     state.sessions = value.sessions || [];
+    state.sessionsLoaded = true;
     renderSessions();
   } catch (error) {
     console.warn('[clat] session.list failed:', error.message);
@@ -5145,6 +5189,7 @@ function enterWorkbench() {
   show(dom.app);
   syncInteractionControls();
   restoreWorkbenchPage();
+  context.changed();
   void refreshDesktopReadingSettings();
   connect();
 }

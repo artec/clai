@@ -42,9 +42,9 @@
   --primary: var(--brand);
   --primary-ink: #fff;
   --shadow: 0 24px 80px rgb(0 0 0 / 35%);
-  --sidebar-width: 258px;
+  --sidebar-width: 280px;
   --sidebar-rail: 68px;
-  --inspector-width: 312px;
+  --inspector-width: 320px;
   --content-width: 850px;
   --radius-sm: 7px;
   --radius-md: 12px;

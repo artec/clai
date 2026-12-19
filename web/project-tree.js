@@ -59,11 +59,20 @@
       const value = { tree, error, groups: new Map(), list: panel.querySelector('#session-list'), empty: panel.querySelector('#session-empty') };
       this.contexts.set(context, value); return value;
     }
-    worktreeMenu(row) {
+    projectMenu(row) {
       return () => {
         const active = this.host.active;
-        if (!row.route_id || row.route_id !== active?.route || typeof active.view?.openWorktrees !== 'function') return [];
-        return [[() => CLATI18n.msg('worktree.title'), 'branch', () => active.view.openWorktrees()]];
+        if (!row.route_id || row.route_id !== active?.route) return [];
+        const items = [];
+        if (!active.view.navigation().locked) {
+          items.push([() => CLATI18n.msg('acp.new_session'), 'external-link', () => {
+            if (active === this.host.active && !active.view.navigation().locked)
+              return this.host.openConversation(row, null, 'acp');
+          }]);
+        }
+        if (typeof active.view.openWorktrees === 'function')
+          items.push([() => CLATI18n.msg('worktree.title'), 'branch', () => active.view.openWorktrees()]);
+        return items;
       };
     }
     failure(error) {
@@ -72,24 +81,42 @@
     }
     async open(row, session, fresh = false) {
       this.seat(this.host.active).error.replaceChildren();
-      try { await this.host.openConversation(row, session, fresh); } catch (error) { this.failure(error); }
+      const request = this.host.openConversation(row, session, fresh);
+      const pending = { route: row.route_id, session, token: this.host.navigationToken() };
+      this.pending = pending;
+      this.host.render();
+      try { await request; } catch (error) { this.failure(error); }
+      finally {
+        if (this.pending === pending) { this.pending = null; this.host.render(); }
+      }
     }
     createGroup(row, context) {
       const group = node('section', 'project-group'); group.dataset.projectKey = this.key(row);
       group.dataset.projectOwner = row.route_id || '';
       const header = node('div', 'project-group-head');
-      const toggle = button('project-group-toggle', () => text(this.state(row).expanded ? 'collapse_project' : 'expand_project', { name: row.title }), () => {
+      const toggleBranch = () => {
         const branch = this.state(row);
         branch.expanded = !branch.expanded;
         if (!branch.expanded) branch.extraSessions = 0;
+        return branch;
+      };
+      const toggle = this.host.organization.folderToggle(() => {
+        const branch = toggleBranch();
         this.host.render();
-        if (branch.expanded && row.route_id && !this.views.get(row.route_id)) void this.load(row, true);
+        if (branch.expanded && row.route_id && (branch.error || !this.views.get(row.route_id))) void this.load(row, true);
       });
-      toggle.dataset.action = 'toggle-project'; toggle.append(glyph('m9 5 7 7-7 7'));
       const title = button('project-directory-row', () => row.title || row.root, () => {
         const tree = title.closest('#project-directory');
         if (tree && Date.now() < Number(tree.dataset.reorderSuppressUntil || 0)) return;
-        void this.host.open(row).catch(error => this.failure(error));
+        const branch = toggleBranch();
+        if (row.route_id === context.route) this.host.render();
+        if (!row.route_id) {
+          branch.opening = true;
+          this.host.render();
+        }
+        void this.host.open(row).catch(error => this.failure(error)).finally(() => {
+          if (branch.opening) { branch.opening = false; this.host.render(); }
+        });
       });
       title.dataset.projectRoute = row.route_id || '';
       title.dataset.action = 'open-project';
@@ -109,18 +136,13 @@
         }
         lastProjectClick = { key, at: now };
       });
-      title.append(glyph('M3 7h7l2-3h9v16H3z'), node('span', 'project-directory-name', () => row.title || row.root));
+      title.append(node('span', 'project-directory-name', () => row.title || row.root));
       CLATI18n.attribute(title, 'title', () => row.root);
-      const badge = node('small'); title.append(badge);
+      const badge = node('small', '', () => text('project_pending'));
       const fresh = button('project-new-session', () => text('new_in_project', { name: row.title }), () => {
         this.state(row).expanded = true; this.host.render(); void this.open(row, null, true);
       });
       fresh.dataset.action = 'new-project-session'; fresh.append(glyph('M12 5v14M5 12h14'));
-      const external = button('project-new-session', () => CLATI18n.msg('acp.new_session'), () => {
-        void this.host.openConversation(row, null, 'acp').catch(error => this.failure(error));
-      });
-      external.dataset.action = 'new-external-session';
-      external.append(glyph('M4 4h16v16H4zm4 8h8m-4-4 4 4-4 4'));
       const body = node('div', 'project-group-body');
       const list = node('ul', 'session-list');
       const status = node('p', 'project-branch-status'); status.setAttribute('role', 'status');
@@ -132,16 +154,11 @@
       more.dataset.action = 'more-project-sessions'; CLATI18n.bind(more, 'textContent', showMore);
       const retry = button('project-sessions-retry', () => text('retry_project'), () => { void this.load(row, true); });
       CLATI18n.bind(retry, 'textContent', () => text('retry_project'));
-      const worktrees=this.worktreeMenu(row);
-      const organization=this.host.organization.menuButton(row,worktrees);this.host.organization.bind(header,row,organization,worktrees);
-      const unpin = node('button', 'icon-button project-unpin'); unpin.type = 'button';
-      unpin.dataset.action = 'unpin-project';
-      for (const attr of ['aria-label', 'title']) CLATI18n.attribute(unpin, attr, () => CLATI18n.msg('project_org.unpin'));
-      unpin.append(this.host.icon('pin'));
-      unpin.hidden = true;
-      unpin.addEventListener('click', () => { void this.host.organization.setPinned(row, false).catch(error => this.failure(error)); });
-      header.append(toggle, title, unpin, organization, external, fresh); body.append(list, status, more, retry); group.append(header, body);
-      return { group, body, toggle, title, badge, list, status, more, retry, fresh, external, unpin,
+      const extra = this.projectMenu(row);
+      const organization = this.host.organization.menuButton(row, extra);
+      this.host.organization.bind(header, row, organization, extra);
+      header.append(toggle, title, organization, fresh); body.append(list, status, more, retry); group.append(header, body);
+      return { group, body, toggle, title, badge, list, status, more, retry, fresh,
         identity: JSON.stringify([row.route_id, row.root]) };
     }
     renderSession(row, session) {
@@ -157,40 +174,58 @@
     renderHeader(group, row, context, snapshot) {
       const value = this.state(row), active = row.route_id === context.route;
       const summary = this.views.get(row.route_id)?.view?.summary();
-      group.fresh.disabled = Boolean(this.views.get(row.route_id)?.view?.navigation().locked);
-      group.external.hidden = !active;
-      group.external.disabled = group.fresh.disabled;
-      const label = summary?.pending ? 'project_pending' : (summary ? summary.running : row.run_active || row.compacting) ? 'project_running' : null;
+      const navigation = this.views.get(row.route_id)?.view?.navigation();
+      group.fresh.disabled = Boolean(navigation?.locked);
       group.group.dataset.active = String(active);
       group.toggle.setAttribute('aria-expanded', String(value.expanded));
       labelButton(group.toggle, () => text(value.expanded ? 'collapse_project' : 'expand_project', { name: row.title || row.root }));
+      group.title.setAttribute('aria-expanded', String(value.expanded));
       group.title.setAttribute('aria-current', String(active));
+      group.title.setAttribute('aria-busy', String(Boolean(value.opening)));
       group.body.hidden = !value.expanded;
       group.group.dataset.projectId = row.project_id || '';
       group.group.classList.toggle('pinned', !!row.pinned);
-      group.unpin.hidden = !row.pinned;
       CLATI18n.bind(group.title.querySelector('.project-directory-name'),'textContent',()=>row.title||row.root);
-      if (label) group.title.append(group.badge); else group.badge.remove();
-      group.badge.classList.toggle('project-running', label === 'project_running');
-      CLATI18n.bind(group.badge, 'textContent', () => label ? text(label) : '');
-      if (active && group.list !== snapshot.list) {
+      if (summary?.pending) group.title.append(group.badge); else group.badge.remove();
+      // A newly activated workbench can be ready before its first session.list.
+      // Keep the project preview mounted until the live list can replace it.
+      if (active && group.list !== snapshot.list && navigation?.sessionsLoaded) {
         group.list.remove(); group.list = snapshot.list; group.body.prepend(snapshot.list, snapshot.empty);
       }
+    }
+    previewItems(row, source, navigation, remaining) {
+      const query = navigation.query.trim().toLocaleLowerCase();
+      const visible = new Set((row.background_activities || []).filter(a => a.count > 0).map(a => a.session_id));
+      const view = this.views.get(row.route_id)?.view;
+      const running = view ? view.summary().runningSession : row.run_active && row.active_session_id;
+      if (running) visible.add(running);
+      const items = [];
+      let more = false;
+      for (const item of source || []) {
+        if (Boolean(item.archived) !== Boolean(navigation.archived)) continue;
+        if (query && !(item.title || '').toLocaleLowerCase().includes(query) &&
+            !item.id.toLocaleLowerCase().includes(query)) continue;
+        if (!query && items.length >= INITIAL_SESSION_COUNT && !visible.has(item.id)) {
+          if (!remaining) { more = true; continue; }
+          remaining--;
+        }
+        items.push(item);
+      }
+      return { items, more };
     }
     renderChildren(group, row, context, navigation) {
       const value = this.state(row), active = row.route_id === context.route;
       const summary = this.views.get(row.route_id)?.view?.navigation();
-      const source = summary?.ready ? summary.items : value.items;
+      const source = summary?.sessionsLoaded ? summary.items : value.items;
       let restoreFocus;
       group.status.hidden = true; group.retry.hidden = true;
-      if (active && !group.list.children.length && navigation.ready && !navigation.query) {
+      if (active && summary?.sessionsLoaded && !group.list.children.length && navigation.ready && !navigation.query) {
         group.status.hidden = false;
         CLATI18n.bind(group.status, 'textContent', () => text('no_project_sessions'));
       }
-      if (!active) {
-        const query = navigation.query.trim().toLocaleLowerCase();
-        const items = (source || []).filter(session => Boolean(session.archived) === Boolean(navigation.archived)
-          && (!query || (session.title || '').toLocaleLowerCase().includes(query) || session.id.toLocaleLowerCase().includes(query)));
+      if (!active || !summary?.sessionsLoaded) {
+        const { items, more } = this.previewItems(row, source, navigation, value.extraSessions);
+        group.more.hidden = !more;
         const revision = JSON.stringify(items);
         if (group.list.dataset.revision !== revision) {
           const focused = group.list.contains(document.activeElement) ? document.activeElement : null;
@@ -203,16 +238,18 @@
         }
         if (!row.route_id || value.error || !source) {
           group.status.hidden = false;
-          CLATI18n.bind(group.status, 'textContent', () => value.error?.message || CLATI18n.msg(row.route_id ? 'web.loading' : 'workbench.project_unopened'));
+          CLATI18n.bind(group.status, 'textContent', () => value.error?.message || CLATI18n.msg(row.route_id || value.opening ? 'web.loading' : 'workbench.project_unopened'));
           group.retry.hidden = !value.error;
         } else if (!items.length) {
           group.status.hidden = false;
           CLATI18n.bind(group.status, 'textContent', () => text(navigation.query ? 'no_matching_project_sessions' : 'no_project_sessions'));
         }
-        if (value.expanded && row.route_id && !source && !value.error) void this.load(row);
+        // A validated directory entry can be read independently of transcript replay.
+        if (value.expanded && row.route_id && !source && !value.error && this.rows.includes(row))
+          void this.load(row);
       }
       this.renderSessionIndicators(group, row);
-      this.renderSessionLimit(group, value.extraSessions, navigation.query);
+      if (active && summary?.sessionsLoaded) this.renderSessionLimit(group, value.extraSessions, navigation.query);
       restoreFocus?.();
     }
     renderSessionLimit(group, remaining, query) {
@@ -221,14 +258,10 @@
         const alwaysVisible = query || index < INITIAL_SESSION_COUNT
           || item.classList.contains('active') || item.dataset.running === 'true'
           || item.dataset.backgroundActive === 'true';
-        item.hidden = false;
-        if (alwaysVisible) return;
-        if (remaining > 0) {
-          remaining -= 1;
-        } else {
-          item.hidden = true;
-          hasHiddenSessions = true;
-        }
+        const hidden = !alwaysVisible && remaining === 0;
+        if (!alwaysVisible && !hidden) remaining--;
+        if (item.hidden !== hidden) item.hidden = hidden;
+        if (hidden) hasHiddenSessions = true;
       });
       group.more.hidden = !hasHiddenSessions;
     }
@@ -252,7 +285,11 @@
       const session = summary ? summary.runningSession : (row.run_active ? row.active_session_id : null);
       const busy = (summary?.running ?? (row.run_active || row.compacting))
         || view?.navigation().locked || this.state(row).loading;
+      const pending = this.pending;
+      const waiting = pending?.route === row.route_id && pending?.session && pending.token === this.host.navigationToken();
       for (const item of group.list.children) {
+        if (waiting && pending.session === item.dataset.sessionId) item.setAttribute('aria-busy', 'true');
+        else item.removeAttribute('aria-busy');
         const running = Boolean(session && item.dataset.sessionId === session);
         item.dataset.running = String(running);
         const pin = item.querySelector('.session-pin') || this.createSessionPin(row, item);
@@ -320,7 +357,8 @@
     async load(row, retry = false) {
       const value = this.state(row);
       if (value.loading || (!retry && value.items)) return;
-      value.loading = true; value.error = null; this.host.render();
+      value.loading = true; value.error = null;
+      if (retry) this.host.render();
       try {
         const result = await this.host.readSessions(row);
         if (this.branches.get(this.key(row)) === value) value.items = result.sessions || [];

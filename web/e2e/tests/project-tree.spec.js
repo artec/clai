@@ -130,7 +130,7 @@ test('double-clicking a project row activates it and opens the project files wor
   await expect.poll(() => page.evaluate(() => dom.app.dataset.tool), LIVE).toBe('files');
 });
 
-test('pinning a project exposes an unpin control and updates the project record', async ({ page }) => {
+test('pinning a project keeps the folder toggle independent of the menu pin action', async ({ page }) => {
   const fixture = hostInfo('project-tree'), root = fixture.secondaryProject.root;
   await openWorkbench(page, fixture);
   const route = await addWorkbenchProject(page, root);
@@ -139,8 +139,8 @@ test('pinning a project exposes an unpin control and updates the project record'
   await group.locator('.project-more').click();
   await page.locator('[role="menuitem"]').filter({ has: page.locator('[data-i18n-key="project_org.pin"]') }).click();
   await group.locator('.project-group-head').hover();
-  const unpin = group.locator('[data-action="unpin-project"]');
-  await expect(unpin).toBeVisible(LIVE);
+  const toggle = group.locator('[data-action="toggle-project"]');
+  await expect(group).toHaveClass(/pinned/, LIVE);
   const pinned = () => page.evaluate(async root => {
     const response = await fetch('/api/workspace.directory', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
@@ -149,8 +149,13 @@ test('pinning a project exposes an unpin control and updates the project record'
     return directory.projects.find(project => project.root === root)?.pinned;
   }, root);
   await expect.poll(pinned, LIVE).toBe(true);
-  await unpin.click();
-  await expect(unpin).toBeHidden(LIVE);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(await pinned()).toBe(true);
+  await group.locator('.project-more').click();
+  await page.locator('[role="menuitem"]').filter({ has: page.locator('[data-i18n-key="project_org.unpin"]') }).click();
   await expect.poll(pinned, LIVE).toBe(false);
 });
 
@@ -269,5 +274,77 @@ for (const desktop of [false, true]) test(`active archive asks before stopping t
   await expect.poll(() => page.evaluate(() => state.runActive), LIVE).toBe(false);
   await expect(entry(page, id)).toBeHidden(LIVE);
   await page.click('#archived-sessions');
+  await expect(entry(page, id)).toBeVisible(LIVE);
+});
+
+test('cold project lists are usable before replay and only the last selection is applied', async ({ page }) => {
+  const fixture = hostInfo('project-tree');
+  await openWorkbench(page, fixture);
+  const route = await addWorkbenchProject(page, fixture.secondaryProject.root);
+  const [second, , first] = fixture.secondaryProject.sessions;
+  await entry(page, first).click();
+  await expect.poll(() => page.evaluate(() => state.sessionId), LIVE).toBe(first);
+  await page.addInitScript(() => {
+    const fetchHost = window.fetch;
+    const gate = new Promise(resolve => { window.releaseReplay = resolve; });
+    window.fetch = async (url, options) => {
+      if (String(url).endsWith('/api/events')) await gate;
+      return fetchHost(url, options);
+    };
+  });
+  const switches = [];
+  page.on('request', request => {
+    if (request.url().endsWith('/api/session.switch')) switches.push(request.postDataJSON().id);
+  });
+  await page.reload();
+  await expect(entry(page, first)).toBeVisible({ timeout: 5000 });
+  await expect(group(page, route).locator('[data-action="open-project"]')).toHaveAttribute('aria-current', 'true');
+  await expect(page.locator('#conversation-loading')).toBeVisible();
+  await entry(page, first).click();
+  await entry(page, second).click();
+  await expect(group(page, route).locator('[aria-busy=true][data-session-id]')).toHaveAttribute('data-session-id', second);
+  expect(switches).toEqual([]);
+  await page.evaluate(() => window.releaseReplay());
+  await expect.poll(() => page.evaluate(() => state.sessionId), LIVE).toBe(second);
+  await expect(page.locator('#conversation-loading')).toBeHidden(LIVE);
+  expect(switches).toEqual([second]);
+});
+
+test('clicking an unopened project gives feedback during mount and shows its list during replay', async ({ page }) => {
+  const fixture = hostInfo('project-tree');
+  await openWorkbench(page, fixture);
+  const route = await addWorkbenchProject(page, fixture.secondaryProject.root);
+  const id = fixture.secondaryProject.sessions[0];
+  await page.addInitScript(target => {
+    let mounted = false;
+    const mount = new Promise(resolve => { window.releaseMount = resolve; });
+    const replay = new Promise(resolve => { window.releaseReplay = resolve; });
+    const fetchHost = window.fetch;
+    window.fetch = async (url, options) => {
+      const path = String(url);
+      if (path.endsWith('/api/workspace.open')) { await mount; mounted = true; }
+      if (path.endsWith('/workspace/' + target + '/api/events')) await replay;
+      const response = await fetchHost(url, options);
+      if (!mounted && path.endsWith('/api/workspace.directory')) {
+        const body = await response.json();
+        const row = body.value.projects.find(p => p.route_id === target);
+        if (row) row.route_id = row.api_prefix = null;
+        return Response.json(body);
+      }
+      return response;
+    };
+  }, route);
+  await page.goto(fixture.origin + '/');
+  const title = page.locator('[data-project-key]').filter({has: page.locator('[data-project-route=""]')})
+    .locator('[data-action="open-project"]');
+  await title.click();
+  await expect(title).toHaveAttribute('aria-busy', 'true');
+  await expect(title).toHaveAttribute('aria-expanded', 'true');
+  await page.evaluate(() => window.releaseMount());
+  await expect(group(page, route).locator('[data-action="open-project"]')).toHaveAttribute('aria-current', 'true');
+  await expect(entry(page, id)).toBeVisible(LIVE);
+  await expect(page.locator('#conversation-loading')).toBeVisible();
+  await page.evaluate(() => window.releaseReplay());
+  await expect(page.locator('#conversation-loading')).toBeHidden(LIVE);
   await expect(entry(page, id)).toBeVisible(LIVE);
 });

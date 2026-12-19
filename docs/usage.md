@@ -4756,5 +4756,5 @@ settings. See [Desktop](desktop.md#first-use-setup) for recovery and startup det
 
 Use **Settings → External Agents** in Web, PWA or Desktop to configure a local
 Agent. Select **Delegate to an external Agent** in the composer, or open a new
-external session from the project sidebar. In TUI, use `/acp`. See [ACP external
+external session from the active project’s sidebar menu (⋯). In TUI, use `/acp`. See [ACP external
 Agents](acp.md) for configuration, commands and capability coverage.

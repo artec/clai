@@ -2,7 +2,9 @@
 /* The window shell is never a scroll owner, including focus/scrollIntoView. */
 html, body { overflow: clip; }
 .project-view, .project-context { height: 100%; min-width: 0; overflow: clip; }
-.project-directory { display: flex; flex-direction: column; gap: 2px; padding: 8px 8px 24px; }
+.project-directory { display: flex; flex-direction: column; gap: 2px; }
+.project-directory, .terminal-project-list,
+:is(#jobs-dialog, #history-dialog, #market-dialog) > .navigation-sidebar > .navigation-list { padding: 8px 8px 24px; }
 .project-directory-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; text-align: start; color: var(--text-soft); }
 .project-directory-row:hover { background: var(--surface-input); color: var(--text); }
 .project-directory-row[aria-current="true"] { color: var(--text); }
@@ -12,7 +14,7 @@ html, body { overflow: clip; }
 :root {
   --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "PingFang SC", "Microsoft YaHei", sans-serif;
   --font-text: var(--font-ui);
-  --sidebar-width: 248px; --inspector-width: 312px; --content-width: 850px;
+  --sidebar-width: 280px; --inspector-width: 320px; --content-width: 850px;
   --global-rail-width: 58px;
 }
 .app {
@@ -97,15 +99,17 @@ html[data-native-frame="windows"] .application-toolbar { padding-right: 150px; }
 .session-list { padding-inline: 8px; }
 .session-nav { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .session-nav > .section-row { flex: none; margin-bottom: 8px; }
+.conversation-page .session-nav { padding-inline: 0; }
+.conversation-page .session-nav > .section-row { margin: 0 8px; }
 #session-panel { min-height: 0; flex: 1; overflow: auto; }
 #session-count { display: none; }
-.project-group { --project-row-inset: 4px; --project-icon-slot: 25px; --session-title-inset: calc(var(--project-row-inset) + var(--project-icon-slot) + 5px); min-width: 0; }
+.project-group { --project-row-inset: 4px; --project-icon-slot: 26px; --project-title-gap: 4px; --session-title-inset: calc(var(--project-row-inset) + var(--project-icon-slot) + var(--project-title-gap)); min-width: 0; }
 .project-group .project-directory-row { cursor: grab; }
 .project-group.is-dragging { opacity: 0.55; }
 .project-group.is-dragging .project-directory-row { cursor: grabbing; }
 .project-reorder-line { position: fixed; z-index: 40; height: 2px; transform: translateY(-50%); border-radius: 1px; background: var(--accent); pointer-events: none; }
 body > .project-reorder-ghost { position: fixed; z-index: 60; margin: 0; opacity: 0.78; pointer-events: none; border-radius: 8px; background: var(--surface-raised); box-shadow: 0 10px 28px rgb(0 0 0 / 28%); }
-.project-group-head { position: relative; display: flex; align-items: center; gap: 2px; min-height: 36px; padding-inline: var(--project-row-inset); }
+.project-group-head { position: relative; display: flex; align-items: center; gap: var(--project-title-gap); min-height: 36px; padding-inline: var(--project-row-inset); }
 .project-group-head { border-radius: 8px; }
 .project-group-head:is(:hover, :focus-within) { background: var(--surface-raised); }
 .project-group-head > .project-directory-row:hover { background: transparent; }
@@ -114,16 +118,16 @@ body > .project-reorder-ghost { position: fixed; z-index: 60; margin: 0; opacity
    the head is hovered or focused. Touch (hover:none) keeps the always-on
    project-organizable / base display rules. */
 @media (hover: hover) {
-  #project-directory .project-group-head:hover .project-running { display: none; }
   #project-directory .project-group-head:not(:hover, :focus-within) > :is(.project-more, .project-new-session) { display: none; }
 }
 .project-group-toggle, .project-new-session { display: grid; place-items: center; padding: 4px; width: var(--project-icon-slot); height: 30px; flex: none; color: var(--text-muted); border-radius: 6px; }
 .project-group-toggle:hover, .project-new-session:hover { color: var(--text); background: var(--surface-input); }
-.project-group-toggle svg { width: 12px; height: 12px; transition: transform 120ms var(--ease); }
-.project-group-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
+.project-group-toggle svg { width: 18px; height: 18px; }
+.project-group-toggle[aria-expanded="true"] svg:first-child,
+.project-group-toggle[aria-expanded="false"] svg:last-child { display: none; }
+.project-group.pinned .project-group-toggle path:last-child { fill: currentColor; }
 .project-new-session svg { width: 15px; height: 15px; }
-.project-group .project-directory-row { min-width: 0; gap: 8px; padding: 7px 4px; font-size: var(--text-size-ui); font-weight: 600; }
-.project-group .project-directory-row > svg { flex: none; width: 16px; height: 16px; }
+.project-group .project-directory-row { min-width: 0; gap: 8px; padding: 7px 0; font-size: var(--text-size-ui); font-weight: 600; }
 .project-group .project-directory-name { flex: 1; }
 .project-group .session-list { padding: 4px 0 0; overflow: visible; }
 .project-group .session-list .session-item { display: block; min-height: 34px; padding-block: 7px; padding-inline: var(--session-title-inset) 28px; border: 0; border-radius: 8px; }
@@ -132,7 +136,7 @@ body > .project-reorder-ghost { position: fixed; z-index: 60; margin: 0; opacity
 .project-group .session-more { top: 50%; right: 2px; width: 28px; height: 28px; font-size: 18px; }
 .project-group .session-more[hidden] { display: none !important; }
 .project-group .session-list li[hidden], .project-group-body[hidden] { display: none; }
-.project-sessions-more, .project-sessions-retry { display: block; padding: 8px 12px; margin-left: 22px; border-radius: 8px; font-size: var(--text-size-secondary); color: var(--text-muted); text-align: start; }
+.project-sessions-more, .project-sessions-retry { display: block; padding: 8px 12px; padding-inline-start: var(--session-title-inset); border-radius: 8px; font-size: var(--text-size-secondary); color: var(--text-muted); text-align: start; }
 .project-sessions-more:hover, .project-sessions-retry:hover { color: var(--text); background: var(--surface-input); }
 .project-sessions-more[hidden], .project-sessions-retry[hidden], .project-branch-status[hidden] { display: none; }
 .project-branch-status { margin: 4px 12px 0 34px; font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
@@ -147,6 +151,20 @@ body > .project-reorder-ghost { position: fixed; z-index: 60; margin: 0; opacity
 .message-map { right:4px; }
 .conversation-list-toggle .shell-label { display: none; }
 .conversation-list-toggle { padding: 8px; flex: none; }
+#conversation-loading:not([hidden]) {
+  position: absolute; inset: 0 0 var(--composer-height); z-index: 2; pointer-events: none;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  font-size: var(--text-size-ui); color: var(--text-muted);
+}
+#conversation-loading:not([hidden]) ~ .transcript-scroll { visibility: hidden; }
+.project-group li[aria-busy="true"] > .session-item { background: var(--surface-raised); }
+#conversation-loading::before, .project-directory-row[aria-busy="true"]::after {
+  content: ''; flex: none; width: 12px; height: 12px; border: 1.5px solid currentColor;
+  border-inline-end-color: transparent; border-radius: 50%; animation: session-running-spin 1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  #conversation-loading::before, .project-directory-row[aria-busy="true"]::after { animation: none; }
+}
 .conversation-header { min-height: 72px; padding-inline: 24px; }
 .session-title { font-size: 15px; }
 .transcript, .empty-state { max-width: var(--content-width); }
@@ -329,7 +347,7 @@ article.plan-artifact > h3 { font-size: 16px; margin: 0 0 12px; }
 .shell-pages label { font-size: var(--text-size-ui); color: var(--text-soft); }
 .shell-pages label:has(> input[type=checkbox]), .shell-pages label:has(> input[type=radio]) { display: flex; align-items: center; gap: 10px; }
 .shell-pages input[type=checkbox], .shell-pages input[type=radio] { accent-color: var(--accent); flex: none; }
-.shell-pages button:not(.shell-button):not(.icon-button) { font: 500 var(--text-size-ui)/1.6 var(--font-ui); min-height: 34px; padding: 7px 12px; border-radius: 8px; }
+.shell-pages button:not(.shell-button):not(.icon-button):not(:where(.project-group-toggle, .project-directory-row)) { font: 500 var(--text-size-ui)/1.6 var(--font-ui); min-height: 34px; padding: 7px 12px; border-radius: 8px; }
 .shell-pages button.secondary { border: 1px solid var(--line); background: var(--surface-input); }
 .shell-pages button.primary { background: var(--primary); color: var(--primary-ink); }
 .shell-pages button:disabled { opacity: .5; cursor: default; }
@@ -1116,7 +1134,7 @@ html[data-scrollbars="custom"] .inspector-scroll::-webkit-scrollbar-track { marg
 @media(max-width:640px){.round-process-heading{width:100%;margin-inline-start:0}.compaction-disclosure{margin-inline-start:0}}
 .round-process-heading:disabled{opacity:1;cursor:default}
 
-/* The project chevron, session pin and running indicator share a center line. */
+/* The project folder, session pin and running indicator share a center line. */
 .session-pin { display: none; }
 .project-group .session-pin, .project-group .session-running {
   position: absolute;
@@ -1154,12 +1172,6 @@ html[data-scrollbars="custom"] .inspector-scroll::-webkit-scrollbar-track { marg
   animation: session-running-spin 1s linear infinite;
 }
 .session-running[hidden] { display: none; }
-.project-unpin{position:absolute;inset-inline-start:31px;top:50%;width:24px;height:24px;margin-top:-12px;display:none;place-items:center;padding:0;border:0;background:transparent;color:var(--text-muted);border-radius:6px}
-.project-unpin svg{width:16px;height:16px}
-.project-unpin:hover{color:var(--text);background:var(--surface-input)}
-.project-unpin[hidden]{display:none}
-.project-group.pinned .project-group-head:is(:hover,:focus-within) .project-unpin:not([hidden]){display:grid}
-.project-group.pinned .project-group-head:is(:hover,:focus-within) .project-directory-row>svg{visibility:hidden}
 /* Host-owned background activity: replaces the session menu button while active.
    The foreground Agent spinner on the opposite side remains untouched. */
 .project-group .session-background-activity {

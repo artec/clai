@@ -218,3 +218,35 @@ fn prompt_settings_unmounted_plugins_cannot_be_revived() {
     app.close().unwrap();
     crate::test_support::cleanup_tree(storage.parent().unwrap());
 }
+
+#[test]
+fn prompt_settings_lists_every_default_section_as_configurable() {
+    let (root, mut host, first, _) = fixture("prompts-default-sections");
+    let project = host.attach(first).unwrap();
+    {
+        let app = project.lock().unwrap();
+        let view = check(&app);
+        for name in [
+            "01-identity",
+            "02-safety-boundary",
+            "03-context-reporting",
+            "04-craftsmanship",
+            "05-scope-and-stop",
+        ] {
+            let id = format!("builtin.default_prompt:clat:{name}");
+            let row = view["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["id"] == id)
+                .unwrap_or_else(|| panic!("{id} is missing"));
+            assert_eq!(row["configurable"], true, "{id}");
+            assert_eq!(row["plugin_disabled"], false, "{id}");
+            assert_eq!(row["effective_enabled"], true, "{id}");
+        }
+    }
+    drop(project);
+    host.close().unwrap();
+    drop(host);
+    crate::test_support::cleanup_tree(&root);
+}

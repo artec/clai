@@ -85,3 +85,25 @@ test('workspace menu updates availability even when page actions are unchanged',
  f.scope.renderApplicationActions(chrome,view,shell);
  assert.equal(chrome.menu.children.at(-1).children[0].disabled,false);
 });
+
+test('buffered replay yields for input and stops when superseded during the yield', async () => {
+  const source = fs.readFileSync('web/app.js', 'utf8').replace(/\r\n/g, '\n');
+  const state = { history: { replaying: false } };
+  const seen = [];
+  let now = 0, reads = 0;
+  const reader = { async read() {
+    if (reads++) return { done: true };
+    return { value: new TextEncoder().encode('data: begin\n\ndata: old\n\ndata: end\n\n') };
+  } };
+  const scope = {
+    state, AbortController, TextDecoder, performance: { now: () => now },
+    closeQuestionCards() {}, authHeaders() {}, workspacePrefix: '',
+    fetch: async () => ({ ok: true, body: { getReader: () => reader } }),
+    handleFrame(frame) { seen.push(frame.data); state.history.replaying = true; now += 100; },
+    setTimeout(resume) { state.stream = new AbortController(); resume(); },
+  };
+  vm.runInNewContext(source.slice(source.indexOf('function parseSseBlock('), source.indexOf('function setConnStatus(')), scope);
+  await scope.openStream();
+  assert.deepEqual(seen, ['begin']);
+  assert.equal(reads, 1);
+});

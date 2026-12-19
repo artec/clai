@@ -403,6 +403,21 @@ relaunching — never relaunch on an unverified fix. The box is a fail-fast
 serial gate: an unpeeled tree pays one container round trip per hidden layer
 (the 2026-12-16 release prep spent three — fmt drift, a doc-comment lint and
 a destination-whitelist miss — all host-detectable in minutes).
+
+**Peel order refinements (2026-12-19).** When `web/` changed, run
+`node --test web/tests/*.test.cjs` first and beside `--precommit`: it takes
+about a second, while the box reaches it only after the whole Rust suite
+(the 2026-12-19 prep caught three stale test harnesses there in seconds). A
+targeted run that reports `0 passed` matched nothing and is not green — read
+the `test result` line, not the exit code; the destination guard lives in the
+`clat-core` lib target (`cargo test -p clat-core --lib --
+web_assets_reference_only`). Changes under `desktop/src` need three host faces
+that neither the precommit panel nor the box compiles, because the desktop
+crate is not a default workspace member and its remote clippy and test jobs
+run only on manual dispatch: `cargo clippy -p clat-desktop --all-targets
+--locked -- -D warnings`, `cargo test -p clat-desktop --locked`, and the same
+clippy under `cargo xwin --target x86_64-pc-windows-msvc`.
+
 The container source export uses Git's tracked files and visible untracked
 files, preserving current modifications and deletions. Ignored historical
 worktree copies and build outputs are excluded before the Git-less container

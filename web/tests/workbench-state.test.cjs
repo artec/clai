@@ -59,3 +59,30 @@ test('a stale disposer cannot remove a replacement and failed reads fail closed'
   state.register('project', () => { throw new Error('owner unavailable'); });
   assert.equal(state.snapshot().unavailable, true);
 });
+
+test('Inspector separator takes focus on press and saves resets by keyboard and double click', () => {
+  const listeners = {}, state = { inspectorWidth: 400 };
+  let focused = false, saved;
+  const handle = {
+    setAttribute() {}, setPointerCapture() {}, focus() { focused = true; },
+    addEventListener(key, listener) { listeners[key] = listener; },
+  };
+  const app = { clientWidth: 1440, dataset: {}, append() {}, style: { setProperty() {} },
+    getBoundingClientRect: () => ({ right: 1440 }) };
+  vm.runInNewContext(fs.readFileSync('web/workbench-resize.js', 'utf8') + '\ninstallInspectorResize()', {
+    state, dom: { app }, el: () => handle, CLATI18n: { attribute() {} },
+    INSPECTOR_DRAWER_BREAKPOINT: 1180, DEFAULT_INSPECTOR_WIDTH: 320,
+    viewListPreferences: { read: () => false },
+    savePresentationPreference() { saved = state.inspectorWidth; },
+  });
+  listeners.pointerdown({ button: 0, clientX: 1040, preventDefault() {} });
+  listeners.pointerup();
+  assert.equal(focused, true);
+  const press = key => listeners.keydown({ key, preventDefault() {} });
+  press('Home');
+  assert.equal(saved, 320);
+  press('ArrowLeft');
+  assert.ok(saved > 320);
+  listeners.dblclick();
+  assert.equal(saved, 320);
+});

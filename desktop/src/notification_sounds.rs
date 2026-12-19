@@ -1,6 +1,7 @@
 use crate::app::Desktop;
 use clat_core::client_ports::presentation::{UiMessage, load_ui_preferences, save_ui_preferences};
 use serde_json::{Value, json};
+#[cfg(target_os = "macos")]
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};

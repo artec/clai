@@ -166,6 +166,8 @@ mod tests {
     }
 }
 
+// Windows answers "unsupported" without reading the frame fields.
+#[cfg_attr(windows, allow(dead_code))]
 #[derive(serde::Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub(super) enum PreviewRequest {

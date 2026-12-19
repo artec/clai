@@ -88,14 +88,21 @@ Collapse and reopen the project to return to its initial list.
 A new conversation appears with a running indicator when its first turn starts.
 It shows an untitled label until the automatic title arrives during the run.
 Automatic titles omit Markdown heading markers, so they read as plain text.
-Double-clicking a project row opens the project files work area — the same
-entry as the work area's Project files. Hovering or focusing a project row
-highlights the full row and reveals its actions on the right. The project’s
-running label hides while the pointer is over the row and reappears when it leaves. On touch-only
-devices, these actions stay visible. For pinned projects, hovering also swaps
-the folder icon for an unpin control.
+In the conversation and terminal sidebars, click the folder to expand or
+collapse a project. A filled folder marks a pinned project. Use the project
+menu (⋯) to pin or unpin it. Project names align with the rows below them.
+In the conversation sidebar, clicking a project name opens the project and
+toggles its session list. Double-clicking the name opens Project files.
+While the Host opens a project, its row shows a progress indicator. Once
+the project is available, the sidebar can show its conversations while the
+main pane loads the transcript. If you select several conversations during
+startup, only the latest selection applies when the project is ready.
+Switching away cancels the pending selection.
+Hover or focus the row to reveal its menu and new conversation button. On
+touch-only devices these actions stay visible. The active project's menu
+also offers **New external session**. The breadcrumb shows project activity.
 Hover or focus a conversation row to reveal its pin control on the left, aligned
-with the project chevron. The running indicator occupies that slot while the
+with the project folder. The running indicator occupies that slot while the
 conversation is running.
 
 Agent questions show options as a full-width list with descriptions below their
@@ -179,6 +186,11 @@ an independent disclosure showing the available journal range, distinct record
 count, estimated source tokens and expandable context summary. Missing legacy
 statistics are omitted. These are presentation projections, not changes to the
 journal, compression algorithm or model context.
+
+In the wide conversation layout, the session list defaults to 280 px and the right
+panel to 320 px. The Resources sidebar also defaults to 280 px.
+Drag the right panel divider to resize it. Double-click
+the divider or press Home while it has focus to restore and save the default width.
 
 The work area has two reusable columns. **Conversation** shows the session list
 and chat/composer. Project files, workspace changes, captured turn operations,

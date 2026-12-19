@@ -304,7 +304,9 @@ fn windows_tray_icon_is_visible_on_light_and_dark_backgrounds() {
     for background in [247.0 / 255.0, 36.0 / 255.0] {
         let backdrop = luminance([background; 3]);
         let visible_pixels = rgba
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|pixel| {
                 let alpha = f64::from(pixel[3]) / 255.0;
                 let composite = [pixel[0], pixel[1], pixel[2]]

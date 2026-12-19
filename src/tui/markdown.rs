@@ -1361,6 +1361,14 @@ mod tests {
     }
 
     #[test]
+    fn blank_lines_between_ordered_items_keep_the_written_numbers() {
+        let text = "1. one\n\n2. two\n\n3. three";
+        let lines = render_markdown(text, 40);
+        let plain: Vec<String> = lines.iter().map(plain_text).collect();
+        assert_eq!(plain, vec!["1. one", "", "2. two", "", "3. three"]);
+    }
+
+    #[test]
     fn renders_github_alerts_and_nested_quotes() {
         let text = "> [!WARNING]\n> Watch **this** carefully\n\n> outer\n> > inner";
         let lines = render_markdown(text, 40);

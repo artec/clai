@@ -115,7 +115,7 @@ key from the platform you choose. The international entry uses
 The MiniMax M Plan heading has the same kind of **cn/io** entry choice
 (`https://api.minimax.cn/v1` China default, `https://api.minimax.io/v1`
 international; separate keys, official M Plan subscription keys only).
-The VA Token Plan heading has a **Coding Plan / Agent Plan** choice:
+The VA Token Plan heading has a **Coding / Agent** choice (the Coding Plan and Agent Plan subscriptions):
 both subscriptions serve the same model table on the same gateway, but
 each issues its own dedicated API key — Coding uses
 `https://ark.cn-beijing.volces.com/api/coding/v3` (default), Agent uses

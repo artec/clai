@@ -229,14 +229,14 @@ test('a completed project run clears a previously running directory snapshot', a
     await expect(page.locator('#cancel')).toBeVisible(LIVE);
     const second = await addProject(page, root);
     expect(capturedRunning).not.toBeNull();
-    await expect(page.locator('[data-project-route="default"] small')).toBeVisible();
+    await expect(page.locator('[data-project-owner="default"] .session-running')).toBeVisible();
     await page.click('[data-project-route="default"]');
     await page.click('#nav-workbench');
     await page.click('#cancel');
     await expect(page.locator('#cancel')).toBeHidden(LIVE);
-    await expect(page.locator('[data-project-route="default"] small')).toHaveCount(0);
+    await expect(page.locator('[data-project-owner="default"] .session-running')).toHaveCount(0);
     await page.click(`[data-project-route="${second}"]`);
-    await expect(page.locator('[data-project-route="default"] small')).toHaveCount(0);
+    await expect(page.locator('[data-project-owner="default"] .session-running')).toHaveCount(0);
   } finally {
     await page.unrouteAll({ behavior: 'wait' });
     fs.rmSync(root, { recursive: true, force: true });

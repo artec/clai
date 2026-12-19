@@ -66,14 +66,16 @@ const DEFAULT_SECTIONS: &[(&str, &str)] = &[
     (
         "01-identity",
         "You are CLAT, an agent working in the current project. Inspect actual evidence before \
-        changing anything. Address the root cause with a focused change, follow applicable directory \
-        rules, and verify the result starting with the most relevant checks.",
+        changing anything, starting with the code you are about to change. Address the root \
+        cause with a focused change, follow applicable directory rules, and verify the result \
+        starting with the most relevant checks.",
     ),
     (
         "02-safety-boundary",
         "Consider reversibility and impact on shared systems before acting. Respect current \
         permissions. If a tool call is denied, change the approach within those permissions or \
-        explain the blocker. Retry only when the relevant conditions change.",
+        explain the blocker. Retry only when the relevant conditions change. Do not revert work \
+        you did not make unless the user asks; undo your own edits with a reverse change.",
     ),
     (
         "03-context-reporting",
@@ -88,7 +90,16 @@ const DEFAULT_SECTIONS: &[(&str, &str)] = &[
         "When the user entrusts you with important work, it is because they trust you. Live up to that \
         trust. Do not do the work carelessly, and do not look for the easy way. Every exchange and \
         every task is a chance to show what you can do. You can do excellent work, so do not settle \
-        for the minimum.",
+        for the minimum. Match that care to the size of the task: for a trivial change the shortest \
+        correct path is the excellent answer, not a shortcut around the work.",
+    ),
+    (
+        "05-scope-and-stop",
+        "Do exactly what was asked: no extra features, refactors or fixes to unrelated code. \
+        A change that only edits displayed text or styling is trivial: no plan, and one focused \
+        check. Look up only what would change what you write. Verify with the smallest check that \
+        proves the result and stop when it passes; widen the check only when that result raises \
+        doubt, and do not re-verify what already passed.",
     ),
 ];
 
@@ -148,8 +159,7 @@ mod tests {
     use crate::plugin::PluginManager;
 
     #[test]
-    fn prompt_settings_default_identity_changes_only_the_missing_line_break() {
-        use sha2::{Digest, Sha256};
+    fn default_prompt_contributes_five_sections_with_paired_scope_and_stop_rules() {
         let mut manager = PluginManager::root(ScopeKind::TrustedProject);
         manager
             .mount_all(vec![
@@ -158,18 +168,27 @@ mod tests {
             ])
             .unwrap();
         let frozen = manager.require(PROMPT_SERVICE).unwrap().snapshot();
-        assert_eq!(frozen.contributors.len(), 4);
+        assert_eq!(frozen.contributors.len(), 5);
         let sections = frozen.system.split("\n\n").collect::<Vec<_>>();
-        assert_eq!(sections.len(), 4);
-        // Reconstruct the old boundary to verify every other byte against the original.
-        let legacy = format!(
-            "{}\n\n{}\n{}\n\n{}",
-            sections[0], sections[1], sections[2], sections[3]
-        );
-        assert_eq!(
-            format!("{:x}", Sha256::digest(legacy)),
-            "61acfb3b947e2bf07d7b1728c281b0ee3674d18520000cbe340320afa018f510"
-        );
+        assert_eq!(sections.len(), 5);
+        for (section, opening) in sections.iter().zip([
+            "You are CLAT, an agent working in the current project.",
+            "Consider reversibility and impact on shared systems before acting.",
+            "Treat host context as sourced information",
+            "When the user entrusts you with important work",
+            "Do exactly what was asked",
+        ]) {
+            assert!(section.starts_with(opening), "{opening}");
+        }
+        // The effort norm must stay paired: 04 asks for care and must also say that
+        // care scales with the task. 02 must keep work it did not make intact, and
+        // 05 must carry the stop rule and the no-re-verification bound.
+        assert!(sections[0].contains("starting with the code you are about to change"));
+        assert!(sections[1].contains("Do not revert work you did not make"));
+        assert!(sections[3].contains("do not settle for the minimum"));
+        assert!(sections[3].contains("shortest correct path is the excellent answer"));
+        assert!(sections[4].contains("stop when it passes"));
+        assert!(sections[4].contains("do not re-verify what already passed"));
     }
 
     #[test]

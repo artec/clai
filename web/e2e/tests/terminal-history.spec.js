@@ -26,9 +26,15 @@ test('an ended terminal can replay its output after the page reloads', async ({ 
 
     await page.reload();
     await page.click('#nav-terminal');
-    await page.getByRole('button', { name: new RegExp(name) }).click();
+    const terminal = page.getByRole('button', { name: new RegExp(name) });
+    const folder = page.locator('.terminal-project-list .project-group').filter({hasText:name}).locator('.project-group-toggle');
+    await folder.click();
+    await expect(terminal).toBeHidden();
+    await folder.click();
+    await terminal.click();
     await expect(async () => {
-      await page.getByRole('button', { name: 'Find', exact: true }).click();
+      await page.getByRole('banner').getByRole('button', { name: 'More actions' }).click();
+      await page.locator('[role=menuitem][data-action=find]').click();
       const dialog = page.locator('dialog.clat-dialog');
       await dialog.getByRole('textbox').fill(marker);
       await dialog.locator('[data-role="accept"]').click();

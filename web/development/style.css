@@ -19,14 +19,13 @@
 .dev-conflict{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;background:color-mix(in srgb,var(--accent) 15%,var(--surface));border-bottom:1px solid var(--line);font-size:12px}
 .dev-technical{padding:12px}.dev-technical pre{white-space:pre-wrap;font-size:12px}
 .dev-terminal-page.hidden{display:none!important}
-.terminal-project-list{flex:1;min-height:0;overflow:auto;padding:8px 8px 24px}
-.terminal-project-list .project-directory-row{padding:8px 4px}
-.terminal-project-list .project-group .session-list .session-item{display:grid;grid-template-columns:18px minmax(0,1fr);align-items:center;gap:10px;min-height:36px;padding:7px 36px 7px 12px}
+.terminal-project-list{flex:1;min-height:0;overflow:auto}
+.terminal-project-list .project-directory-row{cursor:pointer}
+.terminal-project-list .project-group .session-list .session-item{display:grid;grid-template-columns:var(--project-icon-slot) minmax(0,1fr);align-items:center;gap:var(--project-title-gap);min-height:36px;padding:7px 36px 7px var(--project-row-inset)}
 .terminal-project-list .session-more{display:flex;align-items:center;justify-content:center;gap:0;width:28px;height:28px;min-height:28px;padding:0}
-.terminal-project-list .session-item>svg{width:18px;height:18px;color:var(--text-muted);align-self:center}
+.terminal-project-list .session-item>svg{width:18px;height:18px;color:var(--text-muted);place-self:center}
 .terminal-project-list .session-item[data-phase="running"]>svg{color:var(--success)}
 .terminal-project-list .project-group-head>.icon-button{width:24px;min-width:24px;padding:3px;min-height:28px}
-.terminal-project-list .project-group-head>.icon-button:first-child[aria-expanded="false"] svg{transform:rotate(-90deg)}
 .terminal-state{flex:1;font-size:var(--text-size-secondary);color:var(--text-muted)}
 .terminal-diagnostic{flex:none;max-height:30%;overflow:auto;border-bottom:1px solid var(--line);color:var(--text-muted)}
 .terminal-diagnostic pre{overflow-wrap:anywhere}

@@ -50,6 +50,27 @@ test('user Markdown preserves entered line breaks and inline formatting', () => 
   assert.equal(visibleText(preview), 'First line\nSecond line');
 });
 
+test('ordered lists keep one sequence across blank lines', () => {
+  const body = element('div');
+  scope.renderMarkdown(body, '1. one\n\n2. two\n\n3. three\n\nAfter');
+  const list = body.children[0];
+  assert.equal(list.tag, 'ol');
+  assert.equal(list.start, undefined);
+  assert.deepEqual(list.children.map(visibleText), ['one', 'two', 'three']);
+  assert.equal(body.children[1].tag, 'p');
+  assert.equal(visibleText(body.children[1]), 'After');
+
+  scope.renderMarkdown(body, '9. nine\n\n10. ten');
+  assert.equal(body.children[0].start, 9);
+  assert.deepEqual(body.children[0].children.map(visibleText), ['nine', 'ten']);
+
+  scope.renderMarkdown(body, '1. one\n\n- bullet');
+  assert.equal(body.children[0].tag, 'ol');
+  assert.equal(body.children[0].children.length, 1);
+  assert.equal(body.children[1].tag, 'ul');
+  assert.equal(visibleText(body.children[1]), 'bullet');
+});
+
 test('regular Markdown still folds soft line breaks into spaces', () => {
   const body = element('div');
   scope.renderMarkdown(body, 'First line\nSecond line');

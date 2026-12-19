@@ -6,7 +6,7 @@ function installInspectorResize() {
   dom.app.append(handle);
   function resize(width) {
     const viewportWidth = dom.app.clientWidth || window.innerWidth;
-    const listWidth = !dom.app.dataset.page && !viewListPreferences.read('conversation') ? 248 : 0;
+    const listWidth = !dom.app.dataset.page && !viewListPreferences.read('conversation') ? 280 : 0;
     const available = viewportWidth > INSPECTOR_DRAWER_BREAKPOINT ? viewportWidth - 58 - listWidth - 420 : 640;
     state.inspectorWidth = Math.round(Math.max(280, Math.min(width, 640, available)));
     dom.app.style.setProperty('--inspector-width', state.inspectorWidth + 'px');
@@ -16,7 +16,9 @@ function installInspectorResize() {
   let dragging = false, pointerOffset = 0;
   handle.addEventListener('pointerdown', event => {
     if (event.button !== 0) return;
-    event.preventDefault(); dragging = true;
+    event.preventDefault();
+    handle.focus({ preventScroll: true });
+    dragging = true;
     pointerOffset = dom.app.getBoundingClientRect().right - event.clientX - state.inspectorWidth;
     handle.setPointerCapture(event.pointerId);
   });
@@ -25,9 +27,16 @@ function installInspectorResize() {
   });
   const finish = () => { if (dragging) { dragging = false; savePresentationPreference(); } };
   handle.addEventListener('pointerup', finish); handle.addEventListener('lostpointercapture', finish);
+  function resetWidth() {
+    resize(DEFAULT_INSPECTOR_WIDTH);
+    savePresentationPreference();
+  }
+  handle.addEventListener('dblclick', resetWidth);
   handle.addEventListener('keydown', event => {
     if (!['ArrowLeft','ArrowRight','Home'].includes(event.key)) return;
-    event.preventDefault(); resize(event.key === 'Home' ? 312 : state.inspectorWidth + (event.key === 'ArrowLeft' ? 24 : -24));
+    event.preventDefault();
+    if (event.key === 'Home') return resetWidth();
+    resize(state.inspectorWidth + (event.key === 'ArrowLeft' ? 24 : -24));
     savePresentationPreference();
   });
   resize(state.inspectorWidth);

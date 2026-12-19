@@ -10,11 +10,30 @@ class FakeNode {
     this.text = typeof content === 'function' ? content() : content;
     this.children = [];
     this.handlers = {};
-    this.classList = { add() {} };
+    this.parent = null;
+    // 表单控件的 DOM 初值是空串（settings-models 读 key.value.trim()）。
+    if (tag === 'input' || tag === 'select') this.value = '';
+    const classes = new Set();
+    // toggle 按 DOM 语义落进集合，供断言读取（is-current / has-key）。
+    this.classList = {
+      add(...names) { names.forEach(name => classes.add(name)); },
+      toggle(name, force) {
+        const on = force === undefined ? !classes.has(name) : Boolean(force);
+        if (on) classes.add(name); else classes.delete(name);
+        return on;
+      },
+      contains: name => classes.has(name),
+    };
   }
-  append(...children) { this.children.push(...children); }
-  replaceChildren(...children) { this.children = [...children]; }
+  adopt(children) { for (const child of children) child.parent = this; }
+  append(...children) { this.adopt(children); this.children.push(...children); }
+  replaceChildren(...children) { this.adopt(children); this.children = [...children]; }
+  closest(selector) {
+    for (let node = this; node; node = node.parent) if (node.tag === selector) return node;
+    return null;
+  }
   setAttribute() {}
+  removeAttribute() {}
   addEventListener(event, handler) { this.handlers[event] = handler; }
   querySelectorAll(tag) {
     return this.children.flatMap(child => [
@@ -63,8 +82,12 @@ const qwenPreset = {id: 'qwen4-max', name: 'Qwen4 Max',
 const glmPreset = {id: 'glm-5.3', name: 'GLM 5.3', vendor: 'GLM Coding Plan'};
 
 test('Kimi tier radios use the Qwen heading layout and persist selection immediately', async () => {
+  // 凭据批后卡上按钮是「Use model」：有密钥草稿或已存密钥才可用
+  // （settings_ui.key_required）。Kimi 给一个已存密钥槽，Qwen 保持未配置，
+  // 同一份 view 覆盖两头合同。
   const view = {presets: [qwenPreset, kimiPreset], active_profile: null,
-    current: {preset: 'qwen4-max'}, kimi_tier: 'plus', qwen_entry: 'aliyun'};
+    current: {preset: 'qwen4-max'}, kimi_tier: 'plus', qwen_entry: 'aliyun',
+    preset_keys: [{vendor: 'Kimi Coding Plan', configured: true}]};
   const h = harness(view);
   h.scope.renderSettingsPresets(view);
   const tier = h.tier();
@@ -74,6 +97,14 @@ test('Kimi tier radios use the Qwen heading layout and persist selection immedia
   assert.deepEqual(radios.map(r => r.value), ['plus', 'pro']);
   assert.equal(radios[0].checked, true);
   assert.equal(radios[1].checked, false);
+
+  // 当前厂商卡带 is-current；未配置密钥的路由 Use model 禁用且不发 RPC。
+  assert.equal(h.card('Qwen Token Plan').classList.contains('is-current'), true);
+  assert.equal(h.kimi().classList.contains('is-current'), false);
+  const keylessApply = h.card('Qwen Token Plan').children[1].children[2];
+  assert.equal(keylessApply.disabled, true);
+  await keylessApply.onclick();
+  assert.equal(h.calls.length, 0);
 
   // Inactive Kimi: changing the account tier commits now, before Apply.
   tier.handlers.change({target: radios[1]});
@@ -89,10 +120,13 @@ test('Kimi tier radios use the Qwen heading layout and persist selection immedia
   view.current.preset = 'k3.1-pro';
   h.scope.renderSettingsPresets(view);
   assert.equal(h.tier().querySelectorAll('input')[1].checked, true);
+  assert.equal(h.kimi().classList.contains('is-current'), true);
   h.kimi().children[1].children[0].value = 'k3.1-pro';
   await h.kimi().children[1].children[2].onclick();
   assert.equal(h.calls.at(-1).method, 'model.preset.select');
   assert.equal(h.calls.at(-1).params.id, 'k3.1-pro');
+  // 输入框里的已存密钥掩码只是显示态，不随请求提交。
+  assert.equal(h.calls.at(-1).params.api_key, undefined);
 });
 
 test('GLM sends the chosen entry with Apply and switches an active model immediately', async () => {
