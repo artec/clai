@@ -65,8 +65,13 @@ fn live_active_range(
             _ => None,
         })
         .ok_or("compaction range contains no completed tool result")?;
-    let mut start = unique_index(items, true, first)?;
-    let end = unique_index(items, false, last)? + 1;
+    let (mut start, end) = match (
+        unique_index(items, true, first),
+        unique_index(items, false, last),
+    ) {
+        (Ok(s), Ok(e)) => (s, e + 1),
+        _ => unique_matching_span(items, shadowed, first, last, checkpoints)?,
+    };
     while start > 0
         && !matches!(
             items[start - 1],
@@ -116,6 +121,74 @@ fn unique_index(items: &[ModelItem], call: bool, id: &str) -> Result<usize, Stri
         return Err("compaction anchor is ambiguous in the live context".into());
     }
     Ok(index)
+}
+
+/// 当跨步复用同一 `call_id` 导致单锚点不唯一时，枚举所有候选 `(start, end)` 窗口，
+/// 仅当存在唯一满足 `identities` 完全一致且不含非检查点 `User` 消息的跨度时采用，否则仍 fail-closed。
+fn unique_matching_span(
+    items: &[ModelItem],
+    shadowed: &[CompactionNode],
+    first: &str,
+    last: &str,
+    checkpoints: &BTreeMap<u64, String>,
+) -> Result<(usize, usize), String> {
+    let expected = identities(shadowed.iter().map(|node| &node.item));
+    let starts: Vec<usize> = items
+        .iter()
+        .enumerate()
+        .filter_map(|(i, item)| {
+            matches!(item, ModelItem::ToolCall(c) if c.id == first).then_some(i)
+        })
+        .collect();
+    let ends: Vec<usize> = items
+        .iter()
+        .enumerate()
+        .filter_map(|(i, item)| {
+            matches!(item, ModelItem::ToolResult(r) if r.call_id == last).then_some(i + 1)
+        })
+        .collect();
+    if starts.is_empty() || ends.is_empty() {
+        return Err("compaction anchor is absent from the live context".into());
+    }
+    // 尾部存在未配对的同 ID 调用/结果（脏尾巴）时仍须 fail-closed 报错。
+    let first_results = items
+        .iter()
+        .filter(|item| matches!(item, ModelItem::ToolResult(r) if r.call_id == first))
+        .count();
+    let last_calls = items
+        .iter()
+        .filter(|item| matches!(item, ModelItem::ToolCall(c) if c.id == last))
+        .count();
+    if starts.len() != first_results || ends.len() != last_calls {
+        return Err("compaction anchor is ambiguous in the live context".into());
+    }
+    let mut matched = Vec::new();
+    for &start in &starts {
+        for &end in &ends {
+            if start >= end {
+                continue;
+            }
+            if identities(items[start..end].iter()) != expected {
+                continue;
+            }
+            let crosses_user = items[start..end].iter().any(|item| {
+                matches!(item, ModelItem::User { .. })
+                    && !checkpoints
+                        .values()
+                        .any(|text| *item == ModelItem::user_text(text.clone()))
+            });
+            if !crosses_user {
+                matched.push((start, end));
+            }
+        }
+    }
+    if matched.len() == 1 {
+        Ok(matched[0])
+    } else if matched.is_empty() {
+        Err("compaction anchor is absent from the live context".into())
+    } else {
+        Err("compaction anchor is ambiguous in the live context".into())
+    }
 }
 
 fn identities<'a>(items: impl Iterator<Item = &'a ModelItem>) -> (Vec<&'a str>, Vec<&'a str>) {

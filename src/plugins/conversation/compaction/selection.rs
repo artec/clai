@@ -35,7 +35,7 @@ fn protected_head_start(nodes: &[CompactionNode], protected_head: Option<u64>) -
 
 fn trim_to_balanced_end(nodes: &[CompactionNode], start: usize, mut end: usize) -> usize {
     while end > start
-        && (!plan::compactable(&nodes[start..end], nodes)
+        && (!plan::compactable_range(nodes, start..end)
             || nodes
                 .get(end)
                 .is_some_and(|next| next.seq == nodes[end - 1].seq))
@@ -43,6 +43,17 @@ fn trim_to_balanced_end(nodes: &[CompactionNode], start: usize, mut end: usize) 
         end -= 1;
     }
     end
+}
+
+/// 若起点被保护边界或截断切入同 seq 组或孤儿 ToolResult，则向右对齐到首个可压缩起点。
+fn align_compactable_start(nodes: &[CompactionNode], mut start: usize, end: usize) -> usize {
+    while start < end
+        && ((start > 0 && nodes[start - 1].seq == nodes[start].seq)
+            || matches!(nodes[start].item, ModelItem::ToolResult(_)))
+    {
+        start += 1;
+    }
+    start
 }
 
 /// 活动路径优先整吞已完成历史轮次前缀（`..floor_pos`），一次压透旧对话而不触碰当前轮现场。
@@ -65,13 +76,27 @@ fn prior_history_range(
             .ok()
             .flatten()?
             .retain;
-        end = end.min(historical_range(nodes, retain, request.protected_head)?.end);
+        end = end.min(
+            historical_range_for_config(
+                nodes,
+                retain,
+                request.protected_head,
+                Some((request.config, !request.tool_definitions.is_empty())),
+            )?
+            .end,
+        );
     }
     end = trim_to_balanced_end(nodes, start, end);
     if start >= end {
         return None;
     }
-    let range = cap_summary_region(nodes, start..end, threshold);
+    let has_tools = !request.tool_definitions.is_empty();
+    let range = cap_summary_region_for_config(
+        nodes,
+        start..end,
+        threshold,
+        Some((request.config, has_tools)),
+    );
     let selected = protected_segment(nodes, range, &request.protected_boundaries, false)?;
     // 跳过单个已是检查点的历史前缀，避免空转并把压缩机会交给当前轮工具交互段。
     if selected.len() == 1 && nodes[selected.start].checkpoint {
@@ -114,20 +139,32 @@ fn choose_active_range(
     range.start = range
         .start
         .max(protected_head_start(request.nodes, request.protected_head));
+    let has_tools = !request.tool_definitions.is_empty();
     if !request.intent.is_forced() {
         let retain = crate::model::ContextBudget::resolve(request.config)
             .ok()
             .flatten()?
             .retain;
-        range.end = range
-            .end
-            .min(historical_range(request.nodes, retain, request.protected_head)?.end);
+        range.end = range.end.min(
+            historical_range_for_config(
+                request.nodes,
+                retain,
+                request.protected_head,
+                Some((request.config, has_tools)),
+            )?
+            .end,
+        );
         range.end = trim_to_balanced_end(request.nodes, range.start, range.end);
     }
     if range.start >= range.end {
         return None;
     }
-    let range = cap_summary_region(request.nodes, range, threshold);
+    let range = cap_summary_region_for_config(
+        request.nodes,
+        range,
+        threshold,
+        Some((request.config, has_tools)),
+    );
     protected_segment(request.nodes, range, &request.protected_boundaries, true)
 }
 
@@ -143,14 +180,25 @@ fn choose_idle_range(
             .flatten()?
             .retain
     };
-    let range = historical_range(request.nodes, retain, request.protected_head)?;
+    let has_tools = !request.tool_definitions.is_empty();
+    let range = historical_range_for_config(
+        request.nodes,
+        retain,
+        request.protected_head,
+        Some((request.config, has_tools)),
+    )?;
     // Automatic maintenance retains its bounded cut. Manual compaction sends the
     // full protected span to the capacity-checked, chunked summary executor, so
     // the boundary of one model request does not leave an old prefix in context.
     let range = if request.intent == CompactionIntent::Manual {
         range
     } else {
-        cap_summary_region(request.nodes, range, threshold)
+        cap_summary_region_for_config(
+            request.nodes,
+            range,
+            threshold,
+            Some((request.config, has_tools)),
+        )
     };
     protected_segment(request.nodes, range, &request.protected_boundaries, false)
 }
@@ -174,21 +222,11 @@ fn protected_segment(
     edges
         .windows(2)
         .filter_map(|edge| {
-            let mut end = edge[1];
-            let start = edge[0];
-            while end > start
-                && (!plan::compactable(&nodes[start..end], nodes)
-                    || nodes
-                        .get(end)
-                        .is_some_and(|next| next.seq == nodes[end - 1].seq))
-            {
-                end -= 1;
-            }
+            let start = align_compactable_start(nodes, edge[0], edge[1]);
+            let end = trim_to_balanced_end(nodes, start, edge[1]);
             let range = start..end;
             if active {
-                return exchange_ends(&nodes[range])
-                    .last()
-                    .map(|end| start..start + end);
+                return exchange_ends_in(nodes, range).last().map(|end| start..*end);
             }
             (!range.is_empty()).then_some(range)
         })
@@ -200,14 +238,94 @@ fn protected_segment(
         })
 }
 
-/// 摘要范围分块：从最新一侧往回累计 token，保留尽可能多的最新条目
-/// 使摘要请求的 prompt 能在模型窗口内发出；被淘汰的老条目留在历史
-/// 里，reduce 循环的下一轮继续处理。至少保留最新一条（单条自身超限
-/// 仍照发，降级行为与既有一致）。
+/// 找出区间内所有既不拆同 seq 组、也不拆活跃 ToolCall/ToolResult 配对的合法切分点。
+fn atomic_segment_edges(nodes: &[CompactionNode], range: Range<usize>) -> Vec<usize> {
+    let dangling = plan::dangling_call_indices(nodes);
+    let mut pending = HashSet::<&str>::new();
+    let mut edges = vec![range.start];
+    for index in range.start..range.end {
+        match &nodes[index].item {
+            ModelItem::ToolCall(call) if !dangling.contains(&index) => {
+                pending.insert(call.id.as_str());
+            }
+            ModelItem::ToolResult(result) => {
+                pending.remove(result.call_id.as_str());
+            }
+            ModelItem::User { .. } => pending.clear(),
+            _ => {}
+        }
+        let next = index + 1;
+        if next < range.end && pending.is_empty() && nodes[index].seq != nodes[next].seq {
+            edges.push(next);
+        }
+    }
+    edges.push(range.end);
+    edges
+}
+
+/// 逆向累加单个节点在给定配置下的有效 token（O(1) 步进、零克隆，与 `assistant_has_tool_calls` 严格等价）。
+fn step_reverse_node_tokens(
+    item: &ModelItem,
+    pricing: Option<(&ModelConfig, bool)>,
+    step_has_tool_call: &mut bool,
+) -> u64 {
+    let assistant_has_tools = *step_has_tool_call;
+    match item {
+        ModelItem::ToolCall(_) => *step_has_tool_call = true,
+        ModelItem::User { .. } | ModelItem::Assistant { .. } => *step_has_tool_call = false,
+        ModelItem::ToolResult(_) | ModelItem::ProviderState(_) => {}
+    }
+    match pricing {
+        Some((config, replay_plain)) => crate::model::estimate_single_item_tokens_for_config(
+            config,
+            item,
+            replay_plain,
+            assistant_has_tools,
+        ),
+        None => estimate_item(item) as u64,
+    }
+}
+
+/// 按目标模型配置零克隆估算节点切片的有效 token（含按端点规则会回传的 `reasoning_content`）。
+fn node_slice_tokens(
+    nodes: &[CompactionNode],
+    range: Range<usize>,
+    pricing: Option<(&ModelConfig, bool)>,
+) -> u64 {
+    let resolved = pricing.map(|(config, has_tools)| {
+        (
+            config,
+            crate::model::config_replays_plain_reasoning(config, has_tools, None),
+        )
+    });
+    let mut step_has_tool_call = false;
+    let mut total = 0u64;
+    for node in nodes[range].iter().rev() {
+        total = total.saturating_add(step_reverse_node_tokens(
+            &node.item,
+            resolved,
+            &mut step_has_tool_call,
+        ));
+    }
+    total
+}
+
+/// 摘要范围分块：按不拆 seq 组与工具交换对的原子段，从最新一侧往回累计 token，
+/// 使摘要请求的 prompt 能在模型窗口内发出且起点始终合法；至少保留最新一个原子段。
+#[cfg(test)]
 fn cap_summary_region(
     nodes: &[CompactionNode],
     range: Range<usize>,
     threshold: Option<usize>,
+) -> Range<usize> {
+    cap_summary_region_for_config(nodes, range, threshold, None)
+}
+
+fn cap_summary_region_for_config(
+    nodes: &[CompactionNode],
+    range: Range<usize>,
+    threshold: Option<usize>,
+    pricing: Option<(&ModelConfig, bool)>,
 ) -> Range<usize> {
     let Some(threshold) = threshold else {
         return range;
@@ -216,15 +334,16 @@ fn cap_summary_region(
     if range.start >= range.end {
         return range;
     }
+    let edges = atomic_segment_edges(nodes, range.clone());
     let mut tokens = 0u64;
     let mut start = range.end;
-    for index in (range.start..range.end).rev() {
-        let item = estimate_item(&nodes[index].item) as u64;
-        if tokens.saturating_add(item) > threshold && start < range.end {
+    for window in edges.windows(2).rev() {
+        let seg_tokens = node_slice_tokens(nodes, window[0]..window[1], pricing);
+        if tokens.saturating_add(seg_tokens) > threshold && start < range.end {
             break;
         }
-        tokens = tokens.saturating_add(item);
-        start = index;
+        tokens = tokens.saturating_add(seg_tokens);
+        start = window[0];
     }
     start..range.end
 }
@@ -235,16 +354,37 @@ pub(super) fn historical_range(
     retain: u64,
     protected_head: Option<u64>,
 ) -> Option<Range<usize>> {
+    historical_range_for_config(nodes, retain, protected_head, None)
+}
+
+fn historical_range_for_config(
+    nodes: &[CompactionNode],
+    retain: u64,
+    protected_head: Option<u64>,
+    pricing: Option<(&ModelConfig, bool)>,
+) -> Option<Range<usize>> {
     let start = protected_head.map_or(0, |head| {
         nodes
             .iter()
             .position(|node| node.seq == head)
             .map_or(0, |index| index + 1)
     });
+    let resolved = pricing.map(|(config, has_tools)| {
+        (
+            config,
+            crate::model::config_replays_plain_reasoning(config, has_tools, None),
+        )
+    });
     let mut accumulated = 0u64;
+    let mut step_has_tool_call = false;
     let mut keep = nodes.len();
     for index in (start..nodes.len()).rev() {
-        accumulated = accumulated.saturating_add(estimate_item(&nodes[index].item) as u64);
+        // O(N) 零克隆逆向累加（含按端点规则回传的 reasoning_content），防止思考链突破 retain 预算。
+        accumulated = accumulated.saturating_add(step_reverse_node_tokens(
+            &nodes[index].item,
+            resolved,
+            &mut step_has_tool_call,
+        ));
         keep = index;
         if accumulated >= retain {
             break;
@@ -258,7 +398,7 @@ pub(super) fn historical_range(
             keep -= 1;
             continue;
         }
-        if plan::compactable(&nodes[start..keep], nodes) {
+        if plan::compactable_range(nodes, start..keep) {
             return Some(start..keep);
         }
         keep -= 1;
@@ -298,25 +438,33 @@ pub(super) fn active_range(nodes: &[CompactionNode], checkpoints: &[u64]) -> Opt
 /// A durable assistant node can project several calls. Only cut after all results,
 /// and only at the end of its seq group; parallel calls remain together.
 fn exchange_ends(nodes: &[CompactionNode]) -> Vec<usize> {
-    let dangling = plan::dangling_call_ids(nodes);
-    let mut pending = HashSet::new();
+    exchange_ends_in(nodes, 0..nodes.len())
+}
+
+fn exchange_ends_in(all: &[CompactionNode], range: Range<usize>) -> Vec<usize> {
+    let dangling = plan::dangling_call_indices(all);
+    let mut pending = std::collections::HashMap::<&str, usize>::new();
     let mut ends = Vec::new();
     let mut valid = true;
-    for (index, node) in nodes.iter().enumerate() {
+    for index in range.start..range.end {
+        let node = &all[index];
         match &node.item {
             ModelItem::User { .. } => {
-                pending.retain(|id| !dangling.contains(id));
+                // 仅在跨入新一轮用户输入时清理已确认悬空的旧调用，保留同轮并行批次的完整性检查。
+                pending.retain(|_, idx| !dangling.contains(idx));
                 valid = pending.is_empty();
                 pending.clear();
             }
             ModelItem::ToolCall(call) => {
-                valid &= pending.insert(call.id.as_str());
+                if let Some(previous) = pending.insert(call.id.as_str(), index) {
+                    valid &= dangling.contains(&previous);
+                }
             }
             ModelItem::ToolResult(result) => {
-                valid &= pending.remove(result.call_id.as_str());
+                valid &= pending.remove(result.call_id.as_str()).is_some();
                 if valid
                     && pending.is_empty()
-                    && nodes.get(index + 1).is_none_or(|next| next.seq != node.seq)
+                    && all.get(index + 1).is_none_or(|next| next.seq != node.seq)
                 {
                     ends.push(index + 1);
                 }

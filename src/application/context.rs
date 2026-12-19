@@ -40,11 +40,17 @@ impl TrustedProjectApplication {
             .runtime_context
             .snapshot(instruction_snapshot.clone());
         let history = self.current_model_history()?;
-        let options = context_model_options(
-            &config,
-            runtime.request_prefix(),
-            runtime.request_tail(None),
-        );
+        let base_tail = runtime.request_tail(None);
+        let task_only_extra = run_context.ephemeral_tail(None, Some(""));
+        let task_only_tail = runtime.request_tail(task_only_extra.as_deref());
+        let extra_tail = run_context.ephemeral_tail(None, None);
+        let prefix = runtime.request_prefix();
+        let base_overhead =
+            context_model_options(&config, prefix.clone(), base_tail).request_overhead_tokens();
+        let task_overhead = context_model_options(&config, prefix.clone(), task_only_tail)
+            .request_overhead_tokens();
+        let options =
+            context_model_options(&config, prefix, runtime.request_tail(extra_tail.as_deref()));
         let measured = self.sessions.measure_request(
             &config,
             Some(system),
@@ -58,9 +64,13 @@ impl TrustedProjectApplication {
             &history,
             invoked_diagnostic,
             measured,
-            instruction_snapshot.as_ref().map_or(0, |snapshot| {
-                crate::model::estimate_request_tokens(Some(&snapshot.text), &[], &[])
-            }),
+            (
+                instruction_snapshot.as_ref().map_or(0, |snapshot| {
+                    crate::model::estimate_request_tokens(Some(&snapshot.text), &[], &[])
+                }),
+                base_overhead,
+                task_overhead,
+            ),
         );
         result.image_offloaded_count = self.sessions.offloaded_images();
         result.image_original_count = result
@@ -113,7 +123,7 @@ fn estimate_snapshot(
     history: &[ModelItem],
     invoked_diagnostic: Option<super::ContextSkillDiagnostic>,
     measured: crate::model::RequestMeasurement,
-    project_instructions_estimate: u64,
+    (project_instructions_estimate, base_overhead, task_overhead): (u64, u64, u64),
 ) -> super::ContextEstimateSnapshot {
     let tools = &run_context.tool_definitions;
 
@@ -124,8 +134,10 @@ fn estimate_snapshot(
     let plan_total = estimate_instructions(&run_context.instructions.with_plan);
     let skills_total = estimate_instructions(&run_context.instructions.with_skills);
     let invoked_total = estimate_instructions(&run_context.instructions.with_invoked);
-    let task_total = estimate_instructions(&run_context.before_goal);
     let goal_total = estimate_instructions(&run_context.instructions.with_goal);
+    let full_overhead = model_options.request_overhead_tokens();
+    let task_tail_estimate = task_overhead.saturating_sub(base_overhead);
+    let goal_tail_estimate = full_overhead.saturating_sub(task_overhead);
     let final_system = run_context.instructions.with_goal.as_str();
     let (_, image_projection) = crate::model::preview_items_for_image_budget(
         history,
@@ -141,20 +153,20 @@ fn estimate_snapshot(
         unit: "tokens".into(),
         base_prompt_estimate: base_total,
         project_instructions_estimate,
-        runtime_context_estimate: model_options
-            .request_overhead_tokens()
-            .saturating_sub(project_instructions_estimate),
+        runtime_context_estimate: base_overhead.saturating_sub(project_instructions_estimate),
         plan_policy_estimate: plan_total.saturating_sub(base_total),
         skill_catalog_estimate: skills_total.saturating_sub(plan_total),
         invoked_skill_estimate: invoked_total.saturating_sub(skills_total),
-        task_policy_estimate: task_total.saturating_sub(invoked_total),
-        goal_policy_estimate: goal_total.saturating_sub(task_total),
+        task_policy_estimate: task_tail_estimate,
+        goal_policy_estimate: goal_total
+            .saturating_sub(invoked_total)
+            .saturating_add(goal_tail_estimate),
         memory_estimate: run_context.memory_bytes as u64,
         memory_budget_bytes: crate::memory::MAX_INJECTION_BYTES as u64,
         tool_schemas_estimate: crate::model::estimate_request_tokens(None, &[], tools),
         history_estimate: input_total
             .saturating_sub(goal_total)
-            .saturating_sub(model_options.request_overhead_tokens())
+            .saturating_sub(full_overhead)
             .saturating_sub(crate::model::estimate_request_tokens(None, &[], tools)),
         image_count: image_projection.retained_images,
         image_original_count: image_projection.original_images,

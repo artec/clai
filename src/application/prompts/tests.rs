@@ -250,3 +250,40 @@ fn prompt_settings_lists_every_default_section_as_configurable() {
     drop(host);
     crate::test_support::cleanup_tree(&root);
 }
+
+/// 判别 P1-8：即使根目录 AGENTS.md 已损坏（非法 UTF-8），打开提示词设置页并禁用
+/// `builtin.project_instructions` 仍必须成功，绝不能被损坏指令锁死。
+#[test]
+fn corrupted_agents_md_does_not_lock_prompt_settings_disable_flow() {
+    let (root, mut host, first, _) = fixture("prompts-corrupted-agents");
+    let project = host.attach(first.clone()).unwrap();
+    {
+        let app = project.lock().unwrap();
+        std::fs::write(first.root().join("AGENTS.md"), [0xff, 0xfe]).unwrap();
+        let view = serde_json::to_value(
+            app.prompt_settings()
+                .expect("损坏 AGENTS.md 时打开提示词设置页不得报错"),
+        )
+        .unwrap();
+        let id = "builtin.project_instructions";
+        let request = serde_json::from_value(json!({
+            "expectedRevision": view["revision"],
+            "scope": "user",
+            "action": {"type": "set_enabled", "id": id, "enabled": false}
+        }))
+        .unwrap();
+        let saved = app
+            .save_prompts(request)
+            .expect("损坏 AGENTS.md 时仍须允许关闭项目指令开关");
+        assert!(
+            saved
+                .entries
+                .iter()
+                .any(|row| row.id == id && !row.effective_enabled)
+        );
+    }
+    drop(project);
+    host.close().unwrap();
+    drop(host);
+    crate::test_support::cleanup_tree(&root);
+}

@@ -217,7 +217,7 @@ parse { Ok(RunEvent::ModelResponded {
 
 ToolRequested { call } { call } => "tool_requested";
 record {
-                let index = 2 + $this.next_block_index();
+                let _ = $this.next_block_index();
                 let arguments = $this
                     .tool_registry
                     .as_ref()
@@ -230,10 +230,9 @@ record {
                     id: call.id.clone(),
                     name: call.name.clone(),
                     arguments,
-                    index,
                 };
                 if let Ok(mut shared) = $this.shared.lock() {
-                    shared.stash(call.id.clone(), pending);
+                    shared.stash_requested(call.id.clone(), pending);
                 }
             }
 wire { {
@@ -265,15 +264,14 @@ parse { Ok(RunEvent::PermissionChecked {
 
 PermissionDenied { tool, reason } { tool, .. } => "permission_denied";
 record {
-                let denial = $this.shared.lock().ok().and_then(|mut shared| {
-                    let call_id = shared.unjournaled_by_name(tool)?;
-                    let call = shared.take(&call_id)?;
-                    Some((call, shared.turn, shared.step))
-                });
+                let denial = $this
+                    .shared
+                    .lock()
+                    .ok()
+                    .and_then(|mut shared| shared.take_denied(tool));
                 if let Some((call, turn, step)) = denial {
-                    // Policy-level denial (no approval round-trip): only the
-                    // error tool/result lands durably — no tool/call, the
-                    // same shape recovery synthesizes (catalog §3).
+                    // Policy-level denial (or post-approval policy/cancel override):
+                    // write the error tool/result once for the active call.
                     let result_text = format!("permission denied for tool `{tool}`");
                     let event = NewSessionEvent::new(
                         "tool/result",
@@ -335,9 +333,11 @@ record {
                     $this.flush_quietly();
                     if let Ok(mut shared) = $this.shared.lock() {
                         shared.mark_journaled(call_id);
+                        shared.clear_active_if(call_id);
                     }
                 } else if let Ok(mut shared) = $this.shared.lock() {
                     shared.mark_journaled(call_id);
+                    shared.clear_active_if(call_id);
                 }
             }
 wire { event_object(

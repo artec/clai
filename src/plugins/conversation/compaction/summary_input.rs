@@ -18,6 +18,7 @@ impl SummaryRun<'_> {
             tools,
             self.output(),
         ) {
+            self.bind_prefix(system, tools)?;
             return self.request_items(
                 region.to_vec(),
                 (!system.is_empty()).then_some(system),
@@ -157,6 +158,9 @@ impl SummaryRun<'_> {
             let mut next = items.clone();
             next.push(ModelItem::user_text(self.directive()));
             output = self.available_generation(&next, system, tools, output);
+            if output == 0 {
+                return Err("summary request exceeds model capacity".into());
+            }
         }
         Err("summary recovery exhausted".into())
     }

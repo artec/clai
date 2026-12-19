@@ -88,9 +88,10 @@ Collapse and reopen the project to return to its initial list.
 A new conversation appears with a running indicator when its first turn starts.
 It shows an untitled label until the automatic title arrives during the run.
 Automatic titles omit Markdown heading markers, so they read as plain text.
-In the conversation and terminal sidebars, click the folder to expand or
-collapse a project. A filled folder marks a pinned project. Use the project
-menu (⋯) to pin or unpin it. Project names align with the rows below them.
+In the conversation and terminal sidebars, click the folder to pin or unpin
+a project without opening it or changing its expansion state. A filled folder
+marks a pinned project. The project menu (⋯) offers the same action.
+Click the project name to expand or collapse its rows.
 In the conversation sidebar, clicking a project name opens the project and
 toggles its session list. Double-clicking the name opens Project files.
 While the Host opens a project, its row shows a progress indicator. Once
@@ -726,13 +727,18 @@ On macOS, the menu bar icon follows the local shared Host after Desktop has
 launched in the current login session. It stays visible when you quit Desktop
 and disappears after the Host stops. On Windows, the same panel is the CLAT
 tray icon in the taskbar. Either mouse button opens that panel beside the icon.
-Click the icon again, or click outside the panel, to close it. The panel is one
+The panel is placed on the icon’s current position before it is shown, so a
+moved menu-bar or tray icon does not flash the previous location. Click the
+icon again, or click outside the panel, to close it. The panel is one
 page on both systems: **CLAT** and the running Host version at the top left, a
 settings gear at the top right, **Allowance** and **Recent** tabs, **Open main
 window** at the bottom left, and a power icon with **Quit** at the bottom right.
 
-Opening the panel refreshes provider allowances in the background, and a visible
-panel updates in place when the answer arrives. A provider that answered within
+The panel page is created when the tray icon starts and stays hidden until the
+first click, so that click shows the panel without waiting to build the window.
+Allowance reads start when the Host attaches. A hidden panel keeps the latest
+rows, and opening the panel refreshes provider allowances in the background.
+A visible panel updates in place when the answer arrives. A provider that answered within
 the last ten seconds is not queried again for the same account, so reopening
 within that time shows the earlier answer. A provider that could not be read, a
 replaced key or another console account is queried again at once. CLAT’s own

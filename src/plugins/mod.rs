@@ -57,7 +57,7 @@ pub(crate) use subagent::SubagentPlugin;
 pub(crate) use title::SessionTitlePlugin;
 #[cfg(test)]
 pub(crate) use title::test_support::test_titler;
-pub(crate) use todo::TodoPlugin;
+pub(crate) use todo::{TODO_WORKFLOW_GUIDANCE, TodoPlugin};
 pub(crate) use tools::{
     NativeInteractionToolsPlugin, NativeReadToolsPlugin, NativeWriteToolsPlugin, ToolRegistryPlugin,
 };

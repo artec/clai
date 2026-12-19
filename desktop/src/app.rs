@@ -418,6 +418,10 @@ fn run_event(app: &tauri::AppHandle, event: tauri::RunEvent) {
         tauri::RunEvent::ExitRequested { code, api, .. } => {
             crate::quit::on_exit_requested(app, code, api);
         }
+        tauri::RunEvent::Ready => {
+            #[cfg(windows)]
+            crate::tray::panel::prepare(app);
+        }
         tauri::RunEvent::Exit => {
             let state = app.state::<Desktop>();
             state.quitting.store(true, Ordering::Release);

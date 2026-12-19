@@ -32,7 +32,7 @@ const DESCRIPTOR: PluginDescriptor = PluginDescriptor {
 };
 
 // 简明任务规划规范：由 builtin.todo 自身持有，卸载/禁用时自动随租约撤回。
-const TODO_WORKFLOW_GUIDANCE: &str = "For multi-step, multi-file, or multi-turn tasks \
+pub(crate) const TODO_WORKFLOW_GUIDANCE: &str = "For multi-step, multi-file, or multi-turn tasks \
     (roughly 3 or more distinct steps, or any non-trivial implementation, debugging, or \
     refactoring work), call `todo_write` early to plan the ordered steps before starting \
     substantial edits or commands; if a task grows into multiple steps mid-way, add a \

@@ -273,24 +273,15 @@ impl ModelConfig {
     /// `extra_body`。allowlisted extra 层（第四步）在 provider 请求
     /// 构造时合并（`merge_extra_body`，null = tombstone）。
     pub fn apply_overrides(&mut self) {
-        match self.overrides.output_limit {
-            Override::Inherit => {}
-            // OC-18 自愈：Set 值等于该预设的历史种值时不是用户选择
-            //（迁移毒化链的存量现场），回落当前预设值；真用户值照旧生效。
-            Override::Set(value) => {
-                let preset = self
-                    .preset
-                    .as_deref()
-                    .and_then(crate::presets::preset_by_id);
-                let stale_seed = preset
-                    .is_some_and(|preset| historical_preset_output(preset.id).contains(&value));
-                self.output_limit = match (stale_seed, preset) {
-                    (true, Some(preset)) => Some(preset.output_limit),
-                    _ => Some(value),
-                };
-            }
-            Override::Clear => self.output_limit = None,
-        }
+        let preset = self
+            .preset
+            .as_deref()
+            .and_then(crate::presets::preset_by_id);
+        apply_seeded_u32_override(
+            &mut self.overrides.output_limit,
+            &mut self.output_limit,
+            preset.map(|p| (p.output_limit, historical_preset_output(p.id))),
+        );
         match self.overrides.temperature {
             Override::Inherit => {}
             Override::Set(value) => self.temperature = Some(value),
@@ -305,23 +296,11 @@ impl ModelConfig {
             // Clear 时回落端点默认）。
             Override::Clear => self.parallel_tool_calls = true,
         }
-        match self.overrides.max_context_tokens {
-            Override::Inherit => {}
-            // OC-18 自愈：同 output_limit 的历史种值回落。
-            Override::Set(value) => {
-                let preset = self
-                    .preset
-                    .as_deref()
-                    .and_then(crate::presets::preset_by_id);
-                let stale_seed = preset
-                    .is_some_and(|preset| historical_preset_window(preset.id).contains(&value));
-                self.max_context_tokens = match (stale_seed, preset) {
-                    (true, Some(preset)) => Some(preset.context_window),
-                    _ => Some(value),
-                };
-            }
-            Override::Clear => self.max_context_tokens = None,
-        }
+        apply_seeded_u32_override(
+            &mut self.overrides.max_context_tokens,
+            &mut self.max_context_tokens,
+            preset.map(|p| (p.context_window, historical_preset_window(p.id))),
+        );
         match self.overrides.thinking_level {
             Override::Inherit => {}
             Override::Set(level) => {
@@ -401,6 +380,29 @@ impl ModelConfig {
             _ => Override::Inherit,
         };
         self.overrides_version = Some(1);
+    }
+}
+
+/// OC-18 自愈：若 Override::Set 命中该预设的历史种值，则回落当前预设值并同步恢复 Inherit，
+/// 避免老配置绕过预设管理规则（如 `CLAT_OUTPUT_RESERVE`）。
+fn apply_seeded_u32_override(
+    slot: &mut Override<u32>,
+    target: &mut Option<u32>,
+    preset: Option<(u32, &'static [u32])>,
+) {
+    match *slot {
+        Override::Inherit => {}
+        Override::Set(value) => {
+            if let Some((current, seeds)) = preset
+                && seeds.contains(&value)
+            {
+                *slot = Override::Inherit;
+                *target = Some(current);
+            } else {
+                *target = Some(value);
+            }
+        }
+        Override::Clear => *target = None,
     }
 }
 

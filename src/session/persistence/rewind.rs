@@ -28,6 +28,16 @@ impl JsonlBackend {
         let source = self
             .find_log(key)?
             .ok_or_else(|| SessionError::NotFound(key.id.to_string()))?;
+        // 租约获取前先只读预检，确保 V4 只读会话绝不产生 session.lock 或任何写入痕迹。
+        let precheck = self.read_events(key, true)?;
+        if rewind_boundary(&precheck, message_seq)
+            .filter(|_| precheck.revision.0 == expected)
+            .is_none()
+        {
+            return Err(SessionError::Io(
+                "session tail is no longer eligible".into(),
+            ));
+        }
         let dir = self.open_session_dir(key)?;
         let _lease = SessionWriteLease::try_acquire(
             &dir,
@@ -67,7 +77,19 @@ impl JsonlBackend {
 }
 
 fn rewind_boundary(read: &RawRead, message_seq: u64) -> Option<usize> {
+    let foreign_preset = read
+        .header
+        .agent_preset
+        .as_deref()
+        .is_some_and(|preset| !preset.is_empty());
+    let has_developer = read
+        .events
+        .iter()
+        .any(|event| event.event_type == "developer/message");
     if read.header.version != compat::SESSION_FORMAT_VERSION
+        || read.header.is_seeded
+        || foreign_preset
+        || has_developer
         || read.truncate_to.is_some()
         || read.stable_events != read.events.len()
     {

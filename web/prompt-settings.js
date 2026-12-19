@@ -21,7 +21,7 @@ function installPromptSettings() {
     return b;
   };
   const scopes = el('fieldset', 'segmented');
-  CLATI18n.attribute(scopes, 'aria-label', () => t('scope'));
+  CLATI18n.attribute(scopes, 'aria-label', () => t('page_scope'));
   const notice = el('p', 'prompt-notice');
   notice.setAttribute('role', 'status');
   const body = el('div', 'prompt-body');

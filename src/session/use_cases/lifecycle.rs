@@ -33,8 +33,11 @@ impl SessionService {
             .expect("active")
             .as_ref()
             .is_some_and(|active| active.key == *key);
-        if same_active {
-            self.quiesce_active()?;
+        if same_active
+            && let Err(error) = self.quiesce_active()
+            && !self.backend.is_poisoned(key)
+        {
+            return Err(error);
         }
         let staged = self.stage_resume(key)?;
         let armed = self.arm_session_with_view(staged, materialize_full_view)?;
@@ -144,6 +147,10 @@ impl SessionService {
         key: &SessionKey,
         references: &mut std::collections::HashSet<String>,
     ) -> Result<(Arc<SessionCoordinator>, ProjectionRegistry, ResumeSink), SessionError> {
+        if self.backend.is_poisoned(key) {
+            // 不确定提交毒化后，由冷恢复路径先执行权威 load(repair) 校验/修复并解除毒化。
+            self.backend.load(key, true)?;
+        }
         let mut registry = ProjectionRegistry::clat();
         let mut sink = ResumeSink::new();
         let arm_header = SessionHeader::new(key.id.clone(), key.project.header_cwd.clone(), 0);

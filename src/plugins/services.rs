@@ -133,7 +133,8 @@ pub(crate) trait DynamicInstructions: Send + Sync {
 
 mod runtime_context;
 pub(crate) use runtime_context::{
-    PromptWitness, RuntimeContext, RuntimeSnapshot, ServingModel, validate_runtime_header,
+    MAX_PLUGIN_CONTEXT_BYTES, MAX_PROJECT_INSTRUCTIONS_BYTES, MAX_WITNESS_BYTES, PromptWitness,
+    RuntimeContext, RuntimeSnapshot, ServingModel, validate_runtime_header,
 };
 pub(crate) const TODO_SERVICE_ID: ServiceId = ServiceId::new("core.todo");
 pub(crate) const TODO_SERVICE: ServiceKey<TodoService> = ServiceKey::new(TODO_SERVICE_ID);

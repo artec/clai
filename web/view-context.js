@@ -6,8 +6,8 @@ function revealProjectConversations(){
   state.sidebar='expanded';
   if(matchMedia('(max-width: 760px)').matches)dom.app.dataset.mobileSidebar='open';
   const group=document.querySelector('#project-directory .project-group[data-active="true"]');
-  const toggle=group?.querySelector('[data-action="toggle-project"]');
-  if(toggle?.getAttribute('aria-expanded')==='false')toggle.click();
+  const toggle=group?.querySelector('[data-action="open-project"]');
+  if(toggle?.getAttribute('aria-expanded')==='false')group.dispatchEvent(new Event('clat:expand-project'));
   refreshViewContext();
   syncPanelAccessibility();
   group?.querySelector('.project-directory-row[aria-current="true"]')?.focus({preventScroll:true});

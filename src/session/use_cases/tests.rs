@@ -3632,3 +3632,272 @@ fn worktree_fork_materializes_completed_turns_without_inheriting_authority() {
     reopened.quiesce_active().unwrap();
     crate::test_support::cleanup_tree(&root);
 }
+
+/// 判别 P1-5（生产入口）：会话在运行期遇到 AppendFailure::Unknown 毒化后，
+/// 无需重启进程，直接通过生产入口 `SessionService::resume` 即可完成冷修复并恢复可写。
+#[test]
+fn session_service_resume_recovers_poisoned_session_in_process() {
+    use crate::session::event::TurnEndReason;
+    use crate::session::persistence::FaultHooks;
+    use crate::session::run_journal::NewSessionEvent as Event;
+
+    let (service, root) = service("service-poison-resume");
+    let project = project();
+    let key = SessionKey {
+        id: service.new_session(&project).unwrap().id,
+        project,
+    };
+    let journal = service.journal().unwrap();
+    journal
+        .append_atomic_durable(&[
+            Event::new("turn/start", payloads::turn_start(1)),
+            Event::new("user/message", payloads::user_message("first")).append(vec![]),
+        ])
+        .unwrap();
+
+    // 注入双 fsync 故障制造 AppendFailure::Unknown 并毒化当前活跃会话。
+    service.backend.inject_faults(FaultHooks {
+        fail_batch_fsync: true,
+        fail_rollback_fsync: true,
+        ..Default::default()
+    });
+    assert!(
+        journal
+            .append_atomic_durable(&[Event::new(
+                "turn/end",
+                payloads::turn_end(1, &TurnEndReason::Completed),
+            )])
+            .is_err()
+    );
+    assert!(service.backend.is_poisoned(&key));
+
+    // 生产恢复入口直接重开同一会话：自动退场旧 writer、冷修复未闭合 turn 并解除毒化。
+    let view = service
+        .resume(&key)
+        .expect("生产 resume 路径必须能对毒化会话自愈");
+    assert_eq!(view.header.id, key.id);
+    assert!(!service.backend.is_poisoned(&key));
+
+    // 自愈后可继续正常追加新轮次。
+    service
+        .journal()
+        .unwrap()
+        .append_atomic_durable(&[
+            Event::new("turn/start", payloads::turn_start(2)),
+            Event::new("user/message", payloads::user_message("recovered")).append(vec![]),
+            Event::new("turn/end", payloads::turn_end(2, &TurnEndReason::Completed)),
+        ])
+        .unwrap();
+    service.quiesce_active().unwrap();
+    crate::test_support::cleanup_tree(&root);
+}
+
+/// 判别 P1-6（路径 2）：JournalingApprover 在审批落盘遇可重试 NotCommitted 失败时，
+/// 必须通过 append_atomic_durable 撤回写队列残留，确保随后的 PermissionDenied 不会双写 tool/result。
+#[test]
+fn journaling_approver_not_committed_failure_does_not_double_write_tool_result() {
+    use crate::event::EventSink;
+    use crate::permission::{PermissionApprover, PermissionDecision, PermissionRequest};
+    use crate::session::persistence::FaultHooks;
+    use crate::session::recorder::{RequestHeaderData, SessionRecorder};
+    use crate::session::run_journal::NewSessionEvent as Event;
+    use serde_json::json;
+
+    struct FaultingDenyApprover(Arc<JsonlBackend>);
+    impl PermissionApprover for FaultingDenyApprover {
+        fn decide(
+            &self,
+            _request: PermissionRequest,
+            _cancel: &crate::model::CancelToken,
+        ) -> PermissionDecision {
+            // approval/asked 已落盘后，向审批结果批（approval/decided + tool/result）注入一次 NotCommitted。
+            self.0.inject_faults(FaultHooks {
+                fail_batch_write: true,
+                ..Default::default()
+            });
+            PermissionDecision::Deny {
+                reason: "rejected".into(),
+            }
+        }
+    }
+
+    let (service, root) = service("approver-durable-retry");
+    let project = project();
+    let key = SessionKey {
+        id: service.new_session(&project).unwrap().id,
+        project,
+    };
+    let journal = service.journal().unwrap();
+    journal
+        .append_atomic_durable(&[
+            Event::new("turn/start", payloads::turn_start(1)),
+            Event::new("user/message", payloads::user_message("edit")).append(vec![]),
+        ])
+        .unwrap();
+
+    let (mut recorder, approver) = SessionRecorder::with_approver(
+        journal,
+        Arc::new(FaultingDenyApprover(Arc::clone(&service.backend))),
+        RequestHeaderData {
+            header: json!({"config": {"provider": "p", "model": "m"}}),
+            base_system: String::new(),
+            dynamic_instructions: None,
+            tool_registry: None,
+            system_head: None,
+        },
+        "p",
+        "m",
+        1,
+        Some("initial"),
+    );
+    let call = crate::tool::ToolCall {
+        id: "call-retry-deny".into(),
+        name: "write_file".into(),
+        arguments: json!({"path": "x"}),
+    };
+    recorder.emit(crate::RunEvent::ModelRequested {
+        turn: 1,
+        provider: "p".into(),
+        model: "m".into(),
+    });
+    recorder.emit(crate::RunEvent::ModelStream {
+        turn: 1,
+        event: crate::model::ModelEvent::ToolCallCompleted { call: call.clone() },
+    });
+    recorder.emit(crate::RunEvent::ModelResponded {
+        turn: 1,
+        outcome: crate::event::ModelOutcome {
+            has_text: false,
+            tool_calls: 1,
+        },
+        finish_reason: crate::model::FinishReason::ToolCalls,
+        provider_replay: None,
+    });
+    recorder.emit(crate::RunEvent::ToolRequested { call: call.clone() });
+
+    let decision = approver.decide(
+        PermissionRequest {
+            tool: call.name.clone(),
+            effect: crate::ToolEffect::Write,
+            reason: "confirm".into(),
+            arguments: call.arguments.clone(),
+            call_id: call.id.clone(),
+        },
+        &crate::CancelToken::new(),
+    );
+    assert!(matches!(decision, PermissionDecision::Deny { .. }));
+
+    // 紧接着 Run 发射 PermissionDenied：旧代码未回滚 write-behind 队列，这里 flush 会双写 tool/result。
+    recorder.emit(crate::RunEvent::PermissionDenied {
+        tool: call.name.clone(),
+        reason: "denied".into(),
+    });
+    let _ = recorder.finish(crate::session::event::TurnEndReason::Completed);
+    service.quiesce_active().unwrap();
+
+    let (_, events) = service.backend.read_from(&key, 0).unwrap();
+    let results: Vec<_> = events
+        .iter()
+        .filter(|e| e.event_type == "tool/result")
+        .collect();
+    assert_eq!(
+        results.len(),
+        1,
+        "审批结果批 NotCommitted 后必须撤回残留，不得双写 tool/result"
+    );
+    assert_eq!(results[0].data["message"]["toolCallId"], "call-retry-deny");
+    crate::test_support::cleanup_tree(&root);
+}
+
+/// 判别 P1-4（SessionService 层）：打开 V4 只读 seeded 会话后，rewind_revision 与 rewind_tail
+/// 必须直接拒绝且不改变活跃只读态。
+#[test]
+fn session_service_refuses_rewind_for_readonly_v4_seeded_session() {
+    use serde_json::json;
+    let (service, root) = service("service-readonly-rewind");
+    let key = SessionKey {
+        id: SessionId::generate(),
+        project: project(),
+    };
+    let mut header = SessionHeader::new(key.id.clone(), key.project.header_cwd.clone(), 0);
+    header.is_seeded = true;
+    let dir = service.backend.create_session_dir(&key).unwrap();
+    let mut raw =
+        crate::session::zstd_frames::compress_frame(format!("{}\n", header.to_line()).as_bytes())
+            .unwrap();
+    for event in [
+        SessionEvent::new("turn/start", 0, 1, payloads::turn_start(1)),
+        SessionEvent::new("user/message", 1, 2, payloads::user_message("seeded")).append(vec![]),
+        SessionEvent::new(
+            "turn/end",
+            2,
+            3,
+            json!({"turn": 1, "reason": {"kind": "aborted", "reason": "user"}}),
+        ),
+    ] {
+        raw.extend(
+            crate::session::jsonl::append_batch_bytes(&[event], JsonlCompression::Zstd, true)
+                .unwrap(),
+        );
+    }
+    let log_name = crate::session::compat::log_file_name(JsonlCompression::Zstd);
+    dir.write(log_name, &raw).unwrap();
+
+    service.resume(&key).unwrap();
+    assert!(service.is_read_only());
+    assert_eq!(service.rewind_revision(&key, 1).unwrap(), None);
+    assert!(service.rewind_tail(&key, 1, "any").is_err());
+    service.quiesce_active().unwrap();
+    crate::test_support::cleanup_tree(&root);
+}
+
+/// 判别 P3-2：`TranscriptEntry` 序列化字段为 snake_case `is_error`，
+/// 读取历史行时必须还原 `TranscriptLine.is_error == true`。
+#[test]
+fn transcript_line_preserves_snake_case_is_error() {
+    use serde_json::json;
+    let (service, root) = service("transcript-is-error");
+    let key = SessionKey {
+        id: SessionId::generate(),
+        project: project(),
+    };
+    let header = SessionHeader::new(key.id.clone(), key.project.header_cwd.clone(), 0);
+    let dir = service.backend.create_session_dir(&key).unwrap();
+    let mut raw =
+        crate::session::zstd_frames::compress_frame(format!("{}\n", header.to_line()).as_bytes())
+            .unwrap();
+    for event in [
+        SessionEvent::new("turn/start", 0, 1, payloads::turn_start(1)),
+        SessionEvent::new("user/message", 1, 2, payloads::user_message("run")).append(vec![]),
+        SessionEvent::new("step/start", 2, 3, payloads::step_start(1, 1)),
+        SessionEvent::new(
+            "tool/result",
+            3,
+            4,
+            crate::session::recovery::interrupted_tool_result(1, 1, "call-err", false),
+        )
+        .append(vec![]),
+        SessionEvent::new("step/end", 4, 5, payloads::step_end(1, 1)),
+        SessionEvent::new(
+            "turn/end",
+            5,
+            6,
+            json!({"turn": 1, "reason": {"kind": "completed"}}),
+        ),
+    ] {
+        raw.extend(
+            crate::session::jsonl::append_batch_bytes(&[event], JsonlCompression::Zstd, true)
+                .unwrap(),
+        );
+    }
+    let log_name = crate::session::compat::log_file_name(JsonlCompression::Zstd);
+    dir.write(log_name, &raw).unwrap();
+    service.resume(&key).unwrap();
+    let lines = service.transcript_lines().unwrap();
+    assert!(
+        lines.iter().any(|line| line.is_error),
+        "应至少包含一条 is_error=true 的工具结果行: {lines:?}"
+    );
+    service.quiesce_active().unwrap();
+    crate::test_support::cleanup_tree(&root);
+}

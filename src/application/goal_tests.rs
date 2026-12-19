@@ -106,8 +106,13 @@ impl TestModelScript for GoalScript {
         match self.step.fetch_add(1, Ordering::SeqCst) {
             0 => {
                 let instructions = request.instructions.unwrap_or_default();
+                let tail = request.options.request_tail.as_deref().unwrap_or_default();
                 assert!(instructions.contains("CLAT active goal context"));
-                assert!(instructions.contains("revision=1"));
+                assert!(!instructions.contains("revision="));
+                assert!(!instructions.contains("rounds="));
+                assert!(!instructions.contains("tokens="));
+                assert!(tail.contains("revision=1"));
+                assert!(tail.contains("rounds=1"));
                 assert!(request.tools.iter().any(|tool| tool.name == "update_goal"));
                 assert!(goal_round(request.items, 1));
                 events.emit(crate::ModelEvent::TextDelta {
@@ -122,7 +127,12 @@ impl TestModelScript for GoalScript {
             }
             1 => {
                 let instructions = request.instructions.unwrap_or_default();
-                assert!(instructions.contains("revision=2"));
+                let tail = request.options.request_tail.as_deref().unwrap_or_default();
+                assert!(!instructions.contains("revision="));
+                assert!(!instructions.contains("rounds="));
+                assert!(!instructions.contains("tokens="));
+                assert!(tail.contains("revision=2"));
+                assert!(tail.contains("rounds=2"));
                 assert!(goal_round(request.items, 2));
                 assert!(!has_tool_result);
                 Ok(crate::ModelResponse {
@@ -397,10 +407,11 @@ fn explicit_goal_run_continues_durably_until_the_registered_verifier_completes()
     assert_eq!(request_headers[0].data["header"]["goal"]["revision"], 1);
     assert_eq!(request_headers[1].data["header"]["goal"]["revision"], 2);
     assert!(
-        system_heads.last().expect("a system head exists").data["message"]["content"][0]["text"]
+        !system_heads.last().expect("a system head exists").data["message"]["content"][0]["text"]
             .as_str()
             .unwrap()
-            .contains("revision=2")
+            .contains("revision="),
+        "易变 revision 已迁至 request_tail，system_head 应保持跨轮稳定"
     );
 
     // Restart restores the whole projection but never process-local authority.
@@ -1231,6 +1242,145 @@ fn an_armed_goal_can_stop_model_handoff_but_cannot_replace_it() {
         Some(&settings),
     );
     assert!(replaced.unwrap_err().contains("pause the Goal"));
+    app.close().unwrap();
+    crate::test_support::cleanup_tree(storage.parent().unwrap());
+}
+
+/// 判别 P1-3：`RunWorker::advance_goal` 必须同步推进 `replay_before_seq` 至新一轮
+/// `user/message`；否则 Round 1 期间 `view_image` 产出的图片在 Round 2 Handoff 到
+/// 纯文本模型时无法卸载，会在 `modality_preflight` 直接硬失败。
+#[test]
+fn goal_continuation_advances_protected_floor_for_text_only_handoff() {
+    struct FloorImageHandoffScript {
+        step: AtomicUsize,
+    }
+    impl TestModelScript for FloorImageHandoffScript {
+        fn stream(
+            &self,
+            request: crate::ModelRequest<'_>,
+            _: &mut dyn crate::ModelEventSink,
+        ) -> Result<crate::ModelResponse, crate::ModelError> {
+            if request.tools.is_empty() {
+                return Ok(response("Summary", crate::FinishReason::Completed, 1, 1));
+            }
+            match self.step.fetch_add(1, Ordering::SeqCst) {
+                0 => {
+                    assert!(goal_round(request.items, 1));
+                    assert!(request.tools.iter().any(|t| t.name == "view_image"));
+                    let mut reply = response("", crate::FinishReason::ToolCalls, 7, 2);
+                    reply.tool_calls.push(crate::ToolCall {
+                        id: "view-round1".into(),
+                        name: "view_image".into(),
+                        arguments: json!({"project_relative_path": "round1.png"}),
+                    });
+                    Ok(reply)
+                }
+                1 => {
+                    assert!(
+                        request
+                            .items
+                            .iter()
+                            .flat_map(crate::model::model_item_image_parts)
+                            .count()
+                            == 1,
+                        "Round 1 视觉模型应看到 view_image 产出的图片"
+                    );
+                    Ok(goal_tool("handoff", 1, "inspected image, switch to text"))
+                }
+                2 => {
+                    assert!(goal_round(request.items, 2));
+                    assert_eq!(
+                        request
+                            .items
+                            .iter()
+                            .flat_map(crate::model::model_item_image_parts)
+                            .count(),
+                        0,
+                        "Round 2 切往纯文本模型前，Round 1 图片必须已被 maintain_images 卸载"
+                    );
+                    Ok(goal_tool("blocked", 2, "ready for review"))
+                }
+                3 => Ok(response(
+                    "backup finished",
+                    crate::FinishReason::Completed,
+                    4,
+                    1,
+                )),
+                other => Err(crate::ModelError::request(format!(
+                    "unexpected step {other}"
+                ))),
+            }
+        }
+    }
+
+    let (storage, root) = roots("goal-floor-image-handoff");
+    std::fs::create_dir_all(&root).unwrap();
+    let image = root.join("round1.png");
+    std::fs::write(&image, crate::test_support::png_bytes(4, 4, [10, 20, 30])).unwrap();
+    let project = Project::new(&root);
+    let stop = Arc::new(Mutex::new(None));
+    let script = Arc::new(FloorImageHandoffScript {
+        step: AtomicUsize::new(0),
+    });
+    let mut app = BootstrapApplication::open(project.clone(), storage.clone())
+        .unwrap()
+        .with_permission_modes()
+        .authorize_and_mount_with_provider(Arc::new(TestProviderPlugin {
+            behavior: TestBehavior::Scripted(script),
+        }))
+        .unwrap();
+    configure_test_model(&app);
+    // 主模型具备视觉+图像工具结果能力，允许 Round 1 调用 view_image；backup 候选为纯文本模型。
+    let (mut config, keys) = app.model_state().unwrap();
+    config.capabilities = crate::model::ModelCapabilities {
+        input_modalities: vec![crate::model::Modality::Text, crate::model::Modality::Image],
+        tool_result_modalities: vec![crate::model::Modality::Text, crate::model::Modality::Image],
+        image_input_verified: true,
+    };
+    app.save_model_state(&config, &keys).unwrap();
+    app.monitor = Some(Arc::new(HandoffQuota {
+        samples: AtomicUsize::new(0),
+        second_samples: AtomicUsize::new(0),
+        stop,
+        trigger: HandoffTrigger::Warn,
+        all_unavailable: false,
+    }));
+    let mut backup = ModelConfig {
+        model: "backup".into(),
+        ..config
+    };
+    backup.capabilities = Default::default();
+    app.save_model_profile("backup", &backup, &keys).unwrap();
+
+    let settings = crate::goal::HandoffSettings {
+        profiles: vec!["backup".into()],
+        threshold: 15,
+        note: "handoff to text model".into(),
+    };
+    let queue = app.prepare_goal_handoff(&settings, None).unwrap();
+    let created = app
+        .goal_service()
+        .unwrap()
+        .create_with_handoff("Inspect image then finish", queue)
+        .unwrap();
+    app.goal_arm(created.state.revision).unwrap();
+
+    let (completion, result) = mpsc::channel();
+    let (handle, _) = app
+        .start_goal_run(ApplicationRunRequest {
+            message: crate::message::PendingMessage::text(""),
+            approver: Arc::new(CountingApprover(Arc::new(AtomicUsize::new(0)))),
+            asker: None,
+            events: Box::new(Vec::<crate::RunEvent>::new()),
+            completion,
+        })
+        .unwrap();
+    handle.join().unwrap();
+    let done = result
+        .recv_timeout(crate::test_support::HANG)
+        .unwrap()
+        .expect("Round 2 切往纯文本模型时应成功卸载 Round 1 图片并完成 Goal");
+    assert_eq!(done.output, "backup finished");
     app.close().unwrap();
     crate::test_support::cleanup_tree(storage.parent().unwrap());
 }

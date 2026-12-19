@@ -68,6 +68,7 @@ impl ManualCompactionWork {
             .compactor
             .clone()
             .ok_or_else(|| ApplicationError::new("compaction service is not available"))?;
+        let image_offload = app.image_offload.clone();
         let (instructions, definitions, tail_tokens) = app.compaction_inputs(&config)?;
         Ok(Self {
             instructions,
@@ -76,6 +77,7 @@ impl ManualCompactionWork {
             sessions: Arc::clone(&app.sessions),
             journal: app.sessions.journal().map_err(session_error)?,
             compactor,
+            image_offload,
             config,
             credentials,
             cancel: CancelToken::new(),
@@ -138,6 +140,7 @@ struct ManualCompactionWork {
     sessions: Arc<SessionService>,
     journal: Arc<dyn RunJournal>,
     compactor: Arc<dyn HistoryCompactor>,
+    image_offload: Option<Arc<crate::plugins::ImageOffloadPolicy>>,
     config: ModelConfig,
     credentials: ProviderCredentials,
     cancel: CancelToken,
@@ -148,6 +151,36 @@ impl ManualCompactionWork {
         self,
         subscribers: &Arc<Mutex<Vec<std::sync::mpsc::Sender<ApplicationEvent>>>>,
     ) -> Result<CompactReport, PresentedText> {
+        // 视觉→纯文本切模型后手动 /compact 先卸载历史图片，避免直接死在 modality_preflight。
+        if self.image_offload.is_some() && !self.config.capabilities.accepts_image_input() {
+            self.journal.flush()?;
+            self.sessions
+                .sync_active()
+                .map_err(|error| error.to_string())?;
+            let mut items = self
+                .sessions
+                .surface_nodes()
+                .map_err(|error| error.to_string())?
+                .into_iter()
+                .map(|(_, item)| item)
+                .collect::<Vec<_>>();
+            let maintenance = super::maintenance::DurableMaintenance {
+                sessions: &self.sessions,
+                journal: self.journal.as_ref(),
+                cancel: &self.cancel,
+                config: &self.config,
+                pruner: None,
+                image_offload: self.image_offload.as_deref(),
+                protected_floor: u64::MAX,
+            };
+            let _ = maintenance.maintain_images(
+                &mut items,
+                Some(&self.instructions),
+                &self.definitions,
+                &crate::model::ModelOptions::default(),
+                false,
+            )?;
+        }
         commit::IdleCompaction {
             sessions: &self.sessions,
             subscribers,

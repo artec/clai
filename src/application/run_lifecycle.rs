@@ -531,7 +531,7 @@ impl TrustedProjectApplication {
         // Image-only is a valid multimodal user message. Memory retrieval is
         // text-indexed, so use a stable semantic sentinel rather than letting
         // its non-empty query guard reject the entire run before admission.
-        let memory_query = if memory_query.is_empty()
+        let memory_query = if memory_query.trim().is_empty()
             && (!message.staged_attachments.is_empty() || message.content.has_images())
         {
             "[image-only user message]"

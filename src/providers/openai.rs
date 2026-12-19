@@ -266,6 +266,30 @@ impl Model for OpenAiModel {
     }
 }
 
+/// 按顺序配对消息切片，返回没有配对 `ToolResult` 的 `ToolCall` 索引（正确处理跨轮复用同 `call_id`）。
+fn dangling_call_indices(items: &[ModelItem]) -> std::collections::HashSet<usize> {
+    let mut pending = std::collections::HashMap::<&str, usize>::new();
+    let mut dangling = std::collections::HashSet::new();
+    for (index, item) in items.iter().enumerate() {
+        match item {
+            ModelItem::ToolCall(call) => {
+                if let Some(previous) = pending.insert(call.id.as_str(), index) {
+                    dangling.insert(previous);
+                }
+            }
+            ModelItem::ToolResult(result) => {
+                pending.remove(result.call_id.as_str());
+            }
+            ModelItem::User { .. } => {
+                dangling.extend(pending.drain().map(|(_, idx)| idx));
+            }
+            _ => {}
+        }
+    }
+    dangling.extend(pending.into_values());
+    dangling
+}
+
 fn map_input_items(
     items: &[ModelItem],
     policy: &crate::model::ImageRequestPolicy,
@@ -275,7 +299,9 @@ fn map_input_items(
         .iter()
         .rposition(|item| matches!(item, ModelItem::User { .. }))
         .unwrap_or(items.len());
-
+    // Responses API 要求每条 function_call 都有配对的 function_call_output；
+    // 按位置识别悬空调用并补一条诚实占位，与 Chat Completions 路径对齐。
+    let dangling = dangling_call_indices(items);
     for (index, item) in items.iter().enumerate() {
         let image_failure = if index >= protected_start {
             ImageFailureMode::RejectCurrent
@@ -298,13 +324,22 @@ fn map_input_items(
                     }));
                 }
             }
-            ModelItem::ToolCall(call) => input.push(json!({
-                "type": "function_call",
-                "call_id": call.id,
-                "name": call.name,
-                "arguments": serde_json::to_string(&call.arguments)
-                    .map_err(|error| ModelError::request(format!("invalid tool arguments: {error}")))?,
-            })),
+            ModelItem::ToolCall(call) => {
+                input.push(json!({
+                    "type": "function_call",
+                    "call_id": call.id,
+                    "name": call.name,
+                    "arguments": serde_json::to_string(&call.arguments)
+                        .map_err(|error| ModelError::request(format!("invalid tool arguments: {error}")))?,
+                }));
+                if dangling.contains(&index) {
+                    input.push(json!({
+                        "type": "function_call_output",
+                        "call_id": call.id,
+                        "output": "[no recorded result]",
+                    }));
+                }
+            }
             ModelItem::ToolResult(result) => {
                 input.push(json!({
                     "type": "function_call_output",
@@ -1060,9 +1095,11 @@ mod tests {
             })
             .expect("tool body");
         let tool_input = tool_body["input"].as_array().unwrap();
-        assert_eq!(tool_input.len(), 2);
+        assert_eq!(tool_input.len(), 3);
         assert_eq!(tool_input[0]["role"], "user");
         assert_eq!(tool_input[1]["type"], "function_call");
+        assert_eq!(tool_input[2]["type"], "function_call_output");
+        assert_eq!(tool_input[2]["output"], "[no recorded result]");
     }
 
     /// M3：图片消息的 Responses 序列化——`input_image` data URL；纯
@@ -1567,5 +1604,42 @@ mod phase8_errors {
         );
         let error = result.expect_err("capacity failure must propagate");
         assert_ne!(error.kind(), crate::model::ModelErrorKind::Server);
+    }
+
+    /// 判别 P2-4：OpenAI Responses `map_input_items` 必须按位置识别悬空 `function_call`
+    /// 并补 `[no recorded result]` 占位，正确处理跨轮复用 `call_id`。
+    #[test]
+    fn responses_map_input_items_pairs_dangling_call_by_position() {
+        let items = vec![
+            ModelItem::user_text("turn 1"),
+            ModelItem::ToolCall(ToolCall {
+                id: "dup".into(),
+                name: "read_file".into(),
+                arguments: json!({"path": "a.rs"}),
+            }),
+            ModelItem::user_text("turn 2"),
+            ModelItem::ToolCall(ToolCall {
+                id: "dup".into(),
+                name: "read_file".into(),
+                arguments: json!({"path": "b.rs"}),
+            }),
+            ModelItem::ToolResult(crate::tool::ToolResult {
+                call_id: "dup".into(),
+                tool_name: "read_file".into(),
+                output: json!("ok"),
+                is_error: false,
+                blocks: vec![],
+                image_parts: vec![],
+            }),
+        ];
+        let policy = crate::model::ImageRequestPolicy::default();
+        let mapped = map_input_items(&items, &policy).unwrap();
+        let outputs: Vec<_> = mapped
+            .iter()
+            .filter(|v| v.get("type").and_then(Value::as_str) == Some("function_call_output"))
+            .collect();
+        assert_eq!(outputs.len(), 2);
+        assert_eq!(outputs[0]["output"], "[no recorded result]");
+        assert_eq!(outputs[1]["output"], "ok");
     }
 }

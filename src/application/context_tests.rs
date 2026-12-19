@@ -547,10 +547,36 @@ fn run_header_and_context_inspector_share_authoritative_instruction_layers() {
     let with_skills = estimate(&context.instructions.with_skills);
     let with_goal = estimate(&context.instructions.with_goal);
     let project_tokens = estimate(&instruction_snapshot.as_ref().unwrap().text);
+    let runtime_snap = context
+        .runtime_context
+        .snapshot(instruction_snapshot.clone());
+    let goal_tail_tokens = crate::ModelOptions {
+        request_prefix: runtime_snap.request_prefix(),
+        request_tail: runtime_snap.request_tail(context.ephemeral_tail(None, None).as_deref()),
+        ..Default::default()
+    }
+    .request_overhead_tokens()
+    .saturating_sub(
+        crate::ModelOptions {
+            request_prefix: runtime_snap.request_prefix(),
+            request_tail: runtime_snap.request_tail(None),
+            ..Default::default()
+        }
+        .request_overhead_tokens(),
+    );
+    assert!(
+        context
+            .goal_tail
+            .as_deref()
+            .is_some_and(|t| t.contains("revision="))
+    );
     assert_eq!(snapshot.base_prompt_estimate, base);
     assert_eq!(snapshot.plan_policy_estimate, with_plan - base);
     assert_eq!(snapshot.skill_catalog_estimate, with_skills - with_plan);
-    assert_eq!(snapshot.goal_policy_estimate, with_goal - with_skills);
+    assert_eq!(
+        snapshot.goal_policy_estimate,
+        (with_goal - with_skills) + goal_tail_tokens
+    );
     assert_eq!(snapshot.project_instructions_estimate, project_tokens);
     let header_tools = header.header["tools"]
         .as_array()

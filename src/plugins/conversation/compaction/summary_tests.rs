@@ -822,3 +822,79 @@ fn summary_job_batches_neighboring_text_around_an_image() {
     assert!(offsets.windows(2).all(|pair| pair[0] < pair[1]));
     crate::test_support::cleanup_tree(&image_dir);
 }
+
+/// 判别 P1-2 & M-2：`SummaryRun::fits` 必须计入按当前协议会回传的 `reasoning_content`、
+/// 校验单请求最大图片数量/字节上限，并拒绝 `output == 0`，避免绕过分块直发超窗或 400。
+#[test]
+fn summary_fits_accounts_for_replayed_reasoning_image_limits_and_zero_output() {
+    let config = ModelConfig {
+        protocol: crate::ModelProtocol::OpenAiCompatible,
+        max_context_tokens: Some(32_000),
+        ..Default::default()
+    };
+    let factory = factory(Reply::Thinking);
+    let mut model = Attempt {
+        factory,
+        config: config.clone(),
+    };
+    let cancel = CancelToken::new();
+    let run = summary::SummaryRun::new(&mut model, &cancel, summary::Policy::new(&config).unwrap());
+
+    // 腿 1：带工具调用的助手步携带超长 reasoning_content，正文很小但回传思考链撑爆 32K 窗口。
+    let reasoning_items = vec![
+        ModelItem::user_text("check"),
+        ModelItem::assistant_with_reasoning("ok", Some("思".repeat(35_000))),
+        ModelItem::ToolCall(crate::tool::ToolCall {
+            id: "c1".into(),
+            name: "read_file".into(),
+            arguments: serde_json::json!({"path": "a.rs"}),
+        }),
+        ModelItem::ToolResult(crate::tool::ToolResult {
+            call_id: "c1".into(),
+            tool_name: "read_file".into(),
+            output: serde_json::json!("done"),
+            is_error: false,
+            blocks: Vec::new(),
+            image_parts: Vec::new(),
+        }),
+    ];
+    assert!(
+        !run.fits(&reasoning_items, None, &[], 1024),
+        "含大量回传 reasoning_content 的工具步不得被 fits 误放行直发"
+    );
+
+    // 腿 2：大窗口（1M）内 13 张小图（token 远低于窗口，但超过 MAX_REQUEST_IMAGES=12）必须回落分批。
+    let big_config = ModelConfig {
+        max_context_tokens: Some(1_000_000),
+        ..Default::default()
+    };
+    let big_run = summary::SummaryRun::new(
+        &mut model,
+        &cancel,
+        summary::Policy::new(&big_config).unwrap(),
+    );
+    let dir = std::env::temp_dir().join(format!("clat-fits-img-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let img = dir.join("tiny.png");
+    std::fs::write(&img, crate::test_support::png_bytes(2, 2, [0, 0, 0])).unwrap();
+    let too_many_images: Vec<ModelItem> = (0
+        ..=crate::model::ImageProjectionBudget::MAX_REQUEST_IMAGES)
+        .map(|i| ModelItem::User {
+            content: vec![
+                crate::model::ContentPart::Text(format!("img-{i}")),
+                crate::model::ContentPart::Image {
+                    path: img.to_string_lossy().into_owned(),
+                    media_type: "image/png".into(),
+                },
+            ],
+        })
+        .collect();
+    assert!(
+        !big_run.fits(&too_many_images, None, &[], 1024),
+        "超过单请求最大图片张数时 fits 必须返回 false 以进入 multimodal_chunks 分批"
+    );
+
+    // 腿 3：output == 0 时绝不允许放行发送 max_tokens: 0。
+    assert!(!big_run.fits(&[ModelItem::user_text("hi")], None, &[], 0));
+    crate::test_support::cleanup_tree(&dir);
+}

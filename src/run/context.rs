@@ -41,6 +41,17 @@ pub(crate) trait RequestContextManager: Send {
     fn take_history_change(&mut self) -> bool {
         false
     }
+    /// 估算本次请求的输入 token（含端点回传思考链与会话校准锚点），供输出上限适配使用。
+    fn measure_input(
+        &self,
+        instructions: Option<&str>,
+        items: &[ModelItem],
+        definitions: &[ToolDefinition],
+        options: &ModelOptions,
+    ) -> u64 {
+        crate::model::estimate_request_tokens(instructions, items, definitions)
+            .saturating_add(options.request_overhead_tokens())
+    }
     /// Update only after durable admission. Usage also survives a failed update.
     fn maintain(
         &mut self,

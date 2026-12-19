@@ -786,8 +786,10 @@ impl JsonlBackend {
             closers = interrupted_turn_closers(&read.events);
             if read.truncate_to.is_some() || !closers.is_empty() {
                 self.commit_repair(&lease, &mut read, &mut closers)?;
+                // 修复落盘后重读并保持在当前 repair 路径，确保下方清除 poisoned 并重建内存游标。
+                read = self.read_events(key, true)?;
+                closers = interrupted_turn_closers(&read.events);
             }
-            return self.load(key, false);
         }
         if repair {
             // Cold recovery re-armed the session from the durable log: the
@@ -809,6 +811,10 @@ impl JsonlBackend {
             closers,
             revision: read.revision,
         })
+    }
+
+    pub(crate) fn is_poisoned(&self, key: &SessionKey) -> bool {
+        self.poisoned.lock().expect("poisoned").contains(key)
     }
 
     /// Read-only variant: never touches the physical log.
@@ -3313,6 +3319,135 @@ mod tests {
         );
         assert_eq!(std::fs::read(&path).unwrap(), source_bytes);
         assert!(!path.parent().unwrap().join("session.v4.jsonl").exists());
+        crate::test_support::cleanup_tree(&root);
+    }
+
+    /// 判别 P1-5：毒化会话存在未闭合 turn 时，调用 `load(key, true)` 走 `commit_repair`
+    /// 分支后必须同步清除 `poisoned` 并重建状态，允许随后 `prepare(&key)` 成功。
+    #[test]
+    fn load_repair_with_open_turn_clears_poisoned_and_allows_prepare() {
+        let (backend, root) = backend("poison-repair-open");
+        let key = key("poison-repair-open");
+        let prepared = backend.create(key.clone(), header(&key)).expect("create");
+        // 先落盘一个未闭合的 turn（无 turn/end），确保后续 load(key, true) 命中 commit_repair 分支。
+        let open_turn = vec![
+            SessionEvent::new("turn/start", 0, 1, payloads::turn_start(1)),
+            SessionEvent::new("user/message", 1, 2, payloads::user_message("unfinished"))
+                .append(vec![]),
+        ];
+        let prepared = backend
+            .append_batch(prepared, 0, &open_turn)
+            .expect("open turn commits");
+        backend.inject_faults(FaultHooks {
+            fail_batch_fsync: true,
+            fail_rollback_fsync: true,
+            ..Default::default()
+        });
+        assert!(matches!(
+            backend.append_batch(prepared, 2, &turn_events(2, 2)),
+            Err(AppendFailure::Unknown { .. })
+        ));
+        assert!(backend.is_poisoned(&key));
+        let repaired = backend
+            .load(&key, true)
+            .expect("cold load(repair) succeeds");
+        assert!(
+            repaired.events.iter().any(|e| e.event_type == "turn/end"),
+            "未闭合 turn 已被修复闭合"
+        );
+        assert!(
+            !backend.is_poisoned(&key),
+            "修复分支完成后必须清除 poisoned 标记"
+        );
+        let rearmed = backend
+            .prepare(&key)
+            .expect("修复清除 poisoned 后必须允许重新 prepare");
+        drop(rearmed);
+        crate::test_support::cleanup_tree(&root);
+    }
+
+    /// 判别 P1-4：V4 只读会话（isSeeded / agentPreset / developer/message）绝不可被 rewind，
+    /// 且拒绝前不得创建 session.lock 或改动原日志字节。
+    #[test]
+    fn readonly_v4_sessions_refuse_rewind_without_lock_or_mutation() {
+        let (_, root) = backend("rewind-readonly-v4");
+        let backend = JsonlBackend::new(&root, JsonlCompression::None, true);
+        let aborted_turn = |include_developer: bool| {
+            let mut events = vec![
+                SessionEvent::new("turn/start", 0, 1, payloads::turn_start(1)),
+                SessionEvent::new("user/message", 1, 2, payloads::user_message("hello"))
+                    .append(vec![]),
+            ];
+            let mut next_seq = 2;
+            if include_developer {
+                events.push(
+                    SessionEvent::new(
+                        "developer/message",
+                        next_seq,
+                        3,
+                        json!({
+                            "turn": 1, "step": 1,
+                            "message": {
+                                "id": "dev-1", "role": "developer",
+                                "content": [{"type": "text", "text": "ctx"}],
+                                "source": {"kind": "plugin:dsh"}
+                            }
+                        }),
+                    )
+                    .append(vec![]),
+                );
+                next_seq += 1;
+            }
+            events.push(SessionEvent::new(
+                "turn/end",
+                next_seq,
+                4,
+                json!({"turn": 1, "reason": {"kind": "aborted", "reason": "user"}}),
+            ));
+            events
+        };
+
+        for (label, seeded, preset, developer) in [
+            ("seeded", true, None, false),
+            ("preset", false, Some("foreign-agent"), false),
+            ("developer", false, None, true),
+        ] {
+            let k = key(&format!("ro-{label}"));
+            let mut h = header(&k);
+            h.is_seeded = seeded;
+            h.agent_preset = preset.map(str::to_owned);
+            let dir = backend.create_session_dir(&k).unwrap();
+            let mut raw = format!("{}\n", h.to_line()).into_bytes();
+            for event in aborted_turn(developer) {
+                raw.extend(
+                    jsonl::append_batch_bytes(&[event], JsonlCompression::None, true).unwrap(),
+                );
+            }
+            let log_name = compat::log_file_name(JsonlCompression::None);
+            dir.write(log_name, &raw).unwrap();
+            let dir_path = backend.session_dir_path(&k);
+            let before = std::fs::read(dir_path.join(log_name)).unwrap();
+
+            assert_eq!(
+                backend.rewindable_tail(&k, 1).unwrap(),
+                None,
+                "{label} 只读 V4 会话不得判定为可 rewind"
+            );
+            let rev = backend.read_events(&k, true).unwrap().revision.0;
+            assert!(
+                backend.rewind_tail(&k, 1, &rev).is_err(),
+                "{label} 只读 V4 会话必须拒绝 rewind_tail"
+            );
+            assert!(
+                !dir_path.join(write_lease::LEASE_FILENAME).exists(),
+                "{label} 只读拒绝前不得创建 session.lock"
+            );
+            assert_eq!(
+                std::fs::read(dir_path.join(log_name)).unwrap(),
+                before,
+                "{label} 原日志字节必须保持零修改"
+            );
+        }
         crate::test_support::cleanup_tree(&root);
     }
 }

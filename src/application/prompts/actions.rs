@@ -55,7 +55,11 @@ impl TrustedProjectApplication {
                 self.prompts.entries().iter().any(|entry| entry.id() == *id)
                     || policy.custom_item(id).is_some()
             };
-            if !mounted {
+            // 允许对已卸载插件遗留的项目 override 执行 ResetOverride 清理。
+            let stale_override = matches!(&request.action, Action::ResetOverride { .. })
+                && request.scope == Scope::Project
+                && policy.project.overrides.contains_key(id);
+            if !mounted && !stale_override {
                 return Err(error("prompts.unavailable"));
             }
         }
@@ -67,6 +71,9 @@ impl TrustedProjectApplication {
         } else {
             next.file.projects.insert(root.to_string(), policy.project);
         }
+        next.file
+            .projects
+            .retain(|_, project| !project.custom.is_empty() || !project.overrides.is_empty());
         next.file.validate().map_err(storage_error)?;
         // Finish all fallible model/context inspection before publishing the new revision.
         let mut view = self.prompt_view(Policy::new(next.clone(), &root))?;
@@ -97,14 +104,19 @@ impl Policy {
                     .find(|c| matches_id(scope, &id, &c.id))
                     .ok_or_else(invalid)?;
                 item.enabled = enabled;
+                if !project {
+                    self.prune_matching_overrides(&id, enabled);
+                }
             }
             Action::SetEnabled { id, enabled } => {
                 let disabled = &mut self.snapshot.file.user.disabled;
                 if enabled {
                     disabled.remove(&id);
                 } else {
-                    disabled.insert(id);
+                    disabled.insert(id.clone());
                 }
+                // User 状态变化后同步清理已与新默认值一致的冗余项目 override。
+                self.prune_matching_overrides(&id, enabled);
             }
             Action::ResetOverride { id } if project && !id.starts_with("custom:project:") => {
                 self.project.overrides.remove(&id);
@@ -120,6 +132,7 @@ impl Policy {
             } => {
                 let items = self.items(scope);
                 let title = title.trim().to_owned();
+                let text = text.trim().to_owned();
                 if let Some(id) = id {
                     let current = items
                         .iter_mut()
@@ -137,20 +150,34 @@ impl Policy {
                     });
                 }
             }
-            Action::RemoveCustom { id } => {
-                let items = self.items(scope);
-                let pos = items
-                    .iter()
-                    .position(|c| matches_id(scope, &id, &c.id))
-                    .ok_or_else(invalid)?;
-                let removed = items.remove(pos);
-                if !project {
-                    let key = format!("custom:user:{}", removed.id);
-                    self.project.overrides.remove(&key);
-                    for p in self.snapshot.file.projects.values_mut() {
-                        p.overrides.remove(&key);
-                    }
-                }
+            Action::RemoveCustom { id } => self.remove_custom(scope, &id)?,
+        }
+        Ok(())
+    }
+    /// 清理所有项目里与新 User 默认态已一致的冗余 override。
+    fn prune_matching_overrides(&mut self, id: &str, enabled: bool) {
+        if self.project.overrides.get(id) == Some(&enabled) {
+            self.project.overrides.remove(id);
+        }
+        for project in self.snapshot.file.projects.values_mut() {
+            if project.overrides.get(id) == Some(&enabled) {
+                project.overrides.remove(id);
+            }
+        }
+    }
+    fn remove_custom(&mut self, scope: Scope, id: &str) -> Result<(), ApplicationError> {
+        let project = scope == Scope::Project;
+        let items = self.items(scope);
+        let pos = items
+            .iter()
+            .position(|c| matches_id(scope, id, &c.id))
+            .ok_or_else(invalid)?;
+        let removed = items.remove(pos);
+        if !project {
+            let key = format!("custom:user:{}", removed.id);
+            self.project.overrides.remove(&key);
+            for p in self.snapshot.file.projects.values_mut() {
+                p.overrides.remove(&key);
             }
         }
         Ok(())

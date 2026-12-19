@@ -38,7 +38,7 @@ impl<'a> CompactionPlan<'a> {
             || nodes
                 .get(range.end)
                 .is_some_and(|node| node.seq == selected.last().unwrap().seq)
-            || !compactable(selected, nodes)
+            || !compactable_range(nodes, range.clone())
         {
             return Err("compaction range splits a node or tool exchange".into());
         }
@@ -59,7 +59,7 @@ impl<'a> CompactionPlan<'a> {
         })
     }
     pub fn items(&self) -> Vec<ModelItem> {
-        pair_dangling_calls(&self.nodes[self.range.clone()], self.nodes)
+        pair_dangling_calls(self.nodes, self.range.clone())
     }
     pub fn range(&self) -> Range<usize> {
         self.range.clone()
@@ -96,46 +96,57 @@ impl<'a> CompactionPlan<'a> {
 
 #[cfg(test)]
 pub(super) fn balanced(nodes: &[CompactionNode]) -> bool {
-    compactable(nodes, nodes) && dangling_call_ids(nodes).is_empty()
+    compactable_range(nodes, 0..nodes.len()) && dangling_call_indices(nodes).is_empty()
 }
 
-/// Calls whose result is absent from the whole history. A finished turn can
-/// leave such a hole; compaction may swallow it, but must not split a call
-/// from a result that still exists later.
-pub(super) fn dangling_call_ids(nodes: &[CompactionNode]) -> HashSet<&str> {
-    let mut calls = HashSet::new();
-    let mut results = HashSet::new();
-    for node in nodes {
+/// 按顺序配对整段历史，定位没有收到对应结果的 ToolCall 节点索引。
+/// 相比按全局 call_id 集合求差，按位置配对可正确处理跨轮复用同一 call_id 的历史。
+pub(super) fn dangling_call_indices(nodes: &[CompactionNode]) -> HashSet<usize> {
+    let mut pending = std::collections::HashMap::<&str, usize>::new();
+    let mut dangling = HashSet::new();
+    for (index, node) in nodes.iter().enumerate() {
         match &node.item {
             ModelItem::ToolCall(call) => {
-                calls.insert(call.id.as_str());
+                if let Some(previous) = pending.insert(call.id.as_str(), index) {
+                    dangling.insert(previous);
+                }
             }
             ModelItem::ToolResult(result) => {
-                results.insert(result.call_id.as_str());
+                pending.remove(result.call_id.as_str());
+            }
+            ModelItem::User { .. } => {
+                dangling.extend(pending.drain().map(|(_, idx)| idx));
             }
             _ => {}
         }
     }
-    calls.difference(&results).copied().collect()
+    dangling.extend(pending.into_values());
+    dangling
 }
 
-pub(super) fn compactable(span: &[CompactionNode], all: &[CompactionNode]) -> bool {
-    let dangling = dangling_call_ids(all);
-    let mut pending = HashSet::new();
-    for node in span {
+pub(super) fn compactable_range(all: &[CompactionNode], range: Range<usize>) -> bool {
+    let Some(span) = all.get(range.clone()) else {
+        return false;
+    };
+    let dangling = dangling_call_indices(all);
+    let mut pending = std::collections::HashMap::<&str, usize>::new();
+    for (offset, node) in span.iter().enumerate() {
+        let index = range.start + offset;
         match &node.item {
             ModelItem::ToolCall(call) => {
-                if !pending.insert(call.id.as_str()) {
+                if let Some(previous) = pending.insert(call.id.as_str(), index)
+                    && !dangling.contains(&previous)
+                {
                     return false;
                 }
             }
             ModelItem::ToolResult(result) => {
-                if !pending.remove(result.call_id.as_str()) {
+                if pending.remove(result.call_id.as_str()).is_none() {
                     return false;
                 }
             }
             ModelItem::User { .. } => {
-                pending.retain(|id| !dangling.contains(id));
+                pending.retain(|_, idx| !dangling.contains(idx));
                 if !pending.is_empty() {
                     return false;
                 }
@@ -143,16 +154,17 @@ pub(super) fn compactable(span: &[CompactionNode], all: &[CompactionNode]) -> bo
             _ => {}
         }
     }
-    pending.iter().all(|id| dangling.contains(id))
+    pending.values().all(|idx| dangling.contains(idx))
 }
 
-fn pair_dangling_calls(selected: &[CompactionNode], all: &[CompactionNode]) -> Vec<ModelItem> {
-    let dangling = dangling_call_ids(all);
+fn pair_dangling_calls(all: &[CompactionNode], range: Range<usize>) -> Vec<ModelItem> {
+    let dangling = dangling_call_indices(all);
     let mut items = Vec::new();
-    for node in selected {
+    for (offset, node) in all[range.clone()].iter().enumerate() {
+        let index = range.start + offset;
         items.push(node.item.clone());
         if let ModelItem::ToolCall(call) = &node.item
-            && dangling.contains(call.id.as_str())
+            && dangling.contains(&index)
         {
             items.push(ModelItem::ToolResult(crate::tool::ToolResult {
                 blocks: Vec::new(),

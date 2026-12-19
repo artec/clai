@@ -213,13 +213,17 @@ fn dynamic(rows: &mut Vec<Entry>, run: &RunContextSnapshot, base: &str, prefix: 
             body[name].to_string()
         }
     };
+    let goal_text = crate::plan_mode::compose_workflow_instructions(
+        added(&run.before_goal, &layers.with_goal).to_owned(),
+        run.goal_tail.as_deref(),
+    );
     for (name, text) in [
         ("guidance", added(base, &layers.base)),
         ("plan", added(&layers.base, &layers.with_plan)),
         ("skills", added(&layers.with_plan, &layers.with_skills)),
         ("invoked", added(&layers.with_skills, &layers.with_invoked)),
-        ("task", added(&layers.with_invoked, &run.before_goal)),
-        ("goal", added(&run.before_goal, &layers.with_goal)),
+        ("task", run.task_tail.as_deref().unwrap_or("")),
+        ("goal", goal_text.as_str()),
         ("runtime", intro),
         ("permission", &field("permission")),
         ("model", &field("model")),
@@ -249,29 +253,34 @@ impl TrustedProjectApplication {
         if !frozen.fits_header() {
             return Err(error("prompts.limit"));
         }
-        let base = frozen.system.clone();
-        let project = self
-            .dynamic_instructions
-            .snapshot()
-            .map_err(ApplicationError::new)?;
+        // 损坏或超限的 AGENTS.md 不得锁死设置页；若开关已禁用则保留可读快照用于展示节省估算。
+        let project = self.dynamic_instructions.snapshot().ok().flatten();
         let active = project.as_ref().filter(|_| frozen.project_instructions);
+        let raw_base = frozen.system.clone();
         let (run, _) = self.inspect_context(&config, frozen)?;
+        let base =
+            super::super::run_context::strip_todo_guidance(raw_base, run.todo_guidance_omitted);
         let runtime = run.runtime_context.snapshot(active.cloned());
         let prefix = runtime.request_prefix().unwrap_or_default();
-        let tail = runtime.request_tail(None).unwrap_or_default();
+        let base_tail = runtime.request_tail(None).unwrap_or_default();
+        let extra_tail = run.ephemeral_tail(None, None);
+        let tail = runtime
+            .request_tail(extra_tail.as_deref())
+            .unwrap_or_default();
         let mut entries = configurable(
             &policy,
             &items,
             self.dynamic_instructions.0.is_some(),
             project.as_ref(),
         );
-        dynamic(&mut entries, &run, &base, &prefix, &tail);
+        dynamic(&mut entries, &run, &base, &prefix, &base_tail);
         let data = Measurements {
             items: &items,
             policy: &policy,
             run: &run,
             base: &base,
             prefix: &prefix,
+            base_tail: &base_tail,
             tail: &tail,
             project: project.as_ref(),
             active,
@@ -304,6 +313,7 @@ struct Measurements<'a> {
     run: &'a RunContextSnapshot,
     base: &'a str,
     prefix: &'a str,
+    base_tail: &'a str,
     tail: &'a str,
     project: Option<&'a InstructionSnapshot>,
     active: Option<&'a InstructionSnapshot>,
@@ -321,6 +331,7 @@ impl Measurements<'_> {
     fn summary(&self, rows: &[Entry]) -> Summary {
         let system = &self.run.instructions.with_goal;
         let runtime = overhead(self.prefix, self.tail);
+        let runtime_only = overhead(self.prefix, self.base_tail);
         let total = tokens(system) + runtime;
         let instructions = self.active.map_or(0, |i| tokens(&i.text));
         let texts = [system.as_str(), self.prefix, self.tail];
@@ -334,8 +345,10 @@ impl Measurements<'_> {
             total_prompt_tokens: total,
             static_prompt_tokens: tokens(self.base),
             project_instructions_tokens: instructions,
-            workflow_and_guidance_tokens: tokens(system).saturating_sub(tokens(self.base)),
-            runtime_context_tokens: runtime.saturating_sub(instructions),
+            workflow_and_guidance_tokens: tokens(system)
+                .saturating_sub(tokens(self.base))
+                .saturating_add(runtime.saturating_sub(runtime_only)),
+            runtime_context_tokens: runtime_only.saturating_sub(instructions),
             tool_schemas_tokens: estimate_request_tokens(None, &[], tools),
             tool_count: tools.len(),
             saved_by_disabled_tokens: self.all_enabled().saturating_sub(total),
@@ -351,8 +364,12 @@ impl Measurements<'_> {
     }
     fn all_enabled(&self) -> u64 {
         let all = PromptRegistry::assemble(self.items, &BTreeSet::new());
+        let all_system = super::super::run_context::strip_todo_guidance(
+            all.system,
+            self.run.todo_guidance_omitted,
+        );
         let rest = added(self.base, &self.run.instructions.with_goal);
-        let system = crate::plan_mode::compose_workflow_instructions(all.system, Some(rest));
+        let system = crate::plan_mode::compose_workflow_instructions(all_system, Some(rest));
         let mut runtime = self.run.runtime_context.clone();
         runtime.plugins = all.context;
         let prefix = runtime
@@ -364,11 +381,14 @@ impl Measurements<'_> {
     fn segments(&self, s: &Summary) -> Vec<Segment> {
         // Attribute separators and JSON framing by incremental cost, once per request.
         let through = |order| {
-            PromptRegistry::assemble(
-                &self.items[..self.items.partition_point(|e| e.order <= order)],
-                &self.policy.disabled,
+            super::super::run_context::strip_todo_guidance(
+                PromptRegistry::assemble(
+                    &self.items[..self.items.partition_point(|e| e.order <= order)],
+                    &self.policy.disabled,
+                )
+                .system,
+                self.run.todo_guidance_omitted,
             )
-            .system
         };
         let builtins = through(PromptOrder::Presentation);
         let custom = through(PromptOrder::ProjectCustom);
@@ -453,6 +473,7 @@ mod tests {
                 run: &run,
                 base: &base,
                 prefix: &prefix,
+                base_tail: "",
                 tail: "",
                 project: Some(&instructions),
                 active: Some(&instructions),

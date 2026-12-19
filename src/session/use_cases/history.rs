@@ -219,7 +219,8 @@ impl SessionService {
                                 .unwrap_or_default()
                                 .to_owned(),
                             is_error: entry
-                                .get("isError")
+                                .get("is_error")
+                                .or_else(|| entry.get("isError"))
                                 .and_then(Value::as_bool)
                                 .unwrap_or(false),
                         })

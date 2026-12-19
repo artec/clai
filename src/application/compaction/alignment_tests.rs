@@ -181,3 +181,45 @@ fn active_compaction_aligns_prior_history_prefix_strictly_and_fails_closed_on_dr
             .contains("prior prefix differs")
     );
 }
+
+/// 判别 P2-7：跨步复用同一 `call_id` 导致单锚点不唯一时，
+/// 只要存在唯一匹配 `identities` 且不跨非检查点用户的窗口，仍应成功对齐。
+#[test]
+fn active_compaction_aligns_unique_span_when_call_id_is_reused() {
+    let live = vec![
+        ModelItem::user_text("task"),
+        call("dup"),
+        result("dup"),
+        call("mid"),
+        result("mid"),
+        call("dup"),
+        result("dup"),
+        call("tail"),
+        result("tail"),
+    ];
+    let nodes = vec![
+        CompactionNode {
+            checkpoint: false,
+            seq: 1,
+            item: call("dup"),
+        },
+        CompactionNode {
+            checkpoint: false,
+            seq: 2,
+            item: result("dup"),
+        },
+        CompactionNode {
+            checkpoint: false,
+            seq: 3,
+            item: call("mid"),
+        },
+        CompactionNode {
+            checkpoint: false,
+            seq: 4,
+            item: result("mid"),
+        },
+    ];
+    let aligned = live_range(&live, &nodes, 0..nodes.len(), &BTreeMap::new(), None)
+        .expect("复用 call_id 时应唯一匹配 [dup, mid] 跨度");
+    assert_eq!(aligned, 1..5);
+}

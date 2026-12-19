@@ -293,6 +293,13 @@ impl ReplayAdapter {
             }
             crate::session::catalog::ReplayKind::AssistantMessage => {
                 if let Some(item) = assistant_message(event) {
+                    if let ReplayEvent::AssistantMessage { tool_calls, .. } = &item {
+                        for call in tool_calls {
+                            self.calls
+                                .entry(call.id.clone())
+                                .or_insert_with(|| call.name.clone());
+                        }
+                    }
                     out.push(item);
                 }
             }
@@ -1424,5 +1431,50 @@ mod tests {
                 }),
             }]
         );
+    }
+
+    /// 判别 P2-5：未写出前置 `tool/call` 的合成 `tool/result` 必须能从 `assistant/message` 恢复工具名。
+    #[test]
+    fn synthetic_tool_result_recovers_tool_name_from_assistant_message() {
+        let mut assistant = payloads::assistant_message(
+            1,
+            1,
+            vec![json!({
+                "type": "tool-call",
+                "id": "call-synth",
+                "name": "read_file",
+                "arguments": "{}"
+            })],
+            "p",
+            "m",
+            None,
+        );
+        assistant["message"]["content"] = json!([{
+            "type": "tool-call",
+            "id": "call-synth",
+            "name": "read_file",
+            "arguments": "{}"
+        }]);
+        let events = vec![
+            event("assistant/message", 1, assistant).append(Vec::new()),
+            event(
+                "tool/result",
+                2,
+                crate::session::recovery::interrupted_tool_result(1, 1, "call-synth", false),
+            )
+            .append(vec![1]),
+        ];
+        let mut adapter = ReplayAdapter::new();
+        let mut replayed = Vec::new();
+        for item in &events {
+            adapter.push(item, &mut replayed);
+        }
+        let tool = replayed.iter().find_map(|item| match item {
+            ReplayEvent::ToolFinished { call_id, tool, .. } if call_id == "call-synth" => {
+                Some(tool.as_str())
+            }
+            _ => None,
+        });
+        assert_eq!(tool, Some("read_file"));
     }
 }

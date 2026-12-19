@@ -35,8 +35,9 @@ impl RoundExecution {
         context: super::super::run_context::RoundContext,
     ) -> SettledRound {
         let system = context.header.base_system.clone();
+        let goal_tail = context.goal_tail;
         let execution = Self::begin(worker, context.header, context.reason);
-        let outcome = execution.invoke(worker, system, context.error);
+        let outcome = execution.invoke(worker, system, goal_tail, context.error);
         if let Some(target) = &worker.deps.target {
             target.meter.store(
                 execution.spend_ledger.used(),
@@ -112,9 +113,10 @@ impl RoundExecution {
         &self,
         worker: &RunWorker,
         system: String,
+        goal_tail: Option<String>,
         goal_error: Option<String>,
     ) -> ExecutionOutcome {
-        let execution = self.execute_agent(worker, system, goal_error);
+        let execution = self.execute_agent(worker, system, goal_tail, goal_error);
         let process_bind_error = self.process_generation.as_ref().err().cloned();
         let process_cleanup_error = self
             .process_generation
@@ -163,6 +165,7 @@ impl RoundExecution {
         &self,
         worker: &RunWorker,
         system: String,
+        goal_tail: Option<String>,
         goal_error: Option<String>,
     ) -> std::thread::Result<Result<crate::RunOutput, AgentFailure>> {
         let recorder_sink = Box::new(RecorderHandle {
@@ -171,6 +174,10 @@ impl RoundExecution {
             recorder: Arc::clone(&self.recorder),
             sink: Arc::clone(&worker.ui_sink),
         });
+        let scratch = (!worker.context.is_plan_mode_active())
+            .then(|| worker.deps.process_service.scratch_guidance())
+            .flatten();
+        let request_tail = worker.context.ephemeral_tail(scratch, goal_tail.as_deref());
         catch_unwind(AssertUnwindSafe(|| {
             check_round_bindings(
                 goal_error.as_ref(),
@@ -198,7 +205,7 @@ impl RoundExecution {
                 project_instructions: worker.durable_request_header.dynamic_instructions.is_some(),
                 system_instructions: Some(system),
                 runtime_context: worker.context.runtime_context.clone(),
-                request_tail: worker.deps.process_service.scratch_guidance(),
+                request_tail,
                 session_id: Some(worker.input.session_id.to_string()),
             })
         }))

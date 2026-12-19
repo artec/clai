@@ -61,6 +61,8 @@ fn validate_custom(items: &[Custom]) -> Result<(), ControlError> {
             || !ids.insert(&c.id)
             || c.title.trim().is_empty()
             || c.text.trim().is_empty()
+            || c.title.contains('\0')
+            || c.text.contains('\0')
         {
             return Err(invalid());
         }

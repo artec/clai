@@ -9,19 +9,19 @@ test('collapsing a project restores its initial conversation list', async ({ pag
   const project = group(page, 'default');
   const visible = project.locator('.session-item:visible');
   const more = project.locator('[data-action="more-project-sessions"]');
-  const toggle = project.locator('[data-action="toggle-project"]');
+  const toggle = project.locator('[data-action="open-project"]');
   await expect(more).toBeVisible(LIVE);
   const initialCount = await visible.count();
   await more.click();
   await expect.poll(() => visible.count()).toBeGreaterThan(initialCount);
   await toggle.click();
   await expect(visible).toHaveCount(0);
-  await toggle.click();
+  await toggle.press('Enter');
   await expect(visible).toHaveCount(initialCount, { timeout: 3000 });
   await expect(more).toBeVisible();
 });
 
-test('project conversations open their own session and retain each project draft; expanding remains read-only', async ({ page }) => {
+test('project conversations open their own session and retain each project draft; pinning does not activate another project', async ({ page }) => {
   const fixture = hostInfo('project-tree');
   const root = fixture.secondaryProject.root;
   await openWorkbench(page, fixture);
@@ -54,9 +54,12 @@ test('project conversations open their own session and retain each project draft
   await page.reload();
   await expect(entry(page, b1)).toBeVisible(LIVE);
   await page.fill('#prompt', 'Read-only browsing keeps this draft');
-  await group(page, route).locator('[data-action="toggle-project"]').click();
-  await expect(entry(page, b1)).toBeHidden();
-  await group(page, route).locator('[data-action="toggle-project"]').click();
+  const pin = group(page, route).locator('[data-action="pin-project"]');
+  await pin.click();
+  await expect(pin).toHaveAttribute('aria-pressed', 'true');
+  await expect(entry(page, b1)).toBeVisible();
+  await pin.click();
+  await expect(pin).toHaveAttribute('aria-pressed', 'false');
   await expect(entry(page, b1)).toBeVisible();
   await expect(page.locator('#prompt')).toHaveValue('Read-only browsing keeps this draft');
   expect(await page.evaluate(() => state.sessionId)).toBe(a2);
@@ -130,7 +133,7 @@ test('double-clicking a project row activates it and opens the project files wor
   await expect.poll(() => page.evaluate(() => dom.app.dataset.tool), LIVE).toBe('files');
 });
 
-test('pinning a project keeps the folder toggle independent of the menu pin action', async ({ page }) => {
+test('folder and menu share pin state without toggling expansion', async ({ page }) => {
   const fixture = hostInfo('project-tree'), root = fixture.secondaryProject.root;
   await openWorkbench(page, fixture);
   const route = await addWorkbenchProject(page, root);
@@ -139,7 +142,7 @@ test('pinning a project keeps the folder toggle independent of the menu pin acti
   await group.locator('.project-more').click();
   await page.locator('[role="menuitem"]').filter({ has: page.locator('[data-i18n-key="project_org.pin"]') }).click();
   await group.locator('.project-group-head').hover();
-  const toggle = group.locator('[data-action="toggle-project"]');
+  const toggle = group.locator('[data-action="pin-project"]');
   await expect(group).toHaveClass(/pinned/, LIVE);
   const pinned = () => page.evaluate(async root => {
     const response = await fetch('/api/workspace.directory', {
@@ -150,9 +153,11 @@ test('pinning a project keeps the folder toggle independent of the menu pin acti
   }, root);
   await expect.poll(pinned, LIVE).toBe(true);
   await toggle.click();
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(pinned, LIVE).toBe(false);
   await toggle.click();
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(group.locator('[data-action="open-project"]')).toHaveAttribute('aria-expanded','true');
   expect(await pinned()).toBe(true);
   await group.locator('.project-more').click();
   await page.locator('[role="menuitem"]').filter({ has: page.locator('[data-i18n-key="project_org.unpin"]') }).click();

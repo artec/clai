@@ -106,6 +106,24 @@ impl RequestContextManager for ActiveContext {
         self.recover_capacity(kind, items, usage, instructions, definitions, options)
     }
 
+    fn measure_input(
+        &self,
+        instructions: Option<&str>,
+        items: &[ModelItem],
+        definitions: &[ToolDefinition],
+        options: &ModelOptions,
+    ) -> u64 {
+        self.sessions
+            .measure_request(
+                &self.config,
+                instructions,
+                items,
+                definitions,
+                options.request_overhead_tokens(),
+            )
+            .input
+    }
+
     fn maintain(
         &mut self,
         items: &mut Vec<ModelItem>,

@@ -21,13 +21,17 @@ impl InstructionPort {
         let Some(_) = self.0 else {
             return Ok((Self(None), None));
         };
-        let service = Arc::new(
-            crate::project_instructions::ProjectInstructionService::open(project)
-                .map_err(ApplicationError::new)?,
-        );
-        service
-            .restore_from_header(header)
-            .map_err(ApplicationError::new)?;
+        let service =
+            Arc::new(crate::project_instructions::ProjectInstructionService::open_lazy(project));
+        // 仅在历史请求头已记录项目指令作用域时恢复，避免禁用态或损坏的根指令阻塞后台目标会话启动。
+        if header
+            .and_then(|h| h.get("clatInstructionContext"))
+            .is_some()
+        {
+            service
+                .restore_from_header(header)
+                .map_err(ApplicationError::new)?;
+        }
         let observer = crate::plugins::target_instruction_observer(service.clone());
         Ok((Self(Some(service)), Some(observer)))
     }

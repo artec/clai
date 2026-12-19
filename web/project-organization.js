@@ -43,11 +43,22 @@
       popup.style.left=Math.max(12,Math.min(event?.clientX??rect.right-popup.offsetWidth,innerWidth-popup.offsetWidth-12))+'px';popup.style.top=Math.max(12,Math.min(event?.clientY??rect.bottom+6,innerHeight-popup.offsetHeight-12))+'px';
       closeMenu=close;document.addEventListener('pointerdown',outside,true);document.addEventListener('keydown',key,true);popup.querySelector('button')?.focus();
     }
-    function folderToggle(run) {
-      const toggle = button('project-group-toggle', null, run);
-      toggle.dataset.action = 'toggle-project';
-      toggle.append(icon('project-folder'), icon('project-folder-open'));
-      return toggle;
+    function folderPin(row, report) {
+      const folder = button('project-group-toggle', null, async () => {
+        folder.disabled = true;
+        try { await update(row, { pinned: !current(row).pinned }); }
+        catch (error) { report(error); }
+        finally { folder.disabled = false; }
+      });
+      folder.dataset.action = 'pin-project';
+      folder.append(icon('project-folder'), icon('project-folder-open'));
+      return folder;
+    }
+    function syncFolder(folder, row, expanded) {
+      folder.dataset.expanded = String(expanded);
+      folder.setAttribute('aria-pressed', String(Boolean(row.pinned)));
+      const label = () => text(row.pinned ? 'unpin' : 'pin');
+      for (const attr of ['aria-label', 'title']) CLATI18n.attribute(folder, attr, label);
     }
     function menuButton(row,extra=[]){const item=button('icon-button project-more',null,()=>menu(row,item,null,extra));item.append(icon('more'));for(const attr of ['aria-label','title'])CLATI18n.attribute(item,attr,()=>text('more'));item.setAttribute('aria-haspopup','menu');return item;}
     function bind(target,row,anchor,extra=[]){target.classList.add('project-organizable');target.oncontextmenu=event=>{event.preventDefault();menu(row,anchor,event,extra);};}
@@ -59,7 +70,7 @@
     }
     window.addEventListener('clat:project-activated',close);
     window.addEventListener('popstate',close);
-    return {accept,get:root=>records.get(root),rows:()=>ordered,menuButton,bind,folderToggle,reorder,bindReorder,close};
+    return {accept,get:root=>records.get(root),rows:()=>ordered,menuButton,bind,folderPin,syncFolder,reorder,bindReorder,close};
   }
   function reorderPeers(container, item, options) {
     const pinned = options.pinned(item);

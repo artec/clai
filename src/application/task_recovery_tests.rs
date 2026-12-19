@@ -76,13 +76,15 @@ impl TestModelScript for ReportScript {
         }
         let step = self.step.fetch_add(1, Ordering::SeqCst);
         let instructions = r.instructions.unwrap_or_default();
-        assert!(instructions.contains("Task recovery state"));
+        let tail = r.options.request_tail.as_deref().unwrap_or_default();
+        assert!(!instructions.contains("Task recovery state"));
+        assert!(tail.contains("Task recovery state"));
         let (name, args) = match (self.resumed, step) {
             (false, 0) => ("read_file", json!({"path":"materials.txt"})),
             (false, 1) => ("write_file", json!({"path":"table.csv","content":TABLE})),
             (true, 0) => {
-                assert!(instructions.contains("table saved"));
-                assert!(instructions.contains("investigate missing chart"));
+                assert!(tail.contains("table saved"));
+                assert!(tail.contains("investigate missing chart"));
                 ("write_file", json!({"path":"report.md","content":REPORT}))
             }
             (false, 2) | (true, 1) => ("read_task", json!({})),
@@ -288,14 +290,11 @@ impl TestModelScript for CompactTask {
                 FinishReason::Completed,
             ));
         }
-        assert!(
-            r.instructions
-                .unwrap_or_default()
-                .contains("do not assume reviewed")
-        );
+        let tail = r.options.request_tail.as_deref().unwrap_or_default();
+        assert!(tail.contains("do not assume reviewed"));
         for expected in self.expected_items.lock().unwrap().iter() {
             assert!(
-                r.instructions.unwrap_or_default().contains(expected),
+                tail.contains(expected),
                 "durable task acceptance omitted after compaction"
             );
         }
@@ -517,6 +516,12 @@ fn ga1_ordinary_run_cannot_see_or_forge_task_progress_tools() {
                 !r.instructions
                     .unwrap_or_default()
                     .contains("Task recovery state")
+                    && !r
+                        .options
+                        .request_tail
+                        .as_deref()
+                        .unwrap_or_default()
+                        .contains("Task recovery state")
             );
             if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
                 let call = crate::ToolCall {

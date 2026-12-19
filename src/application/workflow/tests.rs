@@ -542,7 +542,7 @@ fn human_acceptance_feedback_resumes_the_same_goal_with_durable_context() {
             .unwrap()
             .injection()
             .unwrap()
-            .instructions
+            .dynamic_tail
             .contains("Fix the remaining error handling")
     );
     app.cancel_active_run();

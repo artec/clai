@@ -182,6 +182,33 @@ fn assistant_has_tool_calls(items: &[ModelItem], assistant_index: usize) -> bool
     false
 }
 
+/// 按当前模型协议与端点规则估算单条消息的有效 token（零克隆；`assistant_has_tools` 表示该助手步后紧跟工具调用）。
+pub(crate) fn estimate_single_item_tokens_for_config(
+    config: &ModelConfig,
+    item: &ModelItem,
+    replay_plain: bool,
+    assistant_has_tools: bool,
+) -> u64 {
+    // 从 OpenAI Responses 切到其他协议后，ProviderState 不会上线发往模型，不计入 token 估算。
+    if let ModelItem::ProviderState(state) = item
+        && (config.protocol != ModelProtocol::OpenAiResponses || state.provider != "openai")
+    {
+        return 0;
+    }
+    let mut tokens = estimate_model_item_tokens(item);
+    if config.protocol == ModelProtocol::OpenAiCompatible
+        && let ModelItem::Assistant {
+            reasoning: Some(reasoning),
+            ..
+        } = item
+        && !reasoning.is_empty()
+        && (replay_plain || assistant_has_tools)
+    {
+        tokens = tokens.saturating_add(estimate_tokens_conservative(reasoning) as u64);
+    }
+    tokens
+}
+
 /// 按当前模型协议与端点规则估算消息切片的 token，准确计入会上线的 `reasoning_content` 开销。
 pub(crate) fn estimate_items_tokens_for_config(
     config: &ModelConfig,
@@ -189,21 +216,17 @@ pub(crate) fn estimate_items_tokens_for_config(
     has_tools: bool,
     provider_options: Option<&Value>,
 ) -> u64 {
-    let replay_reasoning = config.protocol == ModelProtocol::OpenAiCompatible;
     let replay_plain = config_replays_plain_reasoning(config, has_tools, provider_options);
     let mut tokens = 0u64;
     for (index, item) in items.iter().enumerate() {
-        tokens = tokens.saturating_add(estimate_model_item_tokens(item));
-        if replay_reasoning
-            && let ModelItem::Assistant {
-                reasoning: Some(reasoning),
-                ..
-            } = item
-            && !reasoning.is_empty()
-            && (replay_plain || assistant_has_tool_calls(items, index))
-        {
-            tokens = tokens.saturating_add(estimate_tokens_conservative(reasoning) as u64);
-        }
+        let has_calls =
+            matches!(item, ModelItem::Assistant { .. }) && assistant_has_tool_calls(items, index);
+        tokens = tokens.saturating_add(estimate_single_item_tokens_for_config(
+            config,
+            item,
+            replay_plain,
+            has_calls,
+        ));
     }
     tokens
 }
@@ -309,15 +332,20 @@ pub(crate) fn image_projection_is_over_budget(
         return true;
     }
     budget.request_token_limit().is_some_and(|limit| {
+        // 与 ContextBudget 保持单一输出预留口径（预设继承态使用 CLAT_OUTPUT_RESERVE，
+        // 避免大输出上限预设在远低于自动压缩阈值处被误判超限）。
+        let reserve = budget.output_reserve.or(options.output_limit);
         let config = ModelConfig {
             max_context_tokens: Some(limit as u32),
-            output_limit: options.output_limit,
+            output_limit: reserve,
             ..Default::default()
         };
-        ContextBudget::resolve(&config).map_or(true, |_| {
-            estimate_request_tokens(instructions, items, tools)
-                .saturating_add(options.request_overhead_tokens())
-                > limit.saturating_sub(u64::from(options.output_limit.unwrap_or(4096)))
+        ContextBudget::resolve(&config).map_or(true, |resolved| {
+            resolved.is_some_and(|resolved| {
+                estimate_request_tokens(instructions, items, tools)
+                    .saturating_add(options.request_overhead_tokens())
+                    > resolved.capacity
+            })
         })
     })
 }
@@ -373,6 +401,8 @@ pub(crate) fn preview_items_for_image_budget(
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ImageProjectionBudget {
     pub max_context_tokens: Option<u32>,
+    /// 与自动压缩及容量环一致的输出预留；None 时回退到请求自身的 output_limit。
+    pub output_reserve: Option<u32>,
     pub max_request_images: usize,
     pub max_request_image_bytes: u64,
 }
@@ -384,6 +414,7 @@ impl ImageProjectionBudget {
     pub fn for_config(config: &ModelConfig) -> Self {
         Self {
             max_context_tokens: config.max_context_tokens,
+            output_reserve: Some(config.compaction_output_reserve()),
             max_request_images: Self::MAX_REQUEST_IMAGES,
             max_request_image_bytes: Self::MAX_REQUEST_IMAGE_BYTES,
         }

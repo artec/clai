@@ -69,15 +69,15 @@ function renderTerminalDirectory(ui,projects,selected,actions,expanded){
     const group=el('section','project-group'),head=el('div','project-group-head');
     group.classList.toggle('pinned',Boolean(project.pinned));
     const flip=()=>{expanded.set(project.root,expanded.get(project.root)===false);actions.render();};
-    const toggle=context.organization.folderToggle(flip);
+    const toggle=context.organization.folderPin(project,error=>ui.notice.report(error));
     const label=el('button','project-directory-row');
     label.type='button';label.append(el('span','project-directory-name',project.title));label.onclick=flip;
     CLATI18n.attribute(label,'title',()=>project.root);
     const more=context.organization.menuButton(project);context.organization.bind(head,project,more);
     head.append(toggle,label,more,terminalIcon('new_terminal','plus',()=>actions.create(project)));group.append(head);
-    const body=el('ul','session-list');body.hidden=!query&&expanded.get(project.root)===false;toggle.setAttribute('aria-expanded',String(!body.hidden));
-    for(const attr of ['aria-label','title'])CLATI18n.attribute(toggle,attr,()=>CLATI18n.msg(
-      body.hidden?'workbench.expand_project':'workbench.collapse_project',{name:project.title}));
+    const body=el('ul','session-list');body.hidden=!query&&expanded.get(project.root)===false;
+    label.setAttribute('aria-expanded',String(!body.hidden));
+    context.organization.syncFolder(toggle,project,!body.hidden);
     for(const row of [...rows].reverse()){
       const item=el('li'),button=el('button','session-item'),copy=el('span','session-copy');button.type='button';button.dataset.phase=row.phase==='running'?'running':'ended';copy.append(el('strong','',row.name),el('small','',()=>devText(row.phase==='running'?'running':'ended')));button.append(svgIcon('terminal'),copy);button.onclick=()=>actions.select(project,row);item.classList.toggle('active',selected?.id===row.id&&selected?.root===project.root);
       const more=terminalIcon('more','more',event=>actions.menu(project,row,event.currentTarget));more.classList.add('session-more');item.append(button,more);item.oncontextmenu=event=>{event.preventDefault();actions.menu(project,row,more);};body.append(item);

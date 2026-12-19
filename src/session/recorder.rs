@@ -76,18 +76,41 @@ pub(crate) fn persisted_request_header(header: &Value) -> Value {
 struct SharedCore {
     turn: u64,
     step: u64,
+    /// 流式 ToolCallStarted / ToolArgumentsDelta 专用的块索引表，不进入授权/拒绝队列。
+    stream_blocks: HashMap<String, u64>,
+    /// 仅由 ToolRequested 登记的本步待授权调用。
     pending: HashMap<String, PendingCall>,
     order: Vec<String>,
+    /// 当前正在串行授权中的唯一调用 ID（避免同名多工具调用串台）。
+    active_request: Option<String>,
     journaled: Vec<String>,
     resulted: HashSet<String>,
 }
 
 impl SharedCore {
-    fn stash(&mut self, call_id: String, call: PendingCall) {
+    fn reset_step(&mut self) {
+        self.stream_blocks.clear();
+        self.pending.clear();
+        self.order.clear();
+        self.active_request = None;
+        self.journaled.clear();
+        self.resulted.clear();
+    }
+
+    fn stash_stream_block(&mut self, call_id: String, index: u64) {
+        self.stream_blocks.insert(call_id, index);
+    }
+
+    fn stream_block_index(&self, call_id: &str) -> Option<u64> {
+        self.stream_blocks.get(call_id).copied()
+    }
+
+    fn stash_requested(&mut self, call_id: String, call: PendingCall) {
         if !self.pending.contains_key(&call_id) {
             self.order.push(call_id.clone());
         }
-        self.pending.insert(call_id, call);
+        self.pending.insert(call_id.clone(), call);
+        self.active_request = Some(call_id);
     }
 
     fn take(&mut self, call_id: &str) -> Option<PendingCall> {
@@ -95,11 +118,20 @@ impl SharedCore {
         if call.is_some() {
             self.order.retain(|id| id != call_id);
         }
+        if self.active_request.as_deref() == Some(call_id) {
+            self.active_request = None;
+        }
         call
     }
 
     fn get(&self, call_id: &str) -> Option<&PendingCall> {
         self.pending.get(call_id)
+    }
+
+    fn clear_active_if(&mut self, call_id: &str) {
+        if self.active_request.as_deref() == Some(call_id) {
+            self.active_request = None;
+        }
     }
 
     fn is_journaled(&self, call_id: &str) -> bool {
@@ -120,18 +152,36 @@ impl SharedCore {
         self.resulted.contains(call_id)
     }
 
-    /// The most recent stashed call with this tool name that the approver
-    /// has not already journaled (policy-level denies carry no call id in
-    /// the RunEvent, only the tool name).
-    fn unjournaled_by_name(&self, tool: &str) -> Option<String> {
-        self.order
+    /// 定位本次 PermissionDenied 对应的待落盘拒绝调用。
+    /// 优先绑定当前串行授权的 `active_request`：若审批已写出 `tool/result` 则直接返回 None，
+    /// 绝不误伤同一步其他同名调用或流式空 call_id；若审批刚允许但随后被策略/取消覆写为拒绝，
+    /// 因尚未 `is_resulted`，此处会准确落盘真实拒绝结果而非步末误补 `TOOL_OUTCOME_UNKNOWN`。
+    fn take_denied(&mut self, tool: &str) -> Option<(PendingCall, u64, u64)> {
+        if let Some(active_id) = self.active_request.take() {
+            if self
+                .pending
+                .get(&active_id)
+                .is_some_and(|call| call.name == tool)
+            {
+                let call = self.take(&active_id)?;
+                if self.is_resulted(&call.id) || call.id.is_empty() {
+                    return None;
+                }
+                return Some((call, self.turn, self.step));
+            }
+            self.active_request = Some(active_id);
+        }
+        let call_id = self
+            .order
             .iter()
-            .rev()
             .find(|id| {
-                !self.is_journaled(id)
+                !id.is_empty()
+                    && !self.is_resulted(id)
                     && self.pending.get(*id).is_some_and(|call| call.name == tool)
             })
-            .cloned()
+            .cloned()?;
+        let call = self.take(&call_id)?;
+        Some((call, self.turn, self.step))
     }
 }
 
@@ -140,8 +190,6 @@ struct PendingCall {
     id: String,
     name: String,
     arguments: Value,
-    /// Block index used for this call's streaming deltas.
-    index: u64,
 }
 
 /// The journaling half of the approval barrier.
@@ -201,21 +249,7 @@ impl PermissionApprover for JournalingApprover {
             )
         };
         let approval_id = uuid::Uuid::new_v4().to_string();
-        let asked = NewSessionEvent::new(
-            "approval/asked",
-            payloads::approval_asked(
-                &approval_id,
-                &request.tool,
-                Some(&request.call_id),
-                &request.reason,
-            ),
-        )
-        .log_only();
-        if let Err(error) = self
-            .journal
-            .append(asked)
-            .and_then(|_| self.journal.flush())
-        {
+        if let Err(error) = self.record_approval_asked(&approval_id, &request) {
             return PermissionDecision::Deny {
                 reason: format!("session journal write failed before approval: {error}"),
             };
@@ -223,49 +257,15 @@ impl PermissionApprover for JournalingApprover {
         let request_call_id = request.call_id.clone();
         let request_tool = request.tool.clone();
         let decision = self.inner.decide(request, cancel);
-        let outcome = approval_outcome(&decision);
-        let mut group = vec![
-            NewSessionEvent::new(
-                "approval/decided",
-                payloads::approval_decided(&approval_id, outcome),
-            )
-            .log_only(),
-        ];
-        match (&decision, &call) {
-            (PermissionDecision::Allow, Some(call)) => group.push(
-                NewSessionEvent::new(
-                    "tool/call",
-                    payloads::tool_call(turn, step, &request_call_id, &call.name, &call.arguments),
-                )
-                .log_only(),
-            ),
-            // An allow without a stashed call: nothing to journal yet (the
-            // ToolStarted handler writes tool/call when the call arrives).
-            (PermissionDecision::Allow, None) => {}
-            // Deny path (catalog §3): decided + error tool/result — no
-            // tool/call. A result without a call is legal (recovery
-            // synthesizes the same shape).
-            (_, _) => group.push(
-                NewSessionEvent::new(
-                    "tool/result",
-                    payloads::tool_result(
-                        turn,
-                        step,
-                        &request_call_id,
-                        payloads::tool_result_content(&Value::String(format!(
-                            "permission denied for tool `{request_tool}`"
-                        ))),
-                        true,
-                    ),
-                )
-                .append(Vec::new()),
-            ),
-        }
-        if let Err(error) = self
-            .journal
-            .append_atomic(&group)
-            .and_then(|_| self.journal.flush())
-        {
+        if let Err(error) = self.record_approval_outcome(
+            &approval_id,
+            turn,
+            step,
+            &request_call_id,
+            &request_tool,
+            call.as_ref(),
+            &decision,
+        ) {
             return PermissionDecision::Deny {
                 reason: format!("session journal write failed after approval: {error}"),
             };
@@ -279,6 +279,73 @@ impl PermissionApprover for JournalingApprover {
 }
 
 impl JournalingApprover {
+    fn record_approval_asked(
+        &self,
+        approval_id: &str,
+        request: &PermissionRequest,
+    ) -> Result<(), String> {
+        let asked = NewSessionEvent::new(
+            "approval/asked",
+            payloads::approval_asked(
+                approval_id,
+                &request.tool,
+                Some(&request.call_id),
+                &request.reason,
+            ),
+        )
+        .log_only();
+        // 使用 append_atomic_durable，确保持久化失败时写队列不残留未提交事件。
+        self.journal.append_atomic_durable(&[asked]).map(|_| ())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn record_approval_outcome(
+        &self,
+        approval_id: &str,
+        turn: u64,
+        step: u64,
+        call_id: &str,
+        tool: &str,
+        call: Option<&PendingCall>,
+        decision: &PermissionDecision,
+    ) -> Result<(), String> {
+        let outcome = approval_outcome(decision);
+        let mut group = vec![
+            NewSessionEvent::new(
+                "approval/decided",
+                payloads::approval_decided(approval_id, outcome),
+            )
+            .log_only(),
+        ];
+        match (decision, call) {
+            (PermissionDecision::Allow, Some(call)) => group.push(
+                NewSessionEvent::new(
+                    "tool/call",
+                    payloads::tool_call(turn, step, call_id, &call.name, &call.arguments),
+                )
+                .log_only(),
+            ),
+            (PermissionDecision::Allow, None) => {}
+            (_, _) => group.push(
+                NewSessionEvent::new(
+                    "tool/result",
+                    payloads::tool_result(
+                        turn,
+                        step,
+                        call_id,
+                        payloads::tool_result_content(&Value::String(format!(
+                            "permission denied for tool `{tool}`"
+                        ))),
+                        true,
+                    ),
+                )
+                .append(Vec::new()),
+            ),
+        }
+        // 原子持久化并回滚未提交尾部，避免短暂 flush 失败后与后续 PermissionDenied 双写 tool/result。
+        self.journal.append_atomic_durable(&group).map(|_| ())
+    }
+
     fn note_approval_journaled(&self, call_id: &str, allowed: bool) {
         if let Ok(mut shared) = self.shared.lock() {
             shared.mark_journaled(call_id);
@@ -332,6 +399,8 @@ pub(crate) struct SessionRecorder {
     step_open: bool,
     /// The open step's assistant/message was already journaled.
     message_emitted: bool,
+    /// 当前步已落盘的 `assistant/message` seq，供步末合成 `tool/result` 引用 `sourceEventSeqs`。
+    last_assistant_seq: Option<u64>,
     next_block_index: u64,
     /// State accumulated for the open step's assistant message.
     text: String,
@@ -401,6 +470,7 @@ impl SessionRecorder {
                 .unwrap_or_default(),
             step_open: false,
             message_emitted: false,
+            last_assistant_seq: None,
             stream_usage: None,
             request_calibration: None,
             aux_usage: None,
@@ -584,12 +654,15 @@ impl SessionRecorder {
                 .clone()
                 .unwrap_or(crate::model::FinishReason::Cancelled);
             self.assistant_message_interrupted(interrupted, &finish);
+            self.message_emitted = true;
         } else if !self.message_emitted
             && (!self.assistant_stream.is_empty() || self.stream_finish.is_some())
         {
             self.assistant_attempt();
         }
-        self.pair_unfinished_tool_calls();
+        if self.message_emitted {
+            self.pair_unfinished_tool_calls();
+        }
         let (turn, step) = self.state();
         self.append_quietly(NewSessionEvent::new(
             "step/end",
@@ -621,6 +694,7 @@ impl SessionRecorder {
             return;
         }
         let (turn, step) = self.state();
+        let sources = self.last_assistant_seq.into_iter().collect::<Vec<_>>();
         for call in unfinished {
             let started = self
                 .shared
@@ -631,7 +705,7 @@ impl SessionRecorder {
                 "tool/result",
                 crate::session::recovery::interrupted_tool_result(turn, step, &call.id, started),
             )
-            .append(Vec::new());
+            .append(sources.clone());
             self.append_quietly(event);
             if let Ok(mut shared) = self.shared.lock() {
                 shared.mark_resulted(&call.id);
@@ -695,9 +769,14 @@ impl SessionRecorder {
         }
         self.step_open = true;
         self.message_emitted = false;
+        self.last_assistant_seq = None;
         self.text.clear();
         self.reasoning.clear();
         self.completed_calls.clear();
+        if let Ok(mut shared) = self.shared.lock() {
+            // 新步骤开启必须清空步级调用状态，防止跨步复用 call_id 跳过 tool/call 屏障或漏补中断结果。
+            shared.reset_step();
+        }
         self.assistant_stream = AssistantStreamAccumulator::default();
         self.stream_finish = None;
         self.replay_state = None;
@@ -799,21 +878,16 @@ impl SessionRecorder {
                     name.as_deref(),
                     "",
                 ));
-                let call = PendingCall {
-                    id: call_id.clone(),
-                    name: name.clone().unwrap_or_default(),
-                    arguments: Value::Object(Default::default()),
-                    index,
-                };
                 if let Ok(mut shared) = self.shared.lock() {
-                    shared.stash(call_id.clone(), call);
+                    shared.stash_stream_block(call_id, index);
                 }
             }
             ModelEvent::ToolArgumentsDelta { call_id, delta } => {
                 let index = self
                     .shared
                     .lock()
-                    .map(|shared| shared.get(&call_id).map(|call| call.index).unwrap_or(2))
+                    .ok()
+                    .and_then(|shared| shared.stream_block_index(&call_id))
                     .unwrap_or(2);
                 self.chunk(payloads::chunks::tool_call_delta(
                     index, &call_id, None, &delta,
@@ -902,7 +976,7 @@ impl SessionRecorder {
             payload["interrupted"] = serde_json::json!(true);
         }
         let event = NewSessionEvent::new("assistant/message", payload).append(Vec::new());
-        self.append_quietly(event);
+        self.last_assistant_seq = self.append_quietly(event);
         // B1/FP-01：落账即累计护栏口径（input+output；缓存命中已在
         // input 内，不重复计），跨 50%/90% 各发一次持久化预警。
         let main_spent = match main_usage {
@@ -942,6 +1016,10 @@ impl SessionRecorder {
         self.text.clear();
         self.reasoning.clear();
         self.completed_calls.clear();
+        if let Ok(mut shared) = self.shared.lock() {
+            // 重试前的失败 attempt 必须清理暂存块与调用队列，避免残留污染下一次尝试。
+            shared.reset_step();
+        }
         self.stream_usage = None;
         self.replay_state = None;
         self.stream_finish = None;
@@ -2648,5 +2726,368 @@ mod tests {
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].1["message"]["content"][0]["text"], "body");
         assert!(results[0].1.get("error").is_none());
+    }
+
+    struct FixedApprover(PermissionDecision);
+    impl PermissionApprover for FixedApprover {
+        fn decide(
+            &self,
+            _request: PermissionRequest,
+            _cancel: &crate::model::CancelToken,
+        ) -> PermissionDecision {
+            self.0.clone()
+        }
+    }
+
+    /// 判别 P0-3：同一 run 跨步复用同一 call_id（如兼容端缺 id 生成的 "call-1"）时，
+    /// Step 2 必须正常写入 tool/call 屏障，并在中断时补写合成 tool/result。
+    #[test]
+    fn step_reset_allows_reused_call_id_to_journal_and_pair_in_later_step() {
+        let (mut recorder, journal, _seen) = recorder();
+        let call = crate::tool::ToolCall {
+            id: "call-1".into(),
+            name: "exec_command".into(),
+            arguments: json!({"cmd": "echo 1"}),
+        };
+        // Step 1：正常完成 call-1。
+        emit_tool_call_response(&mut recorder, &call);
+        recorder.emit(RunEvent::ToolRequested { call: call.clone() });
+        recorder.emit(RunEvent::ToolStarted {
+            call_id: call.id.clone(),
+            tool: call.name.clone(),
+        });
+        recorder.emit(RunEvent::ToolFinished {
+            result: ToolResult {
+                blocks: Vec::new(),
+                image_parts: Vec::new(),
+                call_id: call.id.clone(),
+                tool_name: call.name.clone(),
+                output: json!("ok"),
+                is_error: false,
+            },
+        });
+        // Step 2：再次发出同 ID "call-1"，启动后用户中止。
+        recorder.emit(RunEvent::ModelRequested {
+            turn: 2,
+            provider: "p".into(),
+            model: "m".into(),
+        });
+        recorder.emit(RunEvent::ModelStream {
+            turn: 2,
+            event: ModelEvent::ToolCallCompleted { call: call.clone() },
+        });
+        recorder.emit(RunEvent::ModelResponded {
+            turn: 2,
+            outcome: crate::event::ModelOutcome {
+                has_text: false,
+                tool_calls: 1,
+            },
+            finish_reason: crate::model::FinishReason::ToolCalls,
+            provider_replay: None,
+        });
+        recorder.emit(RunEvent::ToolRequested { call: call.clone() });
+        recorder.emit(RunEvent::ToolStarted {
+            call_id: call.id.clone(),
+            tool: call.name.clone(),
+        });
+        let _ = recorder.finish(TurnEndReason::Aborted {
+            reason: crate::session::event::TurnEndCancelCause::User,
+        });
+
+        let events = journal.events();
+        let tool_calls: Vec<_> = events
+            .iter()
+            .filter(|(kind, _)| kind == "tool/call")
+            .collect();
+        let tool_results: Vec<_> = events
+            .iter()
+            .filter(|(kind, _)| kind == "tool/result")
+            .collect();
+        assert_eq!(
+            tool_calls.len(),
+            2,
+            "Step 2 复用同 ID 必须照常落盘 tool/call"
+        );
+        assert_eq!(
+            tool_results.len(),
+            2,
+            "Step 2 复用同 ID 中断时必须补写合成 tool/result"
+        );
+        assert_eq!(
+            tool_results[1].1["error"]["code"],
+            json!(crate::session::recovery::TOOL_OUTCOME_UNKNOWN)
+        );
+    }
+
+    /// 判别 P0-4（路径 1 & 2）：同一步包含两个同名工具调用时，无论审批拒绝还是策略拒绝，
+    /// PermissionDenied 都必须精确归属当前调用，绝不误伤另一个调用或双写 tool/result。
+    #[test]
+    fn same_tool_parallel_denials_never_misattribute_or_duplicate_results() {
+        for approval_denied in [true, false] {
+            let (mut recorder, journal, _seen) = recorder();
+            let approver = recorder.approver(Arc::new(FixedApprover(PermissionDecision::Deny {
+                reason: "rejected".into(),
+            })));
+            let c1 = crate::tool::ToolCall {
+                id: "call-1".into(),
+                name: "write_file".into(),
+                arguments: json!({"path": "a"}),
+            };
+            let c2 = crate::tool::ToolCall {
+                id: "call-2".into(),
+                name: "write_file".into(),
+                arguments: json!({"path": "b"}),
+            };
+            recorder.emit(RunEvent::ModelRequested {
+                turn: 1,
+                provider: "p".into(),
+                model: "m".into(),
+            });
+            // 流式阶段两个同名调用均先发 ToolCallStarted。
+            for call in [&c1, &c2] {
+                recorder.emit(RunEvent::ModelStream {
+                    turn: 1,
+                    event: ModelEvent::ToolCallStarted {
+                        call_id: call.id.clone(),
+                        name: Some(call.name.clone()),
+                    },
+                });
+                recorder.emit(RunEvent::ModelStream {
+                    turn: 1,
+                    event: ModelEvent::ToolCallCompleted { call: call.clone() },
+                });
+            }
+            recorder.emit(RunEvent::ModelResponded {
+                turn: 1,
+                outcome: crate::event::ModelOutcome {
+                    has_text: false,
+                    tool_calls: 2,
+                },
+                finish_reason: crate::model::FinishReason::ToolCalls,
+                provider_replay: None,
+            });
+
+            // 先执行 call-1 并被拒绝。
+            recorder.emit(RunEvent::ToolRequested { call: c1.clone() });
+            if approval_denied {
+                let _ = approver.decide(
+                    PermissionRequest {
+                        tool: c1.name.clone(),
+                        effect: crate::ToolEffect::Write,
+                        reason: "confirm".into(),
+                        arguments: c1.arguments.clone(),
+                        call_id: c1.id.clone(),
+                    },
+                    &crate::CancelToken::new(),
+                );
+            }
+            recorder.emit(RunEvent::PermissionDenied {
+                tool: c1.name.clone(),
+                reason: "denied".into(),
+            });
+
+            // 接着执行 call-2 并正常完成。
+            recorder.emit(RunEvent::ToolRequested { call: c2.clone() });
+            recorder.emit(RunEvent::ToolStarted {
+                call_id: c2.id.clone(),
+                tool: c2.name.clone(),
+            });
+            recorder.emit(RunEvent::ToolFinished {
+                result: ToolResult {
+                    blocks: Vec::new(),
+                    image_parts: Vec::new(),
+                    call_id: c2.id.clone(),
+                    tool_name: c2.name.clone(),
+                    output: json!("written"),
+                    is_error: false,
+                },
+            });
+            let _ = recorder.finish(TurnEndReason::Completed);
+
+            let results: Vec<_> = journal
+                .events()
+                .into_iter()
+                .filter(|(kind, _)| kind == "tool/result")
+                .collect();
+            assert_eq!(results.len(), 2, "approval_denied={approval_denied}");
+            assert_eq!(results[0].1["message"]["toolCallId"], "call-1");
+            assert_eq!(results[0].1["message"]["isError"], json!(true));
+            assert_eq!(results[1].1["message"]["toolCallId"], "call-2");
+            assert_eq!(results[1].1["message"]["isError"], json!(false));
+        }
+    }
+
+    /// 判别 P0-4（路径 3 & 4）：流式首块空 call_id 与重试 attempt 残留不得泄漏进拒绝落盘，
+    /// 否则将写出 toolCallId == "" 或孤儿 tool/result 导致 V4 准入永久拒载。
+    #[test]
+    fn streaming_empty_call_id_and_retry_attempt_never_leak_into_denial() {
+        let (mut recorder, journal, _seen) = recorder();
+        let approver = recorder.approver(Arc::new(FixedApprover(PermissionDecision::Deny {
+            reason: "rejected".into(),
+        })));
+        recorder.emit(RunEvent::ModelRequested {
+            turn: 1,
+            provider: "p".into(),
+            model: "m".into(),
+        });
+        // Attempt 1：空 call_id 与旧 call_id 随后触发重试。
+        recorder.emit(RunEvent::ModelStream {
+            turn: 1,
+            event: ModelEvent::ToolCallStarted {
+                call_id: String::new(),
+                name: Some("write_file".into()),
+            },
+        });
+        recorder.emit(RunEvent::ModelStream {
+            turn: 1,
+            event: ModelEvent::ToolCallStarted {
+                call_id: "c-old".into(),
+                name: Some("write_file".into()),
+            },
+        });
+        recorder.emit(RunEvent::ModelStream {
+            turn: 1,
+            event: ModelEvent::RetryScheduled {
+                retry: 1,
+                max_retries: 2,
+                delay_ms: 10,
+                failure: crate::model::RetryFailure {
+                    message: "reset".into(),
+                    code: "TRANSPORT".into(),
+                    status: None,
+                    provider_retry_after_ms: None,
+                },
+            },
+        });
+        // Attempt 2：空 id 流式起头，完成时合成 call-1 并审批被拒。
+        let call = crate::tool::ToolCall {
+            id: "call-1".into(),
+            name: "write_file".into(),
+            arguments: json!({"path": "x"}),
+        };
+        recorder.emit(RunEvent::ModelStream {
+            turn: 1,
+            event: ModelEvent::ToolCallStarted {
+                call_id: String::new(),
+                name: Some("write_file".into()),
+            },
+        });
+        recorder.emit(RunEvent::ModelStream {
+            turn: 1,
+            event: ModelEvent::ToolCallCompleted { call: call.clone() },
+        });
+        recorder.emit(RunEvent::ModelResponded {
+            turn: 1,
+            outcome: crate::event::ModelOutcome {
+                has_text: false,
+                tool_calls: 1,
+            },
+            finish_reason: crate::model::FinishReason::ToolCalls,
+            provider_replay: None,
+        });
+        recorder.emit(RunEvent::ToolRequested { call: call.clone() });
+        let _ = approver.decide(
+            PermissionRequest {
+                tool: call.name.clone(),
+                effect: crate::ToolEffect::Write,
+                reason: "confirm".into(),
+                arguments: call.arguments.clone(),
+                call_id: call.id.clone(),
+            },
+            &crate::CancelToken::new(),
+        );
+        recorder.emit(RunEvent::PermissionDenied {
+            tool: call.name.clone(),
+            reason: "rejected".into(),
+        });
+        let _ = recorder.finish(TurnEndReason::Completed);
+
+        let results: Vec<_> = journal
+            .events()
+            .into_iter()
+            .filter(|(kind, _)| kind == "tool/result")
+            .collect();
+        assert_eq!(results.len(), 1, "只应落盘 call-1 的唯一拒绝结果");
+        assert_eq!(results[0].1["message"]["toolCallId"], "call-1");
+    }
+
+    /// 判别 P1-6（路径 1）：审批通过落盘 tool/call 后若被外层策略变更/取消覆写为拒绝，
+    /// 必须落盘真实的 permission denied 结果，而不是在步末误补 TOOL_OUTCOME_UNKNOWN。
+    #[test]
+    fn post_approval_override_denial_journals_permission_denied_instead_of_outcome_unknown() {
+        let (mut recorder, journal, _seen) = recorder();
+        let approver = recorder.approver(Arc::new(FixedApprover(PermissionDecision::Allow)));
+        let call = crate::tool::ToolCall {
+            id: "call-override".into(),
+            name: "write_file".into(),
+            arguments: json!({"path": "x"}),
+        };
+        emit_tool_call_response(&mut recorder, &call);
+        recorder.emit(RunEvent::ToolRequested { call: call.clone() });
+        let decision = approver.decide(
+            PermissionRequest {
+                tool: call.name.clone(),
+                effect: crate::ToolEffect::Write,
+                reason: "confirm".into(),
+                arguments: call.arguments.clone(),
+                call_id: call.id.clone(),
+            },
+            &crate::CancelToken::new(),
+        );
+        assert_eq!(decision, PermissionDecision::Allow);
+        // 模拟 InteractivePermissionPolicy 二次检查权限档位变化覆写为 Deny。
+        recorder.emit(RunEvent::PermissionDenied {
+            tool: call.name.clone(),
+            reason: "permission profile changed during authorization".into(),
+        });
+        let _ = recorder.finish(TurnEndReason::Completed);
+
+        let results: Vec<_> = journal
+            .events()
+            .into_iter()
+            .filter(|(kind, _)| kind == "tool/result")
+            .collect();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].1["message"]["toolCallId"], "call-override");
+        assert!(
+            results[0].1["message"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("permission denied"),
+            "应记录真实拒绝语义而非 TOOL_OUTCOME_UNKNOWN: {:?}",
+            results[0].1
+        );
+        assert!(results[0].1.get("error").is_none());
+    }
+
+    /// 判别 M-1（孤儿写入防御）：若步末未写出 assistant/message（如无流式块直接中断），
+    /// 不得凭空写出孤儿 tool/result。
+    #[test]
+    fn unemitted_assistant_message_never_writes_orphan_tool_result() {
+        let (mut recorder, journal, _seen) = recorder();
+        recorder.emit(RunEvent::ModelRequested {
+            turn: 1,
+            provider: "p".into(),
+            model: "m".into(),
+        });
+        recorder.emit(RunEvent::ModelStream {
+            turn: 1,
+            event: ModelEvent::ToolCallCompleted {
+                call: crate::tool::ToolCall {
+                    id: "call-orphan".into(),
+                    name: "read_file".into(),
+                    arguments: json!({}),
+                },
+            },
+        });
+        let _ = recorder.finish(TurnEndReason::Aborted {
+            reason: crate::session::event::TurnEndCancelCause::User,
+        });
+        let events = journal.events();
+        assert!(events.iter().all(|(kind, _)| kind != "assistant/message"));
+        assert!(
+            events.iter().all(|(kind, _)| kind != "tool/result"),
+            "无前置 assistant/message 时不得写出孤儿 tool/result"
+        );
     }
 }

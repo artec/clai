@@ -155,8 +155,11 @@ impl Run<'_> {
         items: &[crate::model::ModelItem],
         definitions: &[crate::tool::ToolDefinition],
     ) {
-        let input = crate::model::estimate_request_tokens(instructions, items, definitions)
-            .saturating_add(options.request_overhead_tokens());
+        let input = match &self.context_manager {
+            Some(manager) => manager.measure_input(instructions, items, definitions, options),
+            None => crate::model::estimate_request_tokens(instructions, items, definitions)
+                .saturating_add(options.request_overhead_tokens()),
+        };
         options.output_limit =
             crate::model::fit_output_limit(options.output_limit, self.context_window, input);
     }
@@ -170,7 +173,7 @@ impl Run<'_> {
                     "run token budget exceeded: used {used} / cap {cap} tokens (input+output; raise or disable via /model — a new run restarts the count)"
                 ));
             }
-            let output_limit = u64::from(self.model_options.output_limit.unwrap_or(4096));
+            let output_limit = u64::from(request.options.output_limit.unwrap_or(4096));
             ledger.reserve(request.estimated_input().saturating_add(output_limit));
         }
         Ok(())

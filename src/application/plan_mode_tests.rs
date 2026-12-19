@@ -321,7 +321,9 @@ impl TestModelScript for PlanApprovalHandoffScript {
                 reasoning: None,
             }),
             _ if request
-                .instructions
+                .options
+                .request_tail
+                .as_deref()
                 .unwrap_or_default()
                 .contains("phase=active armed=true")
                 && request.tools.iter().any(|tool| tool.name == "update_goal") =>

@@ -48,14 +48,14 @@ test('terminal directory uses the shared project menu without duplicate ended-te
   const bound=[];
   const contextBound=[];
   const menu=node();
-  // 目录行的文件夹切换钮取自共享 context.organization.folderToggle(flip)。
+
   const folderToggles=[];
   const expanded=new Map();let rendered=0;
   const scope=vm.createContext({
     el:node,svgIcon:node,navigationIcon:node,
     CLATI18n:{attribute(){}},
     context:{organization:{
-      folderToggle(run){const toggle=node();toggle.onclick=run;folderToggles.push(toggle);return toggle;},
+      syncFolder(){}, folderPin(row){assert.equal(row,project);const toggle=node();folderToggles.push(toggle);return toggle;},
       menuButton(project,items){bound.push({project,items});return menu;},
       bind(_header,project,button,items){assert.equal(button,menu);assert.equal(project,bound.at(-1).project);contextBound.push({project,items});},
     }},
@@ -71,7 +71,7 @@ test('terminal directory uses the shared project menu without duplicate ended-te
   assert.equal((contextBound[0].items||[]).length,0);
   const [head]=ui.list.children[0].children;
   assert.equal(head.children[0],folderToggles[0]);
-  folderToggles[0].onclick();
+  head.children[1].onclick();
   assert.equal(expanded.get(project.root),false);
   assert.equal(rendered,1);
 });

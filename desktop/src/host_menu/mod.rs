@@ -105,6 +105,9 @@ pub(super) fn run() {
     if let Ok(app) = result {
         app.run(move |app, event| {
             let _ = &instance;
+            if matches!(event, tauri::RunEvent::Ready) {
+                crate::tray::panel::prepare(app);
+            }
             if matches!(event, tauri::RunEvent::Exit) {
                 app.state::<Arc<crate::computer_use::Observer>>().stop();
             }

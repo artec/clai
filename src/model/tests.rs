@@ -233,6 +233,7 @@ fn image_projection_text_history_does_not_repeat_request_estimation() {
     let options = ModelOptions {
         image_projection: Some(ImageProjectionBudget {
             max_context_tokens: Some(4096),
+            output_reserve: None,
             max_request_images: 12,
             max_request_image_bytes: 20_000_000,
         }),
@@ -285,6 +286,7 @@ fn image_projection_cannot_implicitly_offload_any_turn() {
     let options = ModelOptions {
         image_projection: Some(ImageProjectionBudget {
             max_context_tokens: None,
+            output_reserve: None,
             max_request_images: 1,
             max_request_image_bytes: u64::MAX,
         }),
@@ -339,6 +341,7 @@ fn image_projection_capacity_rejects_without_durable_offload() {
         output_limit: Some(256),
         image_projection: Some(ImageProjectionBudget {
             max_context_tokens: Some(window),
+            output_reserve: None,
             max_request_images: ImageProjectionBudget::MAX_REQUEST_IMAGES,
             max_request_image_bytes: ImageProjectionBudget::MAX_REQUEST_IMAGE_BYTES,
         }),
@@ -351,6 +354,45 @@ fn image_projection_capacity_rejects_without_durable_offload() {
         items
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 判别 P0-1：预设继承态下，ImageProjectionBudget 必须与 ContextBudget 共用 32K
+/// `CLAT_OUTPUT_RESERVE`，避免高输出上限预设（如 Grok 4.7 500K/262K）在纯文本对话远低于
+/// 自动压缩阈值时就被 `project_items_for_image_budget` 硬拒死锁。
+#[test]
+fn preset_image_projection_honors_clat_output_reserve_below_compaction_threshold() {
+    let mut config = ModelConfig::default();
+    crate::presets::preset_by_id("opencode-grok-4.7")
+        .unwrap()
+        .apply(&mut config);
+    let budget = ContextBudget::resolve(&config).unwrap().unwrap();
+    // 300K 纯文本输入处于 (500K - 262K = 237.8K, threshold = 439.2K) 的旧死亡区间内。
+    let items = vec![ModelItem::user_text("a".repeat(300_000 * 4))];
+    let estimated = estimate_request_tokens(None, &items, &[]);
+    assert!(estimated > 500_000 - u64::from(config.output_limit.unwrap()));
+    assert!(estimated < budget.threshold);
+
+    let options = ModelOptions {
+        output_limit: config.output_limit,
+        image_projection: Some(ImageProjectionBudget::for_config(&config)),
+        ..ModelOptions::default()
+    };
+    assert!(
+        project_items_for_image_budget(&items, None, &[], &options).is_ok(),
+        "预设继承态在低于自动压缩阈值时不得因厂商 output_limit 触发伪超限拒载"
+    );
+
+    // 用户显式设置 Max Output 时，预留与投影红线同步按显式值收紧。
+    config.overrides.output_limit = Override::Set(262_144);
+    let explicit_options = ModelOptions {
+        output_limit: config.output_limit,
+        image_projection: Some(ImageProjectionBudget::for_config(&config)),
+        ..ModelOptions::default()
+    };
+    assert!(
+        project_items_for_image_budget(&items, None, &[], &explicit_options).is_err(),
+        "显式覆盖的大输出上限仍应严格受限于 window - explicit_output_limit"
+    );
 }
 
 /// 不变量（2026-08-19 退出延迟）：`child_with_deadline` 聚合父取消
@@ -610,9 +652,18 @@ fn historical_preset_seeds_never_become_user_overrides() {
     poisoned.overrides.thinking_level = Override::Set(ThinkingLevel::Max);
     poisoned.apply_overrides();
     assert_eq!(poisoned.output_limit, Some(262_144));
-    assert!(
-        crate::model::ContextBudget::resolve(&poisoned).is_ok(),
-        "the healed config must pass the capacity budget (run preparation unblocked)"
+    assert_eq!(
+        poisoned.overrides.output_limit,
+        Override::Inherit,
+        "OC-18 自愈历史种值后必须回到 Inherit，以免绕过 CLAT_OUTPUT_RESERVE"
+    );
+    let healed_budget = crate::model::ContextBudget::resolve(&poisoned)
+        .expect("the healed config must pass the capacity budget (run preparation unblocked)")
+        .expect("window is configured");
+    assert_eq!(
+        healed_budget.output,
+        u64::from(crate::model::CLAT_OUTPUT_RESERVE),
+        "自愈后的预设继承态应使用 32K 压缩输出预留"
     );
     // 非种值用户选择照旧生效（500,000 不是 glm 的种值）。
     let mut glm = ModelConfig::default();
@@ -1228,5 +1279,31 @@ fn internal_text_config_disables_thinking_for_verified_models_and_falls_back_to_
     assert_eq!(
         shaped_k3.extra_body.get("reasoning_effort"),
         Some(&json!("max"))
+    );
+}
+
+/// 判别 P3-3：切到 OpenAI Compatible 协议后，不发往模型的 `ProviderState` 不应计入 token 估算。
+#[test]
+fn compatible_protocol_excludes_provider_state_from_token_estimate() {
+    let compat = ModelConfig {
+        protocol: ModelProtocol::OpenAiCompatible,
+        ..Default::default()
+    };
+    let responses = ModelConfig {
+        protocol: ModelProtocol::OpenAiResponses,
+        ..Default::default()
+    };
+    let items = vec![
+        ModelItem::user_text("hello"),
+        ModelItem::ProviderState(ProviderState {
+            provider: "openai".into(),
+            data: json!({"encrypted_content": "x".repeat(4000)}),
+        }),
+    ];
+    let compat_tokens = estimate_items_tokens_for_config(&compat, &items, false, None);
+    let responses_tokens = estimate_items_tokens_for_config(&responses, &items, false, None);
+    assert!(
+        compat_tokens < responses_tokens,
+        "compat={compat_tokens} 应显著小于 responses={responses_tokens}"
     );
 }

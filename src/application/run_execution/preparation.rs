@@ -11,13 +11,17 @@ impl worker::RunWorker {
             .flatten();
         let instructions = self.durable_request_header.base_system.clone();
         let runtime_snapshot = self.context.runtime_context.snapshot(snapshot);
+        let scratch = (!self.context.is_plan_mode_active())
+            .then(|| self.deps.process_service.scratch_guidance())
+            .flatten();
+        let extra_tail = self.context.ephemeral_tail(scratch, None);
         let options = crate::ModelOptions {
             output_limit: self.deps.config.output_limit,
             image_projection: Some(crate::model::ImageProjectionBudget::for_config(
                 &self.deps.config,
             )),
             request_prefix: runtime_snapshot.request_prefix(),
-            request_tail: runtime_snapshot.request_tail(None),
+            request_tail: runtime_snapshot.request_tail(extra_tail.as_deref()),
             ..Default::default()
         };
         let tail_tokens = options.request_overhead_tokens();

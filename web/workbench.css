@@ -124,8 +124,8 @@ body > .project-reorder-ghost { position: fixed; z-index: 60; margin: 0; opacity
 .project-group-toggle, .project-new-session { display: grid; place-items: center; padding: 4px; width: var(--project-icon-slot); height: 30px; flex: none; color: var(--text-muted); border-radius: 6px; }
 .project-group-toggle:hover, .project-new-session:hover { color: var(--text); background: var(--surface-input); }
 .project-group-toggle svg { width: 18px; height: 18px; }
-.project-group-toggle[aria-expanded="true"] svg:first-child,
-.project-group-toggle[aria-expanded="false"] svg:last-child { display: none; }
+.project-group-toggle[data-expanded="true"] svg:first-child,
+.project-group-toggle[data-expanded="false"] svg:last-child { display: none; }
 .project-group.pinned .project-group-toggle path:last-child { fill: currentColor; }
 .project-new-session svg { width: 15px; height: 15px; }
 .project-group .project-directory-row { min-width: 0; gap: 8px; padding: 7px 0; font-size: var(--text-size-ui); font-weight: 600; }

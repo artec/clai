@@ -100,10 +100,10 @@
         if (!branch.expanded) branch.extraSessions = 0;
         return branch;
       };
-      const toggle = this.host.organization.folderToggle(() => {
-        const branch = toggleBranch();
+      const toggle = this.host.organization.folderPin(row, error => this.failure(error));
+      group.addEventListener('clat:expand-project', () => {
+        this.state(row).expanded = true;
         this.host.render();
-        if (branch.expanded && row.route_id && (branch.error || !this.views.get(row.route_id))) void this.load(row, true);
       });
       const title = button('project-directory-row', () => row.title || row.root, () => {
         const tree = title.closest('#project-directory');
@@ -125,7 +125,8 @@
       // with the shared, render-stable project key. Pairing clicks the same hidden
       // trigger the work-area entry clicks; its disabled state carries the builtin
       // gate. No page globals: this file's scope cannot resolve all of them.
-      title.addEventListener('click', () => {
+      title.addEventListener('click', event => {
+        if (event?.detail === 0) return;
         const tree = title.closest('#project-directory');
         if (tree && Date.now() < Number(tree.dataset.reorderSuppressUntil || 0)) return;
         const key = this.key(row), now = Date.now();
@@ -177,8 +178,7 @@
       const navigation = this.views.get(row.route_id)?.view?.navigation();
       group.fresh.disabled = Boolean(navigation?.locked);
       group.group.dataset.active = String(active);
-      group.toggle.setAttribute('aria-expanded', String(value.expanded));
-      labelButton(group.toggle, () => text(value.expanded ? 'collapse_project' : 'expand_project', { name: row.title || row.root }));
+      this.host.organization.syncFolder(group.toggle, row, value.expanded);
       group.title.setAttribute('aria-expanded', String(value.expanded));
       group.title.setAttribute('aria-current', String(active));
       group.title.setAttribute('aria-busy', String(Boolean(value.opening)));

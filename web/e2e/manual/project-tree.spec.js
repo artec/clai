@@ -29,9 +29,9 @@ test('review the combined CLAT navigation icon, gear and grouped project convers
   await page.evaluate(() => document.querySelector('[data-manual-review="reasoning"]')?.remove());
   await page.locator('[data-project-owner="default"] [data-action="more-project-sessions"]').click();
   await shot('project-show-more');
-  await page.locator(`[data-project-owner="${route}"] [data-action="toggle-project"]`).click();
+  await page.locator(`[data-project-owner="${route}"] [data-action="open-project"]`).click();
   await shot('project-collapsed');
-  await page.locator(`[data-project-owner="${route}"] [data-action="toggle-project"]`).click();
+  await page.locator(`[data-project-owner="${route}"] [data-action="open-project"]`).click();
   await page.click('#nav-help'); await shot('navigation-help-dark');
   await page.locator('#global-nav').screenshot({ path: info.outputPath('navigation-icons-dark.png'), animations: 'disabled' });
   await page.click('#nav-workbench');

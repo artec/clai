@@ -1475,6 +1475,7 @@ fn run_applies_image_projection_before_model_io_and_fails_closed_for_latest_turn
     let options = ModelOptions {
         image_projection: Some(crate::model::ImageProjectionBudget {
             max_context_tokens: None,
+            output_reserve: None,
             max_request_images: 1,
             max_request_image_bytes: u64::MAX,
         }),
@@ -1696,6 +1697,7 @@ fn offloaded_history_images_do_not_trip_the_modality_preflight() {
     let options = ModelOptions {
         image_projection: Some(crate::model::ImageProjectionBudget {
             max_context_tokens: None,
+            output_reserve: None,
             max_request_images: 0,
             max_request_image_bytes: u64::MAX,
         }),
@@ -2847,4 +2849,73 @@ fn ledger_accumulation_never_wraps_or_panics_on_hostile_counts() {
     );
     ledger.reserve(u64::MAX);
     assert_eq!(ledger.used(), u64::MAX, "the used view saturates too");
+}
+
+/// 判别 P1-1：`Run::fit_request_output` 必须通过 `RequestContextManager::measure_input`
+/// 消费校准后/含回传思考链的输入估算，不能退回未校准估算导致 `max_tokens` 超窗 400。
+#[test]
+fn fit_request_output_uses_context_manager_measured_input() {
+    struct CalibratedManager {
+        measured: u64,
+    }
+    impl crate::run::RequestContextManager for CalibratedManager {
+        fn measure_input(
+            &self,
+            _instructions: Option<&str>,
+            _items: &[ModelItem],
+            _definitions: &[crate::tool::ToolDefinition],
+            _options: &ModelOptions,
+        ) -> u64 {
+            self.measured
+        }
+        fn maintain(
+            &mut self,
+            _items: &mut Vec<ModelItem>,
+            _usage: &mut Usage,
+            _instructions: Option<&str>,
+            _definitions: &[crate::tool::ToolDefinition],
+            _options: &ModelOptions,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    struct CaptureOutputLimit {
+        seen_limit: Option<u32>,
+    }
+    impl Model for CaptureOutputLimit {
+        fn provider(&self) -> &str {
+            "test"
+        }
+        fn model_id(&self) -> &str {
+            "test"
+        }
+        fn stream(
+            &mut self,
+            request: ModelRequest<'_>,
+            _events: &mut dyn ModelEventSink,
+        ) -> Result<ModelResponse, ModelError> {
+            self.seen_limit = request.options.output_limit;
+            Ok(crate::test_support::response("ok", FinishReason::Completed))
+        }
+    }
+
+    let project = Project::new(".");
+    let tools = ToolRegistry::new();
+    let mut model = CaptureOutputLimit { seen_limit: None };
+    let mut events = Vec::new();
+    let options = ModelOptions {
+        output_limit: Some(64_000),
+        ..ModelOptions::default()
+    };
+    Run::new(&mut model, &tools, &AllowAll, &project)
+        .with_model_options(options)
+        .with_context_window(Some(100_000))
+        .with_context_manager(Some(Box::new(CalibratedManager { measured: 90_000 })))
+        .execute("hi", &mut events)
+        .expect("run succeeds");
+    assert_eq!(
+        model.seen_limit,
+        Some(10_000),
+        "输出上限应按校准输入 90,000 拟合为剩余 10,000，而非忽略校准发出 64,000"
+    );
 }

@@ -1,8 +1,10 @@
 //! Scope-aware project instruction discovery. Request boundaries read current files.
 
 use crate::Project;
-use crate::plugins::services::{DynamicInstructions, InstructionSnapshot, InstructionSourceInfo};
-use crate::providers::MAX_PROVIDER_REQUEST_BODY_BYTES;
+use crate::plugins::services::{
+    DynamicInstructions, InstructionSnapshot, InstructionSourceInfo, MAX_PLUGIN_CONTEXT_BYTES,
+    MAX_PROJECT_INSTRUCTIONS_BYTES, MAX_WITNESS_BYTES,
+};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -34,17 +36,22 @@ pub(crate) struct ProjectInstructionService {
 
 impl ProjectInstructionService {
     pub(crate) fn open(project: Project) -> Result<Self, String> {
+        let service = Self::open_lazy(project);
+        service.snapshot()?;
+        Ok(service)
+    }
+
+    /// 构造惰性项目指令服务，不在打开时立即扫描磁盘（避免未启用或后台会话被损坏指令锁死）。
+    pub(crate) fn open_lazy(project: Project) -> Self {
         #[cfg(test)]
         crate::test_support::execution_observation::record("instructions.create");
-        let service = Self {
+        Self {
             project,
             state: Mutex::new(InstructionState {
                 target_scopes: BTreeSet::from([PathBuf::new()]),
                 error: None,
             }),
-        };
-        service.snapshot()?;
-        Ok(service)
+        }
     }
 
     pub(crate) fn observe_tool_result(&self, tool: &str, output: &Value) {
@@ -135,14 +142,31 @@ impl ProjectInstructionService {
     ) -> Result<Option<InstructionSnapshot>, String> {
         let directories = ancestor_directories(target_scopes)?;
         let mut selected = Vec::new();
-        let mut remaining = MAX_PROVIDER_REQUEST_BODY_BYTES;
+        let mut remaining = MAX_PROJECT_INSTRUCTIONS_BYTES;
         for directory in &directories {
             if let Some(source) = self.read_scope(directory, remaining)? {
                 remaining -= source.text.len();
                 selected.push(source);
             }
         }
-        Ok(render_snapshot(&selected))
+        let snapshot = render_snapshot(&selected);
+        if let Some(ref rendered) = snapshot {
+            // 同步校验 JSON 转义后的体积与插件上下文留白，防止突破 V4 request/header 见证上限。
+            let escaped_len = serde_json::to_string(&rendered.text)
+                .map_err(|error| format!("project instructions: encode failed: {error}"))?
+                .len();
+            const ENVELOPE_RESERVE: usize = 16 * 1024;
+            if escaped_len
+                .saturating_add(MAX_PLUGIN_CONTEXT_BYTES)
+                .saturating_add(ENVELOPE_RESERVE)
+                > MAX_WITNESS_BYTES
+            {
+                return Err(
+                    "project instructions exceed the runtime context witness budget".into(),
+                );
+            }
+        }
+        Ok(snapshot)
     }
 
     fn read_scope(
@@ -168,7 +192,7 @@ impl ProjectInstructionService {
             };
             if bytes.len() > remaining {
                 return Err(format!(
-                    "project instructions including `{}` exceed the provider request body limit",
+                    "project instructions including `{}` exceed the runtime context witness budget",
                     display_relative(&relative)
                 ));
             }
@@ -463,6 +487,29 @@ mod tests {
                     .contains("symbolic link")
             );
         }
+        crate::test_support::cleanup_tree(&root);
+    }
+
+    /// 判别 P1-9：超过 1 MiB 原始预算的 AGENTS.md 必须在 snapshot 阶段前置拦截，
+    /// 不得放行到 V4 `request/header` admission（2 MiB 见证上限）才崩溃。
+    #[test]
+    fn oversized_project_instructions_fail_before_witness_admission() {
+        let (root, project) = fixture("witness-cap");
+        std::fs::write(
+            root.join("AGENTS.md"),
+            "a".repeat(MAX_PROJECT_INSTRUCTIONS_BYTES + 1),
+        )
+        .unwrap();
+        let error = ProjectInstructionService::open(project.clone())
+            .err()
+            .expect("超过 1 MiB 上限必须在 snapshot 阶段报错");
+        assert!(error.contains("witness budget"), "{error}");
+        let lazy = ProjectInstructionService::open_lazy(project);
+        assert!(
+            lazy.snapshot()
+                .expect_err("惰性打开后调用 snapshot 仍应拦截超限指令")
+                .contains("witness budget")
+        );
         crate::test_support::cleanup_tree(&root);
     }
 }

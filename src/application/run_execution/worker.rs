@@ -263,15 +263,12 @@ impl RunWorker {
             NewSessionEvent::new("user/message", next.message).append(Vec::new()),
         ];
         self.round_started = next.started_at;
-        self.input
-            .journal
-            .append_atomic(&batch)
-            .and_then(|_| self.input.journal.flush())
-            .map_err(|error| {
-                self.continuation_failure(format!(
-                    "goal continuation durable prelude failed: {error}"
-                ))
-            })?;
+        let range = self.input.journal.append_atomic(&batch).map_err(|error| {
+            self.continuation_failure(format!("goal continuation durable prelude failed: {error}"))
+        })?;
+        self.input.journal.flush().map_err(|error| {
+            self.continuation_failure(format!("goal continuation durable prelude failed: {error}"))
+        })?;
         let _ = self.deps.sessions.sync_active();
         self.input.history = self
             .deps
@@ -285,6 +282,11 @@ impl RunWorker {
             .into_iter()
             .map(|(_, item)| item)
             .collect();
+        // 同步推进保护底线至新续轮的 user/message，使前序已完成轮次可被清组、卸载旧图与整吞压缩。
+        self.input.replay_before_seq = range.end_inclusive;
+        // 新一轮 Goal 续跑重置自动摘要连续失败计数，避免上一轮短暂故障永久熔断后续轮次压缩。
+        self.automatic_summary_failures
+            .store(0, std::sync::atomic::Ordering::Relaxed);
         self.input.turn = next_turn;
         self.input.display_message = display_message;
         self.input.client_message_id = None;

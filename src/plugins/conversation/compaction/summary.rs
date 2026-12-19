@@ -32,6 +32,8 @@ pub(super) struct Policy {
     output: u32,
     window: Option<u32>,
     guidance: Arc<str>,
+    /// 摘要实际发送用的模型配置（与 SummaryJob 构造完全同源），用于准确核算回传思考链开销。
+    config: ModelConfig,
 }
 impl Policy {
     #[cfg(test)]
@@ -42,6 +44,10 @@ impl Policy {
         // Generation includes reasoning; the visible summary keeps its separate bound.
         // INV-CP4：生成额度是常量（不随窗口放大）；小窗口安全夹逼保持
         // ——额度被压到"窗口 − 指令 − 余量 − 最小输入 256"以内。
+        let mut summary_config = crate::model::internal_text_config(config);
+        if let Some(body) = summary_config.extra_body.as_object_mut() {
+            body.remove("tool_choice");
+        }
         let directive = estimate_tokens_str(&instructions_for(&guidance, SUMMARY_TARGET_TOKENS));
         let output_ceiling = |window: u32| {
             (window as usize)
@@ -73,6 +79,7 @@ impl Policy {
             output,
             window: config.max_context_tokens,
             guidance,
+            config: summary_config,
         })
     }
     /// 判别测试探针（CP-C3）：生成额度 / 接受上限 / 指令文本。
@@ -93,7 +100,13 @@ impl Policy {
     }
     fn recovery_output(&self, text: &str) -> u32 {
         let items = [ModelItem::user_text(text)];
-        let input = crate::model::estimate_request_tokens(Some(&self.instructions()), &items, &[]);
+        let input = crate::model::estimate_request_tokens_for_config(
+            &self.config,
+            Some(&self.instructions()),
+            &items,
+            &[],
+            None,
+        );
         let headroom = self
             .window
             .map(|window| {
@@ -360,15 +373,32 @@ impl SummaryRun<'_> {
         tools: &[crate::tool::ToolDefinition],
         output: u32,
     ) -> bool {
+        if output == 0 {
+            return false;
+        }
+        // 多模态直发路径同样必须受单请求图片数量与总字节硬顶约束，超限时回落分批。
+        let (images, bytes, _) = crate::model::image_projection_totals(items);
+        if images > crate::model::ImageProjectionBudget::MAX_REQUEST_IMAGES as u64
+            || bytes > crate::model::ImageProjectionBudget::MAX_REQUEST_IMAGE_BYTES
+        {
+            return false;
+        }
+        let estimated = crate::model::estimate_request_tokens_for_config(
+            &self.policy.config,
+            system,
+            items,
+            tools,
+            None,
+        );
         match self.policy.window {
             Some(window) => {
-                crate::model::estimate_request_tokens(system, items, tools)
+                estimated
                     .saturating_add(u64::from(output))
                     .saturating_add(MARGIN_TOKENS as u64)
                     <= u64::from(window)
             }
             None => {
-                crate::model::estimate_request_tokens(system, items, tools)
+                estimated
                     <= (FALLBACK_INPUT_TOKENS + estimate_tokens_str(&self.directive()) + 32) as u64
             }
         }
@@ -383,8 +413,14 @@ impl SummaryRun<'_> {
         self.policy.window.map_or(output, |window| {
             u64::from(window)
                 .saturating_sub(
-                    crate::model::estimate_request_tokens(system, items, tools)
-                        .saturating_add(MARGIN_TOKENS as u64),
+                    crate::model::estimate_request_tokens_for_config(
+                        &self.policy.config,
+                        system,
+                        items,
+                        tools,
+                        None,
+                    )
+                    .saturating_add(MARGIN_TOKENS as u64),
                 )
                 .min(u64::from(output)) as u32
         })

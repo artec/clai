@@ -35,6 +35,9 @@ pub(super) struct RunContextSnapshot {
     subagents_enabled: bool,
     pub(super) instructions: InstructionLayers,
     pub(super) before_goal: String,
+    pub(super) task_tail: Option<String>,
+    pub(super) goal_tail: Option<String>,
+    pub(super) todo_guidance_omitted: bool,
     pub(super) project_instructions: bool,
     pub(super) runtime_context: RuntimeContext,
     prompt_contributors: Vec<crate::plugins::services::PromptWitness>,
@@ -270,15 +273,19 @@ impl ContextSources {
         let capabilities = tools.capability_view(Some(&tool_access));
         let tool_definitions: Arc<[crate::tool::ToolDefinition]> =
             capabilities.definitions().into();
+        let todo_guidance_omitted = !capabilities
+            .definitions()
+            .iter()
+            .any(|definition| definition.name == "todo_write");
+        let system_base = strip_todo_guidance(prompts.system, todo_guidance_omitted);
         let guidance = super::workflow::guidance::instructions(&capabilities);
         let (instructions, before_goal) = InstructionLayers::assemble(
-            prompts.system,
+            system_base,
             &guidance,
             [
                 plan_instructions.as_deref(),
                 skills.instructions(),
                 invoked_instructions.as_deref(),
-                task.as_deref(),
                 Some(&goal.instructions),
             ],
         );
@@ -290,6 +297,9 @@ impl ContextSources {
             subagents_enabled,
             instructions,
             before_goal,
+            task_tail: task.filter(|t| !t.trim().is_empty()),
+            goal_tail: (!goal.dynamic_tail.trim().is_empty()).then_some(goal.dynamic_tail),
+            todo_guidance_omitted,
             runtime_context: RuntimeContext {
                 permission,
                 memory: memory.instructions,
@@ -337,14 +347,14 @@ impl InstructionLayers {
     fn assemble(
         registry_base: String,
         guidance: &str,
-        [plan, skills, invoked, task, goal]: [Option<&str>; 5],
+        [plan, skills, invoked, goal]: [Option<&str>; 4],
     ) -> (Self, String) {
         use crate::plan_mode::compose_workflow_instructions as append;
         let base = append(registry_base, Some(guidance));
         let with_plan = append(base.clone(), plan);
         let with_skills = append(with_plan.clone(), skills);
         let with_invoked = append(with_skills.clone(), invoked);
-        let before_goal = append(with_invoked.clone(), task);
+        let before_goal = with_invoked.clone();
         let with_goal = append(before_goal.clone(), goal);
         (
             Self {
@@ -374,6 +384,17 @@ pub(super) fn serving_model(config: &ModelConfig) -> ServingModel {
     )
 }
 
+/// 当 `todo_write` 未授权（如 Plan Mode）时剔除对应工作流指引，避免模型调用已禁用工具。
+pub(super) fn strip_todo_guidance(system: String, omitted: bool) -> String {
+    if !omitted {
+        return system;
+    }
+    system
+        .replace(crate::plugins::TODO_WORKFLOW_GUIDANCE, "")
+        .trim()
+        .to_owned()
+}
+
 fn set_system(header: &mut Value, system: &str) {
     if system.is_empty() {
         header
@@ -389,8 +410,37 @@ pub(super) struct RoundContext {
     pub(super) header: crate::session::recorder::RequestHeaderData,
     pub(super) reason: Option<&'static str>,
     pub(super) error: Option<String>,
+    /// 本轮易变 Goal 状态尾部（随每轮刷新，但不污染顶层 system 前缀缓存）。
+    pub(super) goal_tail: Option<String>,
 }
 impl RunContextSnapshot {
+    pub(super) fn is_plan_mode_active(&self) -> bool {
+        self.plan_header
+            .as_ref()
+            .and_then(|header| header.get("active"))
+            .and_then(Value::as_bool)
+            == Some(true)
+    }
+
+    /// 合并易变尾部上下文（进程暂存提示、Task 动态恢复态与 Goal 实时计数/进展），
+    /// 供 `context.rs`、`prompts/view.rs`、`preparation.rs` 与 `round.rs` 单源复用。
+    pub(super) fn ephemeral_tail(
+        &self,
+        scratch: Option<String>,
+        goal_override: Option<&str>,
+    ) -> Option<String> {
+        let mut parts = Vec::new();
+        if let Some(s) = scratch.as_deref().filter(|t| !t.trim().is_empty()) {
+            parts.push(s.to_owned());
+        }
+        let goal = goal_override.or(self.goal_tail.as_deref());
+        for extra in [self.task_tail.as_deref(), goal].into_iter().flatten() {
+            if !extra.trim().is_empty() {
+                parts.push(extra.to_owned());
+            }
+        }
+        (!parts.is_empty()).then(|| parts.join("\n\n"))
+    }
     pub(super) fn round_context(
         &self,
         durable: &crate::session::recorder::RequestHeaderData,
@@ -402,6 +452,7 @@ impl RunContextSnapshot {
             header: durable.clone(),
             reason: first.then_some(reason).flatten(),
             error: None,
+            goal_tail: None,
         };
         if let Some(goal) = goal {
             round.error = match goal {
@@ -435,6 +486,7 @@ impl RunContextSnapshot {
             self.before_goal.clone(),
             Some(&goal.instructions),
         );
+        round.goal_tail = (!goal.dynamic_tail.trim().is_empty()).then_some(goal.dynamic_tail);
         set_system(&mut round.header.header, &round.header.base_system);
         if !first
             && crate::session::recorder::persisted_request_header(&round.header.header)

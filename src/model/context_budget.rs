@@ -61,6 +61,10 @@ impl ContextBudget {
     }
 }
 
+/// 适配后的最小输出上限：OpenAI Responses 协议要求 `max_output_tokens >= 16`，
+/// 满窗时单调收口到该下限，避免发出 `< 16` 触发 400 或在 `room == 0` 时突跳回全额上限。
+const MIN_FITTED_OUTPUT_LIMIT: u32 = 16;
+
 /// Keep `max_tokens` inside the unused window. Compaction holds back CLAT's
 /// own reply reserve; while more room remains, the request may still ask for
 /// the configured ceiling.
@@ -69,10 +73,12 @@ pub(crate) fn fit_output_limit(limit: Option<u32>, window: Option<u32>, input: u
         return limit;
     };
     let room = u64::from(window).saturating_sub(input);
-    if room == 0 {
-        return Some(limit);
-    }
-    Some(limit.min(u32::try_from(room).unwrap_or(u32::MAX)))
+    let floor = limit.min(MIN_FITTED_OUTPUT_LIMIT);
+    Some(
+        limit
+            .min(u32::try_from(room).unwrap_or(u32::MAX))
+            .max(floor),
+    )
 }
 
 impl ContextBudget {
@@ -199,6 +205,25 @@ mod tests {
             Some(8 * 1024)
         );
         assert_eq!(fit_output_limit(Some(4096), None, 900_000), Some(4096));
+    }
+
+    /// 判别 P1-1：临近满窗或满窗时不得发出 `< 16` 触发 Responses 400，也不得在 room==0 时突跳回全额上限。
+    #[test]
+    fn fit_output_limit_clamps_near_full_window_without_jumping_back_to_ceiling() {
+        assert_eq!(
+            fit_output_limit(Some(384 * 1024), Some(100_000), 99_995),
+            Some(MIN_FITTED_OUTPUT_LIMIT)
+        );
+        assert_eq!(
+            fit_output_limit(Some(384 * 1024), Some(100_000), 100_000),
+            Some(MIN_FITTED_OUTPUT_LIMIT)
+        );
+        assert_eq!(
+            fit_output_limit(Some(384 * 1024), Some(100_000), 120_000),
+            Some(MIN_FITTED_OUTPUT_LIMIT)
+        );
+        // 显式小上限不被放大超过 limit 本身。
+        assert_eq!(fit_output_limit(Some(8), Some(100_000), 99_999), Some(8));
     }
 
     /// All model windows, including non-powers-of-two, obey the same budget.

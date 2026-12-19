@@ -28,6 +28,7 @@ struct Anchor {
 struct Slot {
     hidden_at: Option<Instant>,
     anchor: Option<Anchor>,
+    place_gen: u64,
 }
 
 pub(crate) fn is_panel_click(
@@ -39,6 +40,15 @@ pub(crate) fn is_panel_click(
             button,
             tauri::tray::MouseButton::Left | tauri::tray::MouseButton::Right
         )
+}
+
+/// Build the hidden panel after the tray icon exists, so the first click only shows it.
+pub(crate) fn prepare(app: &tauri::AppHandle) {
+    if crate::app::smoke_mode() {
+        return;
+    }
+    let _ = ensure(app);
+    allowance::refresh(app);
 }
 
 pub(crate) fn toggle(app: &tauri::AppHandle, rect: &tauri::Rect) {
@@ -81,9 +91,7 @@ pub(crate) fn publish(app: &tauri::AppHandle) {
     let Some(window) = app.get_webview_window(LABEL) else {
         return;
     };
-    if window.is_visible().unwrap_or(false) {
-        let _ = window.emit("tray-panel-refresh", ());
-    }
+    let _ = window.emit("tray-panel-refresh", ());
 }
 
 pub(crate) fn place(
@@ -110,6 +118,7 @@ fn ensure(app: &tauri::AppHandle) -> Option<WebviewWindow> {
         app.manage(Mutex::new(Slot {
             hidden_at: None,
             anchor: None,
+            place_gen: 0,
         }));
     }
     let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("tray-panel.html".into()))
@@ -127,6 +136,7 @@ fn ensure(app: &tauri::AppHandle) -> Option<WebviewWindow> {
         .shadow(true)
         .build()
         .ok()?;
+    let _ = window.hide();
     let handle = window.clone();
     window.on_window_event(move |event| match event {
         tauri::WindowEvent::Focused(false) if handle.is_visible().unwrap_or(false) => {
@@ -145,6 +155,7 @@ fn show_at(app: &tauri::AppHandle, window: &WebviewWindow, rect: &tauri::Rect) {
     let pos = rect.position.to_physical::<f64>(1.0);
     let size = rect.size.to_physical::<f64>(1.0);
     let center = (pos.x + size.width / 2.0, pos.y + size.height / 2.0);
+    let _ = window.hide();
     if let Some((origin, work)) = work_area(app, window, center) {
         let icon = (
             pos.x / origin,
@@ -153,7 +164,7 @@ fn show_at(app: &tauri::AppHandle, window: &WebviewWindow, rect: &tauri::Rect) {
             size.height / origin,
         );
         remember(app, icon, work);
-        let (x, y) = place(icon, (WIDTH, HEIGHT), work);
+        let (x, y) = place(icon, (WIDTH, logical_height(window)), work);
         let _ = window.set_position(LogicalPosition::new(x, y));
     }
     let _ = window.show();
@@ -192,7 +203,23 @@ fn remember(app: &tauri::AppHandle, icon: (f64, f64, f64, f64), work: (f64, f64,
     let Some(slot) = app.try_state::<Mutex<Slot>>() else {
         return;
     };
-    slot.lock().expect("panel slot").anchor = Some(Anchor { icon, work });
+    let mut slot = slot.lock().expect("panel slot");
+    slot.anchor = Some(Anchor { icon, work });
+    slot.place_gen = slot.place_gen.wrapping_add(1);
+}
+
+fn fit_may_place(started: u64, current: u64, visible: bool) -> bool {
+    visible && started == current
+}
+
+fn logical_height(window: &WebviewWindow) -> f64 {
+    let scale = window.scale_factor().unwrap_or(1.0).max(0.1);
+    window
+        .inner_size()
+        .ok()
+        .map(|size| f64::from(size.height) / scale)
+        .filter(|height| height.is_finite() && *height > 0.0)
+        .unwrap_or(HEIGHT)
 }
 
 fn contains(monitor: &tauri::Monitor, point: (f64, f64)) -> bool {
@@ -433,30 +460,40 @@ pub struct Act {
 #[tauri::command]
 pub fn desktop_tray_panel_fit(window: WebviewWindow, height: f64) -> Result<(), UiMessage> {
     guard(&window)?;
-    if !window.is_visible().unwrap_or(false) || !height.is_finite() {
+    if !height.is_finite() {
         return Ok(());
     }
     let app = window.app_handle();
-    let anchor = app.try_state::<Mutex<Slot>>().and_then(|slot| {
-        slot.lock()
-            .expect("panel slot")
-            .anchor
-            .as_ref()
-            .map(|anchor| Anchor {
-                icon: anchor.icon,
-                work: anchor.work,
-            })
+    let placement = app.try_state::<Mutex<Slot>>().and_then(|slot| {
+        let slot = slot.lock().expect("panel slot");
+        slot.anchor.as_ref().map(|anchor| {
+            (
+                slot.place_gen,
+                Anchor {
+                    icon: anchor.icon,
+                    work: anchor.work,
+                },
+            )
+        })
     });
-    let limit = anchor
+    let limit = placement
         .as_ref()
-        .map(|anchor| (anchor.work.3 - MARGIN * 2.0).max(MIN_HEIGHT))
+        .map(|(_, anchor)| (anchor.work.3 - MARGIN * 2.0).max(MIN_HEIGHT))
         .unwrap_or(MAX_HEIGHT);
     let height = height.clamp(MIN_HEIGHT, limit);
     let _ = window.set_size(LogicalSize::new(WIDTH, height));
-    if let Some(anchor) = anchor {
-        let (x, y) = place(anchor.icon, (WIDTH, height), anchor.work);
-        let _ = window.set_position(LogicalPosition::new(x, y));
+    let Some((started, anchor)) = placement else {
+        return Ok(());
+    };
+    let current = app
+        .try_state::<Mutex<Slot>>()
+        .map(|slot| slot.lock().expect("panel slot").place_gen)
+        .unwrap_or(started);
+    if !fit_may_place(started, current, window.is_visible().unwrap_or(false)) {
+        return Ok(());
     }
+    let (x, y) = place(anchor.icon, (WIDTH, height), anchor.work);
+    let _ = window.set_position(LogicalPosition::new(x, y));
     Ok(())
 }
 
@@ -557,6 +594,16 @@ mod tests {
         assert!(above.1 < 860.0);
         let clamped = place((-40.0, 0.0, 24.0, 24.0), (320.0, 520.0), work);
         assert_eq!(clamped.0, MARGIN);
+    }
+
+    #[test]
+    fn a_fit_from_the_previous_icon_does_not_move_the_reopened_panel() {
+        assert!(!fit_may_place(1, 2, true));
+        assert!(fit_may_place(2, 2, true));
+        assert!(!fit_may_place(2, 2, false));
+        let work = (0.0, 0.0, 1440.0, 900.0);
+        let moved = place((980.0, 0.0, 24.0, 24.0), (288.0, 320.0), work);
+        assert_eq!(moved.0, 848.0);
     }
 
     #[test]

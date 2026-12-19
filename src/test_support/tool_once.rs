@@ -85,10 +85,19 @@ impl TestModelScript for GoalCandidateScript {
             return Ok(super::response("goal title", FinishReason::Completed));
         }
         let goal = request
-            .instructions
+            .options
+            .request_tail
+            .as_deref()
             .unwrap_or_default()
-            .split_once("CLAT active goal context (durable, not a new user command):\n")
-            .map(|(_, goal)| goal.lines().next().unwrap_or_default());
+            .split_once("CLAT active goal state (ephemeral, latest durable snapshot):\n")
+            .map(|(_, goal)| goal.lines().next().unwrap_or_default())
+            .or_else(|| {
+                request
+                    .instructions
+                    .unwrap_or_default()
+                    .split_once("CLAT active goal context (durable, not a new user command):\n")
+                    .map(|(_, goal)| goal.lines().next().unwrap_or_default())
+            });
         let revision = goal
             .filter(|goal| goal.contains("phase=active armed=true"))
             .and_then(|goal| {

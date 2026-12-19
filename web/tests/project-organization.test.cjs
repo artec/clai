@@ -29,7 +29,7 @@ test('directory merge clears cached background activity when a settled row omits
   assert.equal(merged.length, 0);
 });
 
-test('Project name opens the project and toggles the same branch as its folder', () => {
+test('Project name opens the project and toggles its branch independently of the folder', () => {
   let now = 1000;
   const element = () => {
     const clicks = [];
@@ -44,7 +44,7 @@ test('Project name opens the project and toggles the same branch as its folder',
   const context = { route: 'other' };
   const opened = [], row = { root: '/a', route_id: 'a' };
   const tree = scope.CLATProjectTree.create({
-    organization: { folderToggle: fn => fn, menuButton: element, bind() {} },
+    organization: { folderPin: element, menuButton: element, bind() {} },
     render() { renders.push(context.route); },
     async open(project) { opened.push(project); context.route = project.route_id; },
   });
@@ -60,15 +60,15 @@ test('Project name opens the project and toggles the same branch as its folder',
   title.click();
   assert.equal(branch.expanded, true);
   assert.deepEqual(renders, ['a']);
-  toggle();
-  assert.equal(branch.expanded, false);
+  toggle.click();
+  assert.equal(branch.expanded, true);
   assert.deepEqual(opened, [row, row]);
 });
 
 test('First activation keeps cached sessions until the project list arrives, including an empty result', () => {
   const scope = { document: {}, CLATI18n: { bind() {}, attribute() {} } };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../project-tree.js'), 'utf8'), scope);
-  const tree = scope.CLATProjectTree.create({});
+  const tree = scope.CLATProjectTree.create({ organization: { syncFolder() {} } });
   const row = { route_id: 'a', root: '/a' };
   const nav = { ready: false, sessionsLoaded: false, items: [], query: '' };
   tree.views.set('a', { view: { navigation: () => nav, summary: () => ({}) } });
@@ -98,7 +98,7 @@ test('First activation keeps cached sessions until the project list arrives, inc
 test('Project preview builds only visible rows and keeps activity and search reachable', () => {
   const scope = { document: {}, CLATI18n: { bind() {}, attribute() {} } };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../project-tree.js'), 'utf8'), scope);
-  const tree = scope.CLATProjectTree.create({});
+  const tree = scope.CLATProjectTree.create({ organization: { syncFolder() {} } });
   const row = { route_id: 'b', root: '/b', run_active: true, active_session_id: '99',
     background_activities: [{ session_id: '98', count: 1 }] };
   const branch = tree.state(row);
@@ -120,4 +120,25 @@ test('Project preview builds only visible rows and keeps activity and search rea
   render();
   assert.deepEqual(group.list.children, ['87']);
   assert.equal(group.more.hidden, true);
+});
+
+test('folder clicks toggle the current project pin through the existing directory update', async () => {
+  const calls = [];
+  const scope = { window: { addEventListener() {} },
+    document: { createElement: () => ({ dataset: {}, append() {}, setAttribute() {} }) },
+    CLATI18n: { attribute() {} } };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../project-organization.js'), 'utf8'), scope);
+  const row = { root: '/p', project_id: 'p', pinned: false };
+  const org = scope.CLATProjectOrganization.create({
+    icon() {}, async request(method, params) { calls.push([method, params]); },
+    async refresh() { org.accept([{ ...row, pinned: calls.at(-1)[1].edit.pinned }]); },
+  });
+  org.accept([row]);
+  const folder = org.folderPin(row, assert.fail);
+  await folder.onclick();
+  await folder.onclick();
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
+    ['workspace.update', { projectId: 'p', edit: { pinned: true } }],
+    ['workspace.update', { projectId: 'p', edit: { pinned: false } }],
+  ]);
 });
