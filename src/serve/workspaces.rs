@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 const MAX_MOUNTED_PROJECTS: usize = 16;
 mod directory;
@@ -619,33 +620,35 @@ impl WorkspaceHost {
     ) -> Result<Value, RpcError> {
         // workspace.open takes this same lock. It cannot mount the directory
         // between the activity check and the Git removal.
-        let mut projects = self.projects.lock().expect("host projects");
-        let canonical = path.canonicalize().ok();
-        let id = projects.routes.iter().find_map(|(id, shared)| {
-            let app = shared.app.lock().expect("application lock");
-            let root = app.project().root();
-            canonical
-                .as_deref()
-                .filter(|path| root.starts_with(path))
-                .map(|path| (id.clone(), root == path))
-        });
-        if let Some((id, exact)) = id {
-            validate()?;
-            if !exact || !self.reclaim_route(&mut projects, &id)? {
-                return Err(RpcError::busy("worktree project is mounted")
-                    .with_presentation(crate::i18n::UiMessage::new("worktree.mounted")));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut validate = Some(validate);
+        loop {
+            let mut projects = self.projects.lock().expect("host projects");
+            let Some((id, exact)) = mounted_worktree_route(&projects, path) else {
+                return remove();
+            };
+            if let Some(validate) = validate.take() {
+                validate()?;
             }
-            if projects.routes.values().any(|shared| {
-                let app = shared.app.lock().expect("application lock");
-                canonical
-                    .as_ref()
-                    .is_some_and(|path| app.project().root().starts_with(path))
-            }) {
-                return Err(RpcError::busy("a nested worktree project is mounted")
-                    .with_presentation(crate::i18n::UiMessage::new("worktree.mounted")));
+            if !exact {
+                return Err(worktree_mounted("worktree project is mounted"));
             }
+            if self.reclaim_route(&mut projects, &id)? {
+                if nested_worktree_route(&projects, path) {
+                    return Err(worktree_mounted("a nested worktree project is mounted"));
+                }
+                return remove();
+            }
+            let idle = projects
+                .routes
+                .get(&id)
+                .is_some_and(|shared| shared.is_idle_for_reclaim());
+            drop(projects);
+            if !idle || Instant::now() >= deadline {
+                return Err(worktree_mounted("worktree project is mounted"));
+            }
+            std::thread::sleep(Duration::from_millis(20));
         }
-        remove()
     }
 
     pub(crate) fn close(&self) -> Result<(), String> {
@@ -736,4 +739,30 @@ fn unique_virtual_project_id(
         }
         suffix += 1;
     }
+}
+
+fn worktree_mounted(message: &str) -> RpcError {
+    RpcError::busy(message).with_presentation(crate::i18n::UiMessage::new("worktree.mounted"))
+}
+
+fn mounted_worktree_route(projects: &Projects, path: &Path) -> Option<(String, bool)> {
+    let canonical = path.canonicalize().ok();
+    projects.routes.iter().find_map(|(id, shared)| {
+        let app = shared.app.lock().expect("application lock");
+        let root = app.project().root();
+        canonical
+            .as_deref()
+            .filter(|path| root.starts_with(path))
+            .map(|path| (id.clone(), root == path))
+    })
+}
+
+fn nested_worktree_route(projects: &Projects, path: &Path) -> bool {
+    let canonical = path.canonicalize().ok();
+    projects.routes.values().any(|shared| {
+        let app = shared.app.lock().expect("application lock");
+        canonical
+            .as_ref()
+            .is_some_and(|path| app.project().root().starts_with(path))
+    })
 }

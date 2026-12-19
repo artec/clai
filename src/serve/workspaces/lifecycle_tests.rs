@@ -927,6 +927,87 @@ fn worktree_host_restore_reopens_the_same_conversation() {
 }
 
 #[test]
+fn worktree_remove_waits_for_a_transient_route_holder() {
+    use super::super::protocol::dispatch;
+    use std::time::Duration;
+
+    let (host, storage, project) = fixture("worktree-remove-transient-holder");
+    let git = |args: &[&str]| {
+        let mut command = crate::project::git::command(&Project::new(&project)).unwrap();
+        command.args(args);
+        let output =
+            crate::process::capture_command(command, 64 * 1024, Duration::from_secs(5)).unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&["init", "--template=", "-q"]);
+    std::fs::write(project.join("file.txt"), "git fixture\n").unwrap();
+    git(&["add", "--", "file.txt"]);
+    git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@invalid",
+        "-c",
+        "commit.gpgSign=false",
+        "commit",
+        "-qm",
+        "fixture",
+    ]);
+
+    let source = host.route("default").unwrap();
+    let review = |id, intent: Value| {
+        let preview = dispatch("git.worktree.preview", &intent, &source).unwrap();
+        json!({"operationId":id,"intent":intent,"confirmation":preview["confirmation"]})
+    };
+    let add = review("create", json!({"action":"create","name":"feature"}));
+    let target = dispatch("git.worktree.apply", &add, &source).unwrap()["path"].clone();
+    let opened = host
+        .dispatch("workspace.open", &json!({"root":target,"trust":true}))
+        .unwrap();
+    let route_id = opened["id"].as_str().unwrap().to_owned();
+    let target_route = host.route(&route_id).unwrap();
+    drop(target_route);
+
+    let remove = review("remove", json!({"action":"remove","path":target}));
+    let transient = host.route(&route_id).unwrap();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let holder = std::thread::spawn(move || {
+        release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        drop(transient);
+    });
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let pending = {
+        let source = Arc::clone(&source);
+        std::thread::spawn(move || {
+            let result = dispatch("git.worktree.apply", &remove, &source);
+            let _ = done_tx.send(result);
+        })
+    };
+    if let Ok(result) = done_rx.recv_timeout(Duration::from_millis(800)) {
+        panic!(
+            "remove returned while a transient holder still retained the idle worktree: {result:?}"
+        );
+    }
+    release_tx.send(()).unwrap();
+    done_rx
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap()
+        .expect("remove must wait until a transient holder releases the idle worktree");
+    pending.join().unwrap();
+    holder.join().unwrap();
+
+    drop(source);
+    host.close().unwrap();
+    drop(host);
+    crate::test_support::cleanup_tree(&storage);
+    crate::test_support::cleanup_tree(&project);
+}
+
+#[test]
 fn completion_sound_is_suppressed_while_any_host_client_is_foreground() {
     let (host, storage, project) = fixture("completion-foreground");
     let route = host.route("default").unwrap();
