@@ -342,7 +342,11 @@ this repository, so every job that compiles Rust first runs
 `scripts/checkout-atlink.sh`. That script places the commit in `atlink.rev`
 at the sibling path. The local Linux box instead mounts the working tree
 already next to this repository. Bump `atlink.rev` when the protocol
-dependency changes.
+dependency changes: `scripts/atlink.sh status` reports pin drift, `adopt`
+re-pins the sibling HEAD and regenerates `Cargo.lock` together, and
+`realign` moves a locally advanced sibling back to the pin. Commit
+`atlink.rev` and `Cargo.lock` in the same change; a locally advanced
+sibling otherwise fails every `--locked` build.
 The same gate skips `attachment_live_hub`, `away_live_hub`, `memory_live_hub`,
 `publication_live_hub` and `publication_periods_hub` unless both `CLAT_TEST_HUB`
 and `CLAT_TEST_FINISH`
