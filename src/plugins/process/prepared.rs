@@ -214,11 +214,25 @@ pub(super) fn process_error(error: crate::process::ProcessError) -> ToolError {
     let recovery = match &error {
         ProcessError::WorkdirOutOfScope => Some(json!({"code":"workdir_out_of_scope"})),
         ProcessError::SessionUnavailable(_) => Some(json!({"code":"session_unavailable"})),
+        ProcessError::BackgroundRunScratch => Some(json!({"code":"background_run_scratch"})),
         ProcessError::Other(_) => None,
     };
     let result = ToolError::new(error.to_string());
     match recovery {
         Some(recovery) => result.with_recovery(recovery),
         None => result,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn background_run_scratch_rejection_carries_recovery_code() {
+        let error = process_error(crate::process::ProcessError::BackgroundRunScratch);
+        assert_eq!(error.recovery().unwrap()["code"], "background_run_scratch");
+        assert!(error.to_string().contains("CLAT_JOB_SCRATCH"));
+        assert!(error.to_string().contains("job_output"));
     }
 }

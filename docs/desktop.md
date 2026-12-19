@@ -178,7 +178,7 @@ Historical durations
 based on message timestamps are marked approximate; missing times remain unknown.
 
 The conversation map appears even for a single known round and remains available
-with the desktop sidebar open; it is hidden only in narrow reading areas. It has one mark per round. The mark appears when the question is admitted. While the round is still running, the hover preview uses the first reply; after the round finishes, the preview is the final answer. The question is on top, followed by the answer, using the session
+with the desktop sidebar open; it is hidden only in narrow reading areas. It has one mark per round. The mark appears when the question is admitted. While the round is still running, the hover preview uses the first reply; after the round finishes, the preview is the final answer. Assistant text from a step that also calls tools is commentary: it stays in the process fold and never becomes the final answer or its preview. The question is on top, followed by the answer, using the session
 list font size. The preview reserves one line for the question and three for the answer,
 and skips blank lines in the source. Steering does not add marks. Search and exact message
 navigation reveal hidden process content when needed. Completed compactions have
@@ -194,8 +194,8 @@ the divider or press Home while it has focus to restore and save the default wid
 
 The work area has two reusable columns. **Conversation** shows the session list
 and chat/composer. Project files, workspace changes, captured turn operations,
-current tasks and plans/goals replace both columns with their own list and
-details. Workspace changes, operation records, current tasks and the empty
+background jobs and plans/goals replace both columns with their own list and
+details. Workspace changes, operation records, background jobs and the empty
 goal view use the project-file view's centered icon and guidance layout;
 selecting a list item opens its normal details. The right work-area overview is temporarily hidden and restored when
 returning to the conversation. File viewing and editing/saving are described
@@ -385,7 +385,8 @@ detail; Search, Tasks, Resources, Extensions, Settings and Help own their conten
 pages. Returning to Conversations preserves its draft, reading position and
 panel preferences.
 Opening Settings → Projects shows the trusted project directory immediately and
-refreshes it, whether entered from the settings list or a conversation breadcrumb.
+refreshes it. The conversation breadcrumb project name returns to that project's
+conversation list and keeps the current draft.
 Conversation text fades out above the floating composer and stays hidden beneath
 the input area, including when window transparency is enabled.
 Live output follows the bottom of the conversation. Scrolling up pauses follow

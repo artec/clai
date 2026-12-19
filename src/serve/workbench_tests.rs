@@ -94,8 +94,6 @@ fn workbench_methods_advertise_actual_bounded_read_surfaces() {
         "workflow.details",
         "subagent.list",
         "subagent.cancel",
-        "tasks.list",
-        "tasks.logs",
     ] {
         assert!(
             info["methods"].as_array().unwrap().contains(&json!(method)),
@@ -145,11 +143,6 @@ fn workbench_methods_advertise_actual_bounded_read_surfaces() {
     );
     assert!(protocol::dispatch("files.preview", &json!({"path":".env"}), &shared).is_err());
     assert!(protocol::dispatch("files.preview", &json!({"path":"../outside"}), &shared).is_err());
-    assert_eq!(
-        protocol::dispatch("tasks.list", &json!({}), &shared).unwrap()["state"],
-        "unavailable"
-    );
-    assert!(protocol::dispatch("tasks.logs", &json!({"generation":1,"id":1}), &shared).is_err());
     assert!(
         protocol::dispatch(
             "turn.restore",

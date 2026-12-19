@@ -198,6 +198,29 @@ test('live round folds recovered tool error only when finishing with run_complet
   assert.equal(err2.classList.contains('round-process-hidden'), false, 'exposed when cancelled/failed');
 });
 
+test('commentary assistant text is not chosen as the round final answer', () => {
+  const { rounds, transcript } = loadRounds();
+  const u = makeNode('article', 'msg user');
+  u.dataset.seq = '1';
+  const commentary = makeNode('article', 'msg assistant commentary');
+  const body = makeNode('div', 'body');
+  body.textContent = 'checking files';
+  commentary.append(body);
+  const tool = makeNode('details', 'tool-card');
+  const end = makeNode('div', 'notice-line trace-event');
+  transcript.append(u, commentary, tool, end);
+
+  rounds.replay({ type: 'user_message', turn: 1, time_ms: 1000 }, u);
+  rounds.replay({ type: 'assistant_message', turn: 1 }, commentary);
+  rounds.replay({ type: 'tool_requested', turn: 1 }, tool);
+  rounds.replay({ type: 'turn_ended', turn: 1, time_ms: 2000, reason: 'completed' }, end);
+  rounds.refresh();
+
+  assert.equal(commentary.classList.contains('round-final-answer'), false, 'commentary never becomes the final answer');
+  assert.equal(commentary.classList.contains('round-process-hidden'), true, 'commentary folds into the process');
+  assert.equal(tool.classList.contains('round-process-hidden'), true);
+});
+
 test('the first reply fills an empty map preview and the final answer replaces it', () => {
   const { heldAssistantPreview } = loadRounds();
   const held = { turn: 2, text: 'first reply' };

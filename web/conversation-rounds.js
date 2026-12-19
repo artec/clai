@@ -88,7 +88,7 @@ function createConversationRounds(){
     value.header.disabled=!value.ended;
     value.header.dataset.running=String(!value.ended);
     if(first.dataset.turn)value.header.dataset.turn=first.dataset.turn;
-    const final=value.ended?nodes.findLast(n=>n.matches('.msg.assistant')&&n.querySelector('.body')?.textContent.trim()):null;
+    const final=value.ended?nodes.findLast(n=>n.matches('.msg.assistant')&&!n.classList.contains('commentary')&&n.querySelector('.body')?.textContent.trim()):null;
     for(const node of nodes){
       // 已正常完成（completed）的轮次将自愈失败的工具卡一并收进折叠过程；
       // 权限拒绝（.is-warning）、异常中断/失败轮次与整轮终态告警继续外露。

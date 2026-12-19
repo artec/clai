@@ -238,7 +238,6 @@ fn ordinary_process_execution_survives_without_all_execution_features() {
     rx.recv_timeout(crate::test_support::HANG).unwrap().unwrap();
     handle.join().unwrap();
     assert!(events.lock().unwrap().iter().any(|event|matches!(event,crate::RunEvent::ToolFinished{result} if result.tool_name=="exec_command"&&!result.is_error&&result.output.to_string().contains("phase3-process"))));
-    assert!(app.task_reader().unwrap().list().is_object());
     app.close().unwrap();
     crate::test_support::cleanup_tree(&root);
 }

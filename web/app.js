@@ -1253,6 +1253,7 @@ function handleReplay(event) {
       if (!(event.text || '').trim() && !event.reasoning) break;
       const bubble = addAssistantMessage();
       node = bubble.node;
+      if (event.phase === 'commentary') bubble.node.classList.add('commentary');
       if (event.reasoning) bubble.setReasoning(event.reasoning);
       bubble.appendBody(event.text || '');
       bubble.finishBody();
@@ -1322,7 +1323,7 @@ function handleLive(event) {
       conversationRounds.begin();
       void refreshWorkbench();
       void refreshSessions();
-      liveMessageBase=state.history.outline.at(-1)?.seq ?? -1; liveMessageNodes=[];
+      liveMessageBase=boundOutlineBase(state.history.outline); liveMessageNodes=[];
       resetOptimisticSteering();
       invalidateSuggestion(); clearRoundFollowups();
       state.runActive = true;
@@ -1378,9 +1379,11 @@ function handleLive(event) {
     case 'model_responded':
       outputSpeed?.onModelResponded();
       if (state.run && state.run.assistant) {
+        const commentary = Boolean(event.outcome && event.outcome.tool_calls > 0);
+        if (commentary) state.run.assistant.node.classList.add('commentary');
         state.run.assistant.finishReasoning();
         state.run.assistant.finishBody();
-        noteLiveMapReply(state.run.assistant.node);
+        if (!commentary) noteLiveMapReply(state.run.assistant.node);
         // ORDER-LIVE-1/O1：解除复用资格——下一个模型步的增量必须懒开新气
         // 泡（落在已完成的工具卡之后），不得回填到工具前的旧回复项。
         state.run.assistant = null;
@@ -1450,6 +1453,8 @@ function handleLive(event) {
     default:
       console.warn('[clat] unknown RunEvent type:', event.type);
   }
+  bindLiveMessageSeqs(state.history.outline);
+  syncActiveMapItem();
   scrollIfFollowing();
 }
 
@@ -3127,15 +3132,26 @@ function renderMessageMap() {
   decorateConversationBookmarks();
 }
 
+function boundOutlineBase(outline) {
+  let base = -1;
+  for (const item of outline) {
+    if (!Number.isSafeInteger(item?.seq)) continue;
+    if (dom.transcript.querySelector(`:scope > [data-seq="${item.seq}"]`)) base = Math.max(base, item.seq);
+  }
+  return base;
+}
 function bindLiveMessageSeqs(outline) {
   const pending=outline.filter(item=>item.seq>liveMessageBase && item.renderable);
-  // Pure tool steps have journal identities but no bubble. Never guess by role/tail.
-  if(pending.length!==liveMessageNodes.length || !pending.every((item,index)=>
-    liveMessageNodes[index].classList.contains(item.role==='user'?'user':'assistant')))return;
-  pending.forEach((item,index)=>{
-    liveMessageNodes[index].dataset.seq=String(item.seq);
-    liveMessageNodes[index].dataset.turn=String(item.turn);
-  });
+  // A live reply bubble can appear before its outline row. Bind the matching
+  // prefix and leave later bubbles unbound. Pure tool steps have journal
+  // identities but no bubble, so a role mismatch stops rather than guessing.
+  const count=Math.min(pending.length, liveMessageNodes.length);
+  for(let index=0; index<count; index+=1){
+    const item=pending[index], node=liveMessageNodes[index];
+    if(!node.classList.contains(item.role==='user'?'user':'assistant'))return;
+    node.dataset.seq=String(item.seq);
+    node.dataset.turn=String(item.turn);
+  }
 }
 
 async function jumpToMessage(seq) {

@@ -664,6 +664,7 @@ fn scratch_lifecycle_workdir_and_native_fence_share_one_authority() {
         .unwrap();
     let guidance = service.scratch_guidance().unwrap();
     assert!(guidance.contains(scratch.to_str().unwrap()));
+    assert!(guidance.contains("CLAT_JOB_SCRATCH"));
     assert!(guidance.contains("Apply this silently"));
     assert!(guidance.contains("progress updates or replies"));
     assert!(roots.paths().iter().any(|p| p == &scratch));
@@ -678,5 +679,34 @@ fn scratch_lifecycle_workdir_and_native_fence_share_one_authority() {
     let second = bind(&service);
     assert_ne!(service.sandbox.writable_roots().unwrap().scratch(), scratch);
     service.unbind_run(second).unwrap();
+    crate::test_support::cleanup_tree(&root);
+}
+
+#[test]
+fn background_commands_cannot_borrow_run_scratch_and_are_told_the_alternative() {
+    let (root, service) = fixture("background-scratch", ProcessLimits::default());
+    let generation = bind(&service);
+    let scratch = service
+        .sandbox
+        .writable_roots()
+        .unwrap()
+        .scratch()
+        .to_path_buf();
+    let request = ProcessStart {
+        command: format!("printf x > {}/log", scratch.display()),
+        workdir: None,
+        tty: false,
+        network: false,
+        sandbox: SandboxRequest::Auto,
+    };
+    let Err(error) = service.prepare_background(request, None, None) else {
+        panic!("background command borrowing the run scratch must be rejected");
+    };
+    assert_eq!(error, ProcessError::BackgroundRunScratch);
+    let message = error.to_string();
+    assert!(message.contains("CLAT_JOB_SCRATCH"), "{message}");
+    assert!(message.contains("job_output"), "{message}");
+    service.unbind_run(generation).unwrap();
+    service.close().unwrap();
     crate::test_support::cleanup_tree(&root);
 }

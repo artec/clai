@@ -1385,6 +1385,46 @@ test('conversation map previews a turn and loads an unloaded message before jump
   expect(historyRequests).toBe(1);
 });
 
+test('a new round stays current when its outline arrives after the first reply', async ({ page }) => {
+  await openWorkbench(page, hostInfo('success'));
+  await page.fill('#prompt', 'map anchor round');
+  await page.click('#send');
+  await expect(page.locator('.msg.assistant').last()).toBeVisible(LIVE);
+  await expect.poll(() => page.evaluate(() => state.runActive), LIVE).toBe(false);
+  const outline = await page.evaluate(() => state.history.outline.slice());
+  const next = await page.evaluate((entries) => {
+    const last = entries.at(-1);
+    const seq = last.seq + 10;
+    const turn = last.turn + 1;
+    handleLive({ type: 'run_started', prompt: 'map race round', client_message_id: 'map-race' });
+    handleLive({ type: 'model_stream', event: { type: 'text_delta', delta: 'token before outline' } });
+    onNotice({ kind: 'message_outline', payload: { entries: entries.concat([{
+      seq, turn, role: 'user', renderable: true, preview: 'map race round', time_ms: Date.now(),
+    }]) } });
+    return { seq: String(seq), turn: String(turn) };
+  }, outline);
+  const user = page.locator('.transcript > .msg.user').last();
+  await expect(user).toHaveAttribute('data-seq', next.seq);
+  await expect(user).toHaveAttribute('data-turn', next.turn);
+  await expect(page.locator('.message-map-item').last()).toHaveClass(/is-active/);
+  await expect(page.locator('.message-map-item').last()).toHaveAttribute('data-seq', next.seq);
+});
+
+test('reloading during a run marks the round that is still running', async ({ page }) => {
+  await openWorkbench(page, hostInfo('long-stream'));
+  await page.fill('#prompt', 'map reload round');
+  await page.click('#send');
+  await expect(page.locator('.msg.user').last()).toContainText('map reload round', LIVE);
+  await expect.poll(() => page.evaluate(() => state.runActive), LIVE).toBe(true);
+  await page.reload();
+  await expect(page.locator('#conn-status')).toHaveAttribute('data-state', 'live', LIVE);
+  await expect(page.locator('.msg.user').last()).toContainText('map reload round', LIVE);
+  const current = page.locator('.transcript > .msg.user').last();
+  await expect(current).toHaveAttribute('data-seq', /\d+/);
+  await expect(page.locator('.message-map-item').last()).toHaveClass(/is-active/);
+  await expect(page.locator('.message-map-item').last()).toHaveAttribute('data-seq', await current.getAttribute('data-seq'));
+});
+
 test('message Markdown is readable without turning model text into executable HTML', async ({ page }, testInfo) => {
   await openWorkbench(page, hostInfo('success'));
   await page.evaluate(() => {

@@ -588,9 +588,12 @@ frontend transcript. `application/rewind.rs` exposes the eligibility check and
 replacement admission to standalone TUI and the Host. The check binds the
 selected session and user-message sequence to a physical journal revision;
 the Application also rejects unsafe pending-input, workflow and file-review
-states. The session service admits the latest tool-free text turn when the
-user cancelled it or the model run failed. A completed turn, and any turn
-that called a tool, stays ineligible.
+states. The session service admits the latest text turn when the user cancelled it
+before any tool call, or when the run failed. In-turn compaction and its
+checkpoint do not block replacement. A failed turn can be replaced after tool
+calls; those calls leave the journal with the question, and their effects on
+files are not undone. A completed turn stays ineligible, as does a cancelled
+turn that already called a tool.
 
 For an attached client, `session.rewind.check` returns that revision together
 with the Host selection generation. `session.rewind.send` checks the generation
@@ -843,8 +846,11 @@ held during model I/O or subscriber callbacks. A failed durable write prevents
 another model request; no completed tool is replayed.
 
 `plugins/conversation/compaction/selection.rs` selects complete exchange spans,
-protecting genuine user nodes and the newest complete exchange. Selection has
-no aggregate token allowance. The private `summary::SummaryJob` owns the derived
+protecting genuine user nodes and the newest complete exchange. A finished turn
+that closed without a tool result does not freeze later history: selection may
+include that unpaired call, and the summary input pairs it before the model
+sees the span. A span that splits a call from a result that still exists later
+remains illegal. Selection has no aggregate token allowance. The private `summary::SummaryJob` owns the derived
 internal text profile, per-request capacity, chunk preparation, map/reduce,
 result validation and recovery for manual, startup and in-run compaction.
 Callers supply history and its protection semantics; they do not assemble
@@ -1406,9 +1412,7 @@ reader for bounded I/O; quoted input is a rechecked fixed editable snapshot.
 TUI and PWA share them without altering session selection or deleting journal
 content. `workflow.details` composes Plan Mode, versioned plan documents,
 TodoService and GoalViewDto facts; typed `workflow.action` and legacy Goal command
-actions fence the session and CAS the target state under the Application lock. `tasks.list` / `tasks.logs` expose the
-selected current ProcessService generation with bounded, non-consuming tails;
-they introduce no process lifecycle or cancellation authority. Browser requests
+actions fence the session and CAS the target state under the Application lock. Browser requests
 also fence late UI completions by project, selection and request generation.
 Online page notifications remain opt-in presentation of live control facts,
 deduplicated by host invocation ids rather than connection-local SSE sequence.
@@ -1481,6 +1485,10 @@ invalidate existing cursors; the `/update` ensure-current publication
 re-arms a new cache with the new generation. The full bounded message outline
 travels on `subscribed` and refreshes again at each durable `prompt.settled`
 boundary, so live navigation never guesses journal sequence numbers.
+Replay `assistant_message` events whose model step also called tools carry
+`phase: "commentary"`; clients keep that text inside the round's process fold
+and never choose it as the final answer. The phase is derived from
+`tool_calls`; the journal's `assistant/message` payload is unchanged.
 
 When a run is active, reconnect replays history strictly before its initial
 admitted user-message sequence, then the complete captured run-event prefix
@@ -2288,7 +2296,9 @@ button, not the retired header action group. Conversation Find lives at the
 project overlay root outside the clipped content canvas, aligns its right edge
 with the canvas gutter, and closes on view changes; action descriptors carry its expanded/control relationship.
 Conversation and its five workspace tools share a switching group; only a tool's
-last breadcrumb carries the close action. The old workspace tab row and tab ARIA
+last breadcrumb carries the close action. A project breadcrumb returns to that
+project's conversation list. Settings → Projects remains the project-directory
+entry. The old workspace tab row and tab ARIA
 references are removed. `workspace-tools.js` still owns the single chat DOM and
 subscriptions, suspending presentation while preserving drafts, buffers and scroll.
 Editor-menu close notifications use the project-local `window` event port, matching
@@ -2430,8 +2440,11 @@ and tools and validates the candidate's framed size. `append_atomic_durable_at`
 checks the revision under the coordinator transaction lane. Projection admission
 validates the replacement against the current surface before writing. No active
 request changes until durable commit succeeds. Idle, manual, active and targeted
-execution use these same constraints. A stale snapshot, cancellation, unbalanced
-tool exchange or non-shrinking checkpoint cannot authorize a replacement.
+execution use these same constraints. A stale snapshot, cancellation, a tool
+exchange split from a still-present result, or a non-shrinking checkpoint
+cannot authorize a replacement. Closing a step pairs every unfinished tool
+call first, so a user abort cannot leave a durable hole that later compaction
+cannot cross.
 
 The pruner and image-offload plugins own decisions only. Their event payload
 validators and projection hooks live in the Session catalog seat table. Image

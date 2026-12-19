@@ -168,8 +168,6 @@ pub(crate) const RPC_METHODS: &[&str] = &[
     "subagent.list",
     "subagent.cancel",
     "workflow.action",
-    "tasks.list",
-    "tasks.logs",
     "session.list",
     "session.info",
     "session.new",
@@ -1641,7 +1639,6 @@ fn dispatch_workbench_tools(
         }
         "session.organize" => dispatch_organization(shared, params),
         "workflow.details" => with_app(shared, |app| app.workflow_details()).map_err(app_error),
-        "tasks.list" | "tasks.logs" => dispatch_tasks(shared, method, params),
         _ => return None,
     })
 }
@@ -1706,29 +1703,6 @@ fn dispatch_web_settings(
         .and_then(|view| {
             serde_json::to_value(view).map_err(|e| RpcError::bad_request(e.to_string()))
         })
-}
-
-fn dispatch_tasks(
-    shared: &Arc<ServeShared>,
-    method: &str,
-    params: &Map<String, Value>,
-) -> Result<Value, RpcError> {
-    let reader = with_app(shared, |app| app.task_reader()).map_err(app_error)?;
-    match method {
-        "tasks.list" => Ok(reader.list()),
-        "tasks.logs" => {
-            let unsigned = |name: &str| {
-                params
-                    .get(name)
-                    .and_then(Value::as_u64)
-                    .ok_or_else(|| RpcError::bad_request("task id/generation required"))
-            };
-            reader
-                .logs(unsigned("generation")?, unsigned("id")?)
-                .map_err(RpcError::bad_request)
-        }
-        _ => Err(RpcError::bad_request("unknown task method")),
-    }
 }
 
 fn workbench_info(shared: &Arc<ServeShared>) -> Result<Value, RpcError> {

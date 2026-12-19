@@ -304,7 +304,7 @@ function createResourceLibrary(shell) {
   function crumbs(){
     const editor=tab==='files'?developmentEditor?.selected:null;
     const layout=editorHost.firstElementChild||page;
-    return [{label:()=>shellText('resources'),run:()=>{delete layout.dataset.detail;}},{label:()=>projectDisplayName(state.workbench?.project?.root,state.workbench?.project?.name),run:()=>openSettings('projects')},{label:()=>pageText(tab)},...(editor?[{label:()=>editor.path}]:seats.get(tab)?.title?[{label:()=>seats.get(tab).title}]:[])];
+    return [{label:()=>shellText('resources'),run:()=>{delete layout.dataset.detail;}},{label:()=>projectDisplayName(state.workbench?.project?.root,state.workbench?.project?.name),run:revealProjectConversations},{label:()=>pageText(tab)},...(editor?[{label:()=>editor.path}]:seats.get(tab)?.title?[{label:()=>seats.get(tab).title}]:[])];
   }
   function showMetadata(key){
     let seat=seats.get(key);

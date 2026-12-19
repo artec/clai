@@ -52,7 +52,7 @@ function setupSettingsSections() {
 }
 function settingsScope(category) {
   if (category === 'appearance' || category === 'terminal') return pageText('client_scope');
-  if (category === 'prompts') return CLATI18n.msg('prompts.scope');
+  if (category === 'prompts') return CLATI18n.msg('prompts.page_scope');
   if (category === 'projects' || category === 'git') return pageText('project_scope');
   if (category === 'desktop') return pageText('app_scope');
   return pageText('host_scope');

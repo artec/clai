@@ -38,7 +38,7 @@ impl<'a> CompactionPlan<'a> {
             || nodes
                 .get(range.end)
                 .is_some_and(|node| node.seq == selected.last().unwrap().seq)
-            || !balanced(selected)
+            || !compactable(selected, nodes)
         {
             return Err("compaction range splits a node or tool exchange".into());
         }
@@ -59,10 +59,7 @@ impl<'a> CompactionPlan<'a> {
         })
     }
     pub fn items(&self) -> Vec<ModelItem> {
-        self.nodes[self.range.clone()]
-            .iter()
-            .map(|node| node.item.clone())
-            .collect()
+        pair_dangling_calls(&self.nodes[self.range.clone()], self.nodes)
     }
     pub fn range(&self) -> Range<usize> {
         self.range.clone()
@@ -97,23 +94,75 @@ impl<'a> CompactionPlan<'a> {
     }
 }
 
+#[cfg(test)]
 pub(super) fn balanced(nodes: &[CompactionNode]) -> bool {
-    let mut pending = HashSet::new();
+    compactable(nodes, nodes) && dangling_call_ids(nodes).is_empty()
+}
+
+/// Calls whose result is absent from the whole history. A finished turn can
+/// leave such a hole; compaction may swallow it, but must not split a call
+/// from a result that still exists later.
+pub(super) fn dangling_call_ids(nodes: &[CompactionNode]) -> HashSet<&str> {
+    let mut calls = HashSet::new();
+    let mut results = HashSet::new();
     for node in nodes {
         match &node.item {
             ModelItem::ToolCall(call) => {
-                if !pending.insert(&call.id) {
+                calls.insert(call.id.as_str());
+            }
+            ModelItem::ToolResult(result) => {
+                results.insert(result.call_id.as_str());
+            }
+            _ => {}
+        }
+    }
+    calls.difference(&results).copied().collect()
+}
+
+pub(super) fn compactable(span: &[CompactionNode], all: &[CompactionNode]) -> bool {
+    let dangling = dangling_call_ids(all);
+    let mut pending = HashSet::new();
+    for node in span {
+        match &node.item {
+            ModelItem::ToolCall(call) => {
+                if !pending.insert(call.id.as_str()) {
                     return false;
                 }
             }
             ModelItem::ToolResult(result) => {
-                if !pending.remove(&result.call_id) {
+                if !pending.remove(result.call_id.as_str()) {
                     return false;
                 }
             }
-            ModelItem::User { .. } if !pending.is_empty() => return false,
+            ModelItem::User { .. } => {
+                pending.retain(|id| !dangling.contains(id));
+                if !pending.is_empty() {
+                    return false;
+                }
+            }
             _ => {}
         }
     }
-    pending.is_empty()
+    pending.iter().all(|id| dangling.contains(id))
+}
+
+fn pair_dangling_calls(selected: &[CompactionNode], all: &[CompactionNode]) -> Vec<ModelItem> {
+    let dangling = dangling_call_ids(all);
+    let mut items = Vec::new();
+    for node in selected {
+        items.push(node.item.clone());
+        if let ModelItem::ToolCall(call) = &node.item
+            && dangling.contains(call.id.as_str())
+        {
+            items.push(ModelItem::ToolResult(crate::tool::ToolResult {
+                blocks: Vec::new(),
+                image_parts: Vec::new(),
+                call_id: call.id.clone(),
+                tool_name: call.name.clone(),
+                output: serde_json::json!(crate::session::recovery::OUTCOME_UNKNOWN_TEXT),
+                is_error: true,
+            }));
+        }
+    }
+    items
 }

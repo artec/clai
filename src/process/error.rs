@@ -3,6 +3,7 @@
 pub(crate) enum ProcessError {
     WorkdirOutOfScope,
     SessionUnavailable(u64),
+    BackgroundRunScratch,
     Other(String),
 }
 
@@ -15,6 +16,11 @@ impl std::fmt::Display for ProcessError {
             Self::SessionUnavailable(id) => {
                 write!(f, "process session {id} is not available in this run")
             }
+            Self::BackgroundRunScratch => f.write_str(
+                "background commands cannot borrow the current run scratch (removed at run end); \
+                 write under CLAT_JOB_SCRATCH (the job's own scratch) or a project path, \
+                 or omit the redirect and read job_output",
+            ),
             Self::Other(message) => f.write_str(message),
         }
     }

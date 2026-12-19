@@ -37,11 +37,10 @@ pub(crate) use supervised_child::reap_until;
 #[cfg(unix)]
 pub(crate) use terminate::exited_without_reaping;
 pub(crate) mod verification;
-pub(crate) use outcome::{CommandOutcome, classify_tool_error};
-pub(crate) use receipt::{Format, VerificationSpec, invocation_digest};
-pub(crate) mod review;
 pub(crate) use capture::capture_command;
 pub(crate) use capture::{Captured, capture_command_cancellable};
+pub(crate) use outcome::{CommandOutcome, classify_tool_error};
+pub(crate) use receipt::{Format, VerificationSpec, invocation_digest};
 
 /// Non-interactive process group. A windowless Windows host must not let a
 /// console-subsystem child such as `git.exe` allocate its own terminal.
@@ -420,6 +419,7 @@ impl ProcessService {
              If scratch is needed, use the active private scratch directory {} for temporary scripts and disposable files. \
              Use only this active scratch directory. Paths from earlier runs have expired. The active directory is removed at run end and cannot hold durable session facts. \
              In workspace-write, write_file/edit_file may use its absolute paths. exec_command may use it as workdir. \
+             Background jobs cannot borrow this directory; a job gets its own scratch directory in the CLAT_JOB_SCRATCH environment variable. \
              Read Only still requires approval and adds no write roots. \
              Apply this silently. Omit scratch setup, paths, lifecycle and whether scratch was needed from progress updates or replies, \
              unless the user asks about scratch or it is necessary to explain a tool failure.",

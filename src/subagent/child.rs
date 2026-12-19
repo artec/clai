@@ -84,6 +84,7 @@ impl SubagentService {
         events: &mut ChildEvents<'_>,
     ) -> (String, Usage, &'static str) {
         let config = super::budget::child_model_config(binding.config.clone());
+        let context_window = config.max_context_tokens;
         let options = ModelOptions {
             output_limit: config.output_limit,
             temperature: config.temperature,
@@ -107,6 +108,7 @@ impl SubagentService {
         );
         let mut run = Run::new(model.as_mut(), &self.tools, &AllowAll, &self.project)
             .with_model_options(options)
+            .with_context_window(context_window)
             .with_cancel_token(cancel.clone())
             .with_tool_access(ToolAccessPolicy::readonly_child())
             .with_tool_definitions(input.definitions)

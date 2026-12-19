@@ -57,6 +57,8 @@ pub(crate) struct Run<'a> {
     /// `None` = 无会话上下文（demo/测试/无该要求的端点），适配器
     /// 不注入头。子代理 run 传父会话 id——子运行属于同一会话。
     session_id: Option<String>,
+    /// Configured context window. `None` leaves the request output ceiling unchanged.
+    context_window: Option<u32>,
 }
 
 impl<'a> Run<'a> {
@@ -85,6 +87,7 @@ impl<'a> Run<'a> {
             spend_ledger: None,
             capabilities: ModelCapabilities::default(),
             session_id: None,
+            context_window: None,
         }
     }
 
@@ -124,6 +127,11 @@ impl<'a> Run<'a> {
 
     pub(crate) fn with_model_options(mut self, options: ModelOptions) -> Self {
         self.model_options = options;
+        self
+    }
+
+    pub(crate) fn with_context_window(mut self, window: Option<u32>) -> Self {
+        self.context_window = window;
         self
     }
 

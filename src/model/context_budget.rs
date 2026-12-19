@@ -31,7 +31,7 @@ impl ContextBudget {
         let Some(window) = config.max_context_tokens.map(u64::from) else {
             return Ok(None);
         };
-        let output = u64::from(config.output_limit.unwrap_or(4096));
+        let output = u64::from(config.compaction_output_reserve());
         let messages = window.checked_sub(output).ok_or(format!(
             "invalid context capacity: output reserve ({output}) exceeds the model window ({window})"
         ))?;
@@ -59,7 +59,23 @@ impl ContextBudget {
             headroom,
         }))
     }
+}
 
+/// Keep `max_tokens` inside the unused window. Compaction holds back CLAT's
+/// own reply reserve; while more room remains, the request may still ask for
+/// the configured ceiling.
+pub(crate) fn fit_output_limit(limit: Option<u32>, window: Option<u32>, input: u64) -> Option<u32> {
+    let (Some(limit), Some(window)) = (limit, window) else {
+        return limit;
+    };
+    let room = u64::from(window).saturating_sub(input);
+    if room == 0 {
+        return Some(limit);
+    }
+    Some(limit.min(u32::try_from(room).unwrap_or(u32::MAX)))
+}
+
+impl ContextBudget {
     /// 测试专用：二分反解出使 `budget.threshold >= target_threshold` 的最小窗口值，
     /// 避免测试夹具硬编码 `* 5 / 4` 等旧比例系数。
     #[cfg(test)]
@@ -109,7 +125,7 @@ impl RequestMeasurement {
                 tools,
                 None,
             ),
-            output: u64::from(config.output_limit.unwrap_or(4096)),
+            output: u64::from(config.compaction_output_reserve()),
             calibrated: false,
         }
     }
@@ -141,15 +157,48 @@ mod tests {
     }
 
     #[test]
-    fn actual_grok_47_500k_preset_reserves_its_configured_output() {
+    fn actual_grok_47_500k_preset_reserves_clat_output() {
         let mut config = ModelConfig::default();
         crate::presets::preset_by_id("opencode-grok-4.7")
             .unwrap()
             .apply(&mut config);
         let budget = ContextBudget::resolve(&config).unwrap().unwrap();
         assert_eq!(config.max_context_tokens, Some(500_000));
-        assert_eq!(budget.output, 262_144);
-        assert_eq!(budget.capacity, 237_856);
+        assert_eq!(budget.output, 32 * 1024);
+        assert_eq!(budget.capacity, 500_000 - 32 * 1024);
+    }
+
+    /// Preset-managed compaction keeps CLAT's own reply reserve. The vendor
+    /// maximum stays the request ceiling, and a user-set Max Output still wins.
+    #[test]
+    fn preset_compaction_uses_clat_reserve_not_the_vendor_maximum() {
+        let mut config = ModelConfig::default();
+        crate::presets::preset_by_id("deepseek-v4.1-flash-1214")
+            .unwrap()
+            .apply(&mut config);
+        assert_eq!(config.output_limit, Some(384 * 1024));
+        let budget = ContextBudget::resolve(&config).unwrap().unwrap();
+        assert_eq!(budget.output, 32 * 1024);
+        assert_eq!(budget.threshold, 1_000_000 - 32 * 1024 - 32 * 1024);
+
+        config.overrides.output_limit = crate::Override::Set(384 * 1024);
+        config.output_limit = Some(384 * 1024);
+        let chosen = ContextBudget::resolve(&config).unwrap().unwrap();
+        assert_eq!(chosen.output, 384 * 1024);
+        assert_eq!(chosen.threshold, 574_016);
+    }
+
+    #[test]
+    fn request_output_limit_shrinks_to_the_unused_window() {
+        assert_eq!(
+            fit_output_limit(Some(384 * 1024), Some(1_000_000), 900_000),
+            Some(100_000)
+        );
+        assert_eq!(
+            fit_output_limit(Some(8 * 1024), Some(1_000_000), 100_000),
+            Some(8 * 1024)
+        );
+        assert_eq!(fit_output_limit(Some(4096), None, 900_000), Some(4096));
     }
 
     /// All model windows, including non-powers-of-two, obey the same budget.

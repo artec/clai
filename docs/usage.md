@@ -1401,7 +1401,11 @@ and transient run notices). For window `W` and output reserve `O`, message
 capacity is `B = W - O`, headroom is
 `H = min(32768, max(512, floor(B * 0.06)))`, the high-watermark trigger is
 `T = min(floor(W * 0.95), B - H)` (scaling naturally from ~82–88% on 128K–500K
-windows up to 94–95% on 1M-class windows), recent-text retention is capped at
+windows up to 94–95% on 1M-class windows). Built-in presets reserve CLAT's
+own 32K reply room for this trigger and for the context-ring color. The
+vendor maximum stays the request ceiling, and each request lowers `max_tokens`
+to the unused window. A Max Output you set yourself replaces the 32K reserve.
+Recent-text retention is capped at
 `K = min(16384, floor(B * 0.16))`, and once paid summarization fires the
 hysteresis drain target is `D = min(T, max(K, min(49152, floor(T * 0.40))))`
 so a single compaction wave drains deep instead of thrashing near the
@@ -1419,8 +1423,10 @@ item-by-item alignment against the live prefix), and only summarizes older
 complete exchanges inside the active turn when pressure still exceeds the drain
 target. The active turn's genuine user prompt, mid-run steering inputs, and the
 newest complete tool exchange stay verbatim, and a model response's
-tool-call/result pairs are never split. Earlier checkpoints can be summarized
-again. Summary input is split into bounded, lossless text chunks. On a small
+tool-call/result pairs are never split. A finished turn whose tool call has no
+result anywhere can still be swallowed with the later history; a span that
+keeps the call and leaves its later result outside stays illegal. Earlier
+checkpoints can be summarized again. Summary input is split into bounded, lossless text chunks. On a small
 window, CLAT lowers the summary output reserve if the effective instructions
 would leave too little room for source text. The checkpoint uses eight
 sections: Primary Request and Intent, Key Technical Concepts, Files and Code,
@@ -1453,8 +1459,9 @@ compaction resets the failure count. Requests that fit can continue. A new run
 or an explicit `/compact` can try summarizing again. A persistence failure stops execution without repeating tools
 already executed.
 
-`/compact` manually selects the largest safe balanced history span with zero
-recent-tail budget while no run is active. The span can exceed one summary
+`/compact` manually selects the largest safe history span with zero
+recent-tail budget while no run is active. The span stays balanced except for a
+closed-turn tool call whose result is absent from the whole history. The span can exceed one summary
 request's capacity. CLAT summarizes it in bounded requests when necessary,
 merges the parts, and publishes one checkpoint after the complete summary is
 ready. The final node group and protected system boundaries remain outside the
@@ -2972,6 +2979,9 @@ The conversation map contains one navigation mark per round rather than per
 model/tool step. A round is added when its question is admitted, before the
 round finishes. While it is still running, the hover preview uses the first
 reply; when the round finishes, that preview becomes the final answer.
+Assistant text emitted in a step that also calls tools is progress commentary:
+it stays inside the round's process fold and never becomes the round's final
+answer.
 Selecting a mark goes to that round's first message. Scrolled to the latest
 message, the map marks that round even when a short round leaves the previous
 one visible above it. Find and exact message navigation
@@ -3673,12 +3683,14 @@ attempts do not create a success disclosure, and reopening the conversation
 uses the same journal identity to avoid duplicates.
 
 The F6 workbench offers **Edit last prompt** for a final text-only turn that
-the user stopped, or that ended because the model run failed, when it passes
-the same side-effect and pending-input checks as Web. Edit the text, press Enter to review, then Enter again to replace and
-resend; Esc cancels. Shift+Enter inserts a newline. Other turns cannot be
-rewound, and an uncertain result reloads the conversation while preserving
-the edited text in the composer. Existing composer drafts are retained; a successful
-resend does not add the sent text to the draft.
+the user stopped before any tool call, or that ended because the model run
+failed, when it passes the same side-effect and pending-input checks as Web.
+A failed turn may already have called tools. Edit the text, press Enter to
+review, then Enter again to replace and resend; Esc cancels. Shift+Enter
+inserts a newline. Other turns cannot be rewound, and an uncertain result
+reloads the conversation while preserving the edited text in the composer.
+Existing composer drafts are retained; a successful resend does not add the
+sent text to the draft.
 
 ### Next-turn queue
 
@@ -3798,11 +3810,14 @@ the same conversation and starts the edited text through normal input
 admission. The original message and its response are removed from replay and
 model context. Earlier turns and project files are preserved.
 
-The Host permits a user-stopped ordinary text turn, and the same kind of turn
-when the model run failed, with no tool activity. Attachments, steering, context maintenance, workflow state or
+The Host permits a user-stopped ordinary text turn only before any tool call.
+A turn that ended because the model run failed can be replaced even after
+tool calls; those calls leave the journal with the question, and their
+effects on files stay. In-turn compaction does not block replacement.
+Attachments, steering, captured native file changes, workflow state or
 unrecognized records in the affected turn can make the action unavailable.
 An earlier completed goal is preserved and does not block editing a later
-stopped text turn.
+stopped or failed text turn.
 The Host rechecks the selection and journal revision at submission. A stale
 edit cannot replace newer history.
 
@@ -4276,7 +4291,9 @@ whole. History text is never scaled. Rapid navigation
 interrupts motion immediately, and the system Reduce Motion preference disables it. The top breadcrumb shows the actual view
 hierarchy; only these five tools have an × beside the last level. The × or parent
 conversation name returns to the existing conversation, preserving its draft and
-reading position. Closing a tool keeps editor buffers, Git commit drafts and tool
+reading position. The project name in that breadcrumb returns to the same
+project's conversation list, expands the list if it was collapsed, and keeps the
+current conversation and draft. Closing a tool keeps editor buffers, Git commit drafts and tool
 selection; it never stops execution. Back/Forward continues to navigate history.
 
 The top list control operates on the current view. Each page/tool remembers its
@@ -4620,9 +4637,9 @@ browsing, repository selection and page navigation perform no remote mutations.
 
 The workspace Changes entry opens the Git tool from either the tools menu or the
 right-side workspace shortcuts. Both entry points and the contextual tool menu use the
-same icons: a branch for Git, a history arrow for operation records, and a log
-page with a command prompt for current tasks. Current tasks opens the processes
-and output retained for the current run. The Current work checklist shows
+same icons: a branch for Git, a history arrow for operation records, and a jobs
+icon for background jobs. Background jobs opens the retained background jobs of
+this project and reads their output. The Current work checklist shows
 to-do progress.
 
 Git file-row actions take no space until the row is hovered or keyboard-focused;

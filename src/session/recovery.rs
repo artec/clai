@@ -11,8 +11,37 @@ use serde_json::{Value, json};
 pub(crate) const TOOL_NOT_STARTED: &str = "TOOL_NOT_STARTED";
 pub(crate) const TOOL_OUTCOME_UNKNOWN: &str = "TOOL_OUTCOME_UNKNOWN";
 
-const OUTCOME_UNKNOWN_TEXT: &str = "The tool call was interrupted after it was recorded, but no result was durably recorded. Its outcome is unknown. Decide whether to retry from the tool semantics: retry only if the operation is read-only or idempotent; if it may have side effects, first verify external state or ask the user. Do not retry blindly.";
-const NOT_STARTED_TEXT: &str = "The tool call was interrupted before the Harness recorded it as started. Retry it if it is still needed.";
+pub(crate) const OUTCOME_UNKNOWN_TEXT: &str = "The tool call was interrupted after it was recorded, but no result was durably recorded. Its outcome is unknown. Decide whether to retry from the tool semantics: retry only if the operation is read-only or idempotent; if it may have side effects, first verify external state or ask the user. Do not retry blindly.";
+pub(crate) const NOT_STARTED_TEXT: &str = "The tool call was interrupted before the Harness recorded it as started. Retry it if it is still needed.";
+
+/// Durable error result for a call that will not receive a real tool output.
+pub(crate) fn interrupted_tool_result(
+    turn: u64,
+    step: u64,
+    call_id: &str,
+    started: bool,
+) -> serde_json::Value {
+    let (name, code, text) = if started {
+        (
+            "ToolOutcomeUnknownError",
+            TOOL_OUTCOME_UNKNOWN,
+            OUTCOME_UNKNOWN_TEXT,
+        )
+    } else {
+        ("ToolNotStartedError", TOOL_NOT_STARTED, NOT_STARTED_TEXT)
+    };
+    let mut payload = crate::session::event::payloads::tool_result(
+        turn,
+        step,
+        call_id,
+        crate::session::event::payloads::tool_result_content(&serde_json::Value::String(
+            text.to_owned(),
+        )),
+        true,
+    );
+    payload["error"] = serde_json::json!({ "name": name, "code": code });
+    payload
+}
 
 #[derive(Clone)]
 struct PendingCall {

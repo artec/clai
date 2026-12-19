@@ -180,6 +180,7 @@ impl AgentRuntime for DefaultAgentRuntime {
         .with_context_manager(request.context_manager)
         .with_request_notice(request.request_notice)
         .with_model_options(options)
+        .with_context_window(request.config.max_context_tokens)
         .with_spend_ledger(request.spend_ledger.clone())
         .with_cancel_token(request.cancel)
         .with_steering(request.steering)

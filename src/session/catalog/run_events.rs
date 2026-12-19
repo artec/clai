@@ -288,6 +288,9 @@ record {
                     .append(Vec::new());
                     $this.append_quietly(event);
                     $this.flush_quietly();
+                    if let Ok(mut shared) = $this.shared.lock() {
+                        shared.mark_resulted(&call.id);
+                    }
                 }
             }
 wire { event_object(
@@ -330,6 +333,11 @@ record {
                     // `tool/call` and `tool/result` must synthesize an
                     // outcome-unknown result (recovery.rs).
                     $this.flush_quietly();
+                    if let Ok(mut shared) = $this.shared.lock() {
+                        shared.mark_journaled(call_id);
+                    }
+                } else if let Ok(mut shared) = $this.shared.lock() {
+                    shared.mark_journaled(call_id);
                 }
             }
 wire { event_object(
@@ -367,6 +375,9 @@ record {
                 )
                 .append(Vec::new());
                 $this.append_quietly(event);
+                if let Ok(mut shared) = $this.shared.lock() {
+                    shared.mark_resulted(&result.call_id);
+                }
             }
 wire { event_object(
             "tool_finished",

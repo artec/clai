@@ -311,7 +311,10 @@ the raw body becomes the single source of truth.
 catalog value; a user-entered value wins. CLAT estimates context before the
 next run, triggers from a headroom-driven threshold (`min(95% of window, W - O - H)`,
 typically ~82–88% on 128K–500K windows and up to 94–95% on 1M-class windows), and
-compacts toward the same target while preserving the original journal.
+compacts toward the same target while preserving the original journal. For a
+built-in preset, `O` is CLAT's own 32K reply reserve, and the context ring
+changes color from that same threshold. The vendor maximum remains the request
+ceiling. Setting Max Output yourself makes `O` that value.
 
 **Spend Budget** optionally limits total input+output tokens for one run.
 The default is **no cap**: CLAT no longer applies a silent local default

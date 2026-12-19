@@ -138,6 +138,7 @@ impl Run<'_> {
         )?;
         // Reject projected modality mismatches before reserving spend or contacting a provider.
         crate::model::modality_preflight(&items, &self.capabilities, self.model.model_id())?;
+        self.fit_request_output(&mut options, instructions.as_deref(), &items, &definitions);
         Ok(RequestInputs {
             instructions,
             snapshot,
@@ -145,6 +146,19 @@ impl Run<'_> {
             definitions,
             items,
         })
+    }
+
+    fn fit_request_output(
+        &self,
+        options: &mut crate::model::ModelOptions,
+        instructions: Option<&str>,
+        items: &[crate::model::ModelItem],
+        definitions: &[crate::tool::ToolDefinition],
+    ) {
+        let input = crate::model::estimate_request_tokens(instructions, items, definitions)
+            .saturating_add(options.request_overhead_tokens());
+        options.output_limit =
+            crate::model::fit_output_limit(options.output_limit, self.context_window, input);
     }
 
     pub(super) fn reserve_request(&self, request: &RequestInputs) -> Result<(), String> {

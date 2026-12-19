@@ -78,7 +78,6 @@ mod task_directory;
 mod task_recovery;
 #[cfg(test)]
 mod task_recovery_tests;
-mod tasks;
 mod workflow;
 pub use crate::plan_mode::documents::PlanDocument;
 pub(crate) use workflow::model_requests::{ModelRequestPort, RequestKind};
@@ -91,7 +90,6 @@ mod worktree;
 pub use changes::{WorkspaceChanges, WorkspaceDiff, WorkspaceReview};
 pub use discovery::{InteractionCatalog, InteractionCommand};
 pub use files::FileBrowser;
-pub use tasks::TaskReader;
 pub(crate) mod account_allowances;
 mod console_quota;
 #[cfg(test)]

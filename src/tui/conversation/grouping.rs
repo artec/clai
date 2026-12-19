@@ -345,7 +345,7 @@ fn fold_counts(
         return FoldCounts(counts);
     }
     let final_answer = (start + 1..end).rev().find(|&index| {
-        matches!(&items[index].0, ConversationItem::Assistant { text, .. } if !text.trim().is_empty())
+        matches!(&items[index].0, ConversationItem::Assistant { text, tool_calls, .. } if !text.trim().is_empty() && tool_calls.is_empty())
     });
     for (index, item) in items.iter().enumerate().take(end).skip(start + 1) {
         match &item.0 {

@@ -275,7 +275,7 @@ conversation, native tools and normal session management continue to work.
   or accepting the Task requires re-enabling it. Historical Task details remain
   readable in Plans & Goals. Disabling a plugin never completes or clears work.
 - Jobs absence creates no registry or recovery scan and contributes no background
-  Job tools. `exec_command`, `write_stdin` and `tasks.list`/`tasks.logs` belong to
+  Job tools. `exec_command` and `write_stdin` belong to
   ProcessService and remain available. Task evidence about Jobs reports
   `Unavailable`, without treating it as successful completion. On re-enable,
   unfinished Job records are marked interrupted/uncertain, never adopted by PID

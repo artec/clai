@@ -331,6 +331,34 @@ test('run now executes its authorized conversation without changing the regular 
  expect(result.deliveries.length).toBe(1);expect(result.deliveries[0].scope.session).toBe(session);expect(result.rule.spec.trigger).toEqual(before.spec.trigger);expect(result.rule.used.runs).toBe(1);
 });
 
+test('the conversation project breadcrumb returns to that project conversation list',async({page})=>{
+ await openWorkbench(page,hostInfo('workbench'));
+ const session=await createWorkbenchConversation(page,'Project breadcrumb target');
+ const item=page.locator(`[data-session-id="${session}"] .session-item`);
+ await expect(item).toBeVisible(LIVE);
+ await page.fill('#prompt','Draft kept after the project breadcrumb');
+ await page.click('#project-list-toggle');
+ await expect(page.locator('#project-list-toggle')).toHaveAttribute('aria-expanded','false');
+ await expect(item).toBeHidden();
+ const projectCrumb=page.locator('.application-location button.breadcrumb-name').nth(1);
+ await expect(projectCrumb).toBeVisible(LIVE);
+ await projectCrumb.click();
+ await expect(page.locator('#settings-dialog')).toBeHidden();
+ await expect(page.locator('[data-settings-panel="projects"]')).toBeHidden();
+ await expect(page.locator('#prompt')).toBeVisible(LIVE);
+ await expect(page.locator('#prompt')).toHaveValue('Draft kept after the project breadcrumb');
+ await expect(page.locator('#project-list-toggle')).toHaveAttribute('aria-expanded','true');
+ await expect(item).toBeVisible(LIVE);
+ expect(await page.evaluate(()=>state.sessionId)).toBe(session);
+ await page.click('#nav-resources');
+ await expect(page.locator('#resources-dialog')).toBeVisible(LIVE);
+ await page.locator('.application-location button.breadcrumb-name').nth(1).click();
+ await expect(page.locator('#settings-dialog')).toBeHidden();
+ await expect(page.locator('#prompt')).toBeVisible(LIVE);
+ await expect(page.locator('#prompt')).toHaveValue('Draft kept after the project breadcrumb');
+ await expect(item).toBeVisible(LIVE);
+});
+
 test('a permission draft cannot be applied to a conversation selected after the edit began',async({page})=>{
  await openWorkbench(page,hostInfo('workbench'));
  await createWorkbenchConversation(page,'Permission owner A');

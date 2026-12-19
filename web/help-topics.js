@@ -14,7 +14,7 @@ const HELP_TOPICS = [
   {"id":"files","group":"tools","icon":"folder","target":"file-browser","related":["git","resources","terminal"]},
   {"id":"git","group":"tools","icon":"branch","target":"workspace-review","related":["git_settings","files","operations"]},
   {"id":"operations","group":"tools","icon":"activity-log","target":"turn-review","related":["git","processes"]},
-  {"id":"processes","group":"tools","icon":"process-logs","target":"task-review","related":["tasks","operations","terminal"]},
+  {"id":"processes","group":"tools","icon":"jobs","target":"task-review","related":["tasks","operations","terminal"]},
   {"id":"permissions","group":"conversation","icon":"permission-write","target":"conversation","related":["workflow","files","terminal","computer-use"]},
   {"id":"workflow","group":"tools","icon":"plan","target":"workflow-details","related":["handoff","queue","permissions","tasks"]},
   {"id":"handoff","group":"tools","icon":"handoff","target":"settings:utility","related":["workflow","utility","models","authorizations"]},

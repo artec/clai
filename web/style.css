@@ -285,6 +285,7 @@ button:disabled { cursor: default; opacity: .45; }
 .app[data-message-layout="bubbles"] .msg.user .message-attachments { justify-content: flex-end; max-width: 90%; }
 .msg.user .body.image-only { display: none; }
 .msg.assistant .body { color: var(--text); }
+.msg.assistant.commentary .body { color: var(--text-soft); }
 .msg.assistant:has(.body:empty):has(.reasoning.hidden) { display: none; }
 .rich-text { font-size: var(--text-size-reading); font-weight: 300; line-height: var(--text-leading); }
 :is(.markdown-file-link, .markdown-web-link) { color:var(--signal); text-decoration:underline; text-decoration-thickness:1px; text-underline-offset:.18em; font:inherit; padding:0; border:0; background:transparent; cursor:pointer; max-width:100%; text-align:start; overflow-wrap:anywhere; }

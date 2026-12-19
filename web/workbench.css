@@ -101,6 +101,7 @@ html[data-native-frame="windows"] .application-toolbar { padding-right: 150px; }
 .session-nav > .section-row { flex: none; margin-bottom: 8px; }
 .conversation-page .session-nav { padding-inline: 0; }
 .conversation-page .session-nav > .section-row { margin: 0 8px; }
+.conversation-page .project-directory { padding-top: 0; }
 #session-panel { min-height: 0; flex: 1; overflow: auto; }
 #session-count { display: none; }
 .project-group { --project-row-inset: 4px; --project-icon-slot: 26px; --project-title-gap: 4px; --session-title-inset: calc(var(--project-row-inset) + var(--project-icon-slot) + var(--project-title-gap)); min-width: 0; }

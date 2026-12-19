@@ -102,3 +102,118 @@ fn phase8_checkpoint_shrink_includes_the_complete_frame() {
     assert!(plan.validate_summary("short").is_ok());
     assert!(plan.validate_summary(&"long ".repeat(3000)).is_err());
 }
+
+fn dangling_history() -> Vec<CompactionNode> {
+    vec![
+        CompactionNode {
+            checkpoint: false,
+            seq: 0,
+            item: ModelItem::user_text("first question"),
+        },
+        CompactionNode {
+            checkpoint: false,
+            seq: 1,
+            item: ModelItem::assistant_text("calling a tool"),
+        },
+        CompactionNode {
+            checkpoint: false,
+            seq: 1,
+            item: ModelItem::ToolCall(crate::tool::ToolCall {
+                id: "call-hole".into(),
+                name: "exec_command".into(),
+                arguments: serde_json::json!({"cmd": "sleep 30"}),
+            }),
+        },
+        CompactionNode {
+            checkpoint: false,
+            seq: 2,
+            item: ModelItem::user_text("later question ".repeat(40)),
+        },
+        CompactionNode {
+            checkpoint: false,
+            seq: 3,
+            item: ModelItem::assistant_text("later answer ".repeat(40)),
+        },
+        CompactionNode {
+            checkpoint: false,
+            seq: 4,
+            item: ModelItem::user_text("newest question"),
+        },
+        CompactionNode {
+            checkpoint: false,
+            seq: 5,
+            item: ModelItem::assistant_text("newest answer"),
+        },
+    ]
+}
+
+/// A finished turn that closed without a tool result must not freeze every
+/// later prefix. Pre-fix, `historical_range` stopped at the tiny head before
+/// the dangling call, so idle compaction could not reclaim the session.
+#[test]
+fn historical_dangling_call_does_not_freeze_later_history() {
+    let nodes = dangling_history();
+    let range = selection::historical_range(&nodes, 0, None)
+        .expect("later history remains compactable after a closed-turn hole");
+    assert!(
+        range.end > 3,
+        "selection must cross the dangling call, got {range:?}"
+    );
+    assert!(
+        nodes[range.clone()]
+            .iter()
+            .any(|node| matches!(&node.item, ModelItem::ToolCall(call) if call.id == "call-hole")),
+        "the swallowed span includes the unpaired call"
+    );
+}
+
+/// Compaction may swallow a call whose result is absent everywhere. The
+/// summary input still has to present a paired exchange.
+#[test]
+fn compaction_plan_swallows_a_closed_turn_dangling_call() {
+    let nodes = dangling_history();
+    let plan = plan::CompactionPlan::new(&nodes, 0..5)
+        .expect("a span containing a result-less call is a legal replacement");
+    let items = plan.items();
+    let call_at = items
+        .iter()
+        .position(|item| matches!(item, ModelItem::ToolCall(call) if call.id == "call-hole"))
+        .expect("selected span keeps the call");
+    assert!(
+        items[call_at + 1..].iter().any(
+            |item| matches!(item, ModelItem::ToolResult(result) if result.call_id == "call-hole")
+        ),
+        "summary input pairs the dangling call"
+    );
+}
+
+/// A span that keeps the call and leaves its later result outside still
+/// splits a live exchange and must stay rejected.
+#[test]
+fn compaction_plan_rejects_a_span_that_splits_a_later_result() {
+    let mut nodes = dangling_history();
+    nodes.insert(
+        3,
+        CompactionNode {
+            checkpoint: false,
+            seq: 2,
+            item: ModelItem::ToolResult(crate::tool::ToolResult {
+                blocks: Vec::new(),
+                image_parts: Vec::new(),
+                call_id: "call-hole".into(),
+                tool_name: "exec_command".into(),
+                output: serde_json::json!("done"),
+                is_error: false,
+            }),
+        },
+    );
+    // After the insert, index 3 is the real result. A span that ends at the
+    // call (0..3) leaves that result outside.
+    let error = plan::CompactionPlan::new(&nodes, 0..3)
+        .err()
+        .expect("splitting a call from its later result stays illegal");
+    assert!(
+        error.contains("tool exchange"),
+        "unexpected rejection: {error}"
+    );
+}

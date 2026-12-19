@@ -428,7 +428,7 @@ impl ConversationModel {
                 flags.1 = false;
             }
             if !expanded {
-                let final_answer = (start + 1..end).rev().find(|&index| matches!(&self.items[index].0, ConversationItem::Assistant { text, .. } if !text.trim().is_empty()));
+                let final_answer = (start + 1..end).rev().find(|&index| matches!(&self.items[index].0, ConversationItem::Assistant { text, tool_calls, .. } if !text.trim().is_empty() && tool_calls.is_empty()));
                 for (offset, (flags, item)) in desired[start + 1..end]
                     .iter_mut()
                     .zip(&self.items[start + 1..end])
@@ -640,7 +640,7 @@ impl ConversationModel {
                 matches!(item, ConversationItem::TurnEnd { .. }) && cache.replay_seq.is_some()
             });
             let response_end = terminal.map_or(items.len(), |position| position + 1);
-            let final_answer = items[..response_end].iter().rposition(|(item, _)| matches!(item, ConversationItem::Assistant { text, .. } if !text.trim().is_empty())).map(|i| start + i);
+            let final_answer = items[..response_end].iter().rposition(|(item, _)| matches!(item, ConversationItem::Assistant { text, tool_calls, .. } if !text.trim().is_empty() && tool_calls.is_empty())).map(|i| start + i);
             let complete = begins_with_user && terminal.is_some() && !(has_more && first_known);
             let estimated_duration_ms = terminal.filter(|_| complete).and_then(|last| {
                 let start_time = items.first()?.1.replay_time_ms?;
@@ -1482,6 +1482,37 @@ mod tests {
                 .1
                 .round_hidden
         );
+    }
+
+    #[test]
+    fn commentary_text_is_not_chosen_as_final_answer() {
+        let end = ReplayEvent::TurnEnded {
+            seq: 4,
+            turn: 1,
+            time_ms: 4000,
+            reason: crate::session::replay::ReplayTurnEnd::Completed,
+        };
+        let mut commentary = answer(2, 1, "checking files");
+        if let ReplayEvent::AssistantMessage { tool_calls, .. } = &mut commentary {
+            tool_calls.push(crate::ToolCall {
+                id: "c1".into(),
+                name: "read_file".into(),
+                arguments: serde_json::json!({}),
+            });
+        }
+        let mut model = ConversationModel::from_replay(&[
+            user(1, 1, "question"),
+            commentary,
+            answer(3, 1, "final"),
+            end,
+        ]);
+        model.set_rounds_context(false);
+        model.ensure_rendered(80);
+        assert!(
+            model.items[1].1.round_hidden,
+            "commentary folds into the process"
+        );
+        assert!(!model.items[2].1.round_hidden, "final answer stays exposed");
     }
 
     #[test]

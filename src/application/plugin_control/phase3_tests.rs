@@ -82,7 +82,6 @@ fn execution_features_can_all_be_absent() {
             assert!(app.context_snapshot().is_ok());
             assert!(app.workflow_details().is_ok());
             assert!(app.interaction_catalog().is_ok());
-            assert!(app.task_reader().unwrap().list().is_object());
             app.new_session().unwrap();
             app.composition.stop_external_plugins().unwrap();
             app.reload_external_plugins().unwrap();

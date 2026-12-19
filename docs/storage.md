@@ -266,6 +266,14 @@ to the last durable boundary. If the crash left an open tool/step/turn, recovery
 appends synthetic `tool/result`, `step/end`, and `turn/end` events so later
 folds see a complete state machine.
 
+A live cancel, failure, or other step close uses the same pairing rule before
+`step/end`: every recorded tool call that will not receive a real result gets a
+durable error `tool/result`. A call that was journaled as started is closed as
+outcome-unknown; a call that never started is closed as not-started. Recovery
+does not rewrite a turn that already closed. If an older log still contains a
+finished turn whose tool call has no result, compaction may swallow that span
+instead of freezing every later prefix.
+
 Legacy v0/v2/v3 sessions are inspected without these recovery writes. Recovery does
 not guess through corruption in an earlier committed frame. A
 corrupt or unsupported session fails before the active-session pointer moves.

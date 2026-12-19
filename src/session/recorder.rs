@@ -21,7 +21,7 @@ use crate::session::assistant_stream::AssistantStreamAccumulator;
 use crate::session::event::{TurnEndReason, payloads};
 use crate::session::run_journal::{NewSessionEvent, RunJournal};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 /// The canonical `request/header` body the application computes from the
@@ -79,6 +79,7 @@ struct SharedCore {
     pending: HashMap<String, PendingCall>,
     order: Vec<String>,
     journaled: Vec<String>,
+    resulted: HashSet<String>,
 }
 
 impl SharedCore {
@@ -103,6 +104,20 @@ impl SharedCore {
 
     fn is_journaled(&self, call_id: &str) -> bool {
         self.journaled.iter().any(|id| id == call_id)
+    }
+
+    fn mark_journaled(&mut self, call_id: &str) {
+        if !self.is_journaled(call_id) {
+            self.journaled.push(call_id.to_owned());
+        }
+    }
+
+    fn mark_resulted(&mut self, call_id: &str) {
+        self.resulted.insert(call_id.to_owned());
+    }
+
+    fn is_resulted(&self, call_id: &str) -> bool {
+        self.resulted.contains(call_id)
     }
 
     /// The most recent stashed call with this tool name that the approver
@@ -255,10 +270,22 @@ impl PermissionApprover for JournalingApprover {
                 reason: format!("session journal write failed after approval: {error}"),
             };
         }
-        if let Ok(mut shared) = self.shared.lock() {
-            shared.journaled.push(request_call_id);
-        }
+        self.note_approval_journaled(
+            &request_call_id,
+            matches!(decision, PermissionDecision::Allow),
+        );
         decision
+    }
+}
+
+impl JournalingApprover {
+    fn note_approval_journaled(&self, call_id: &str, allowed: bool) {
+        if let Ok(mut shared) = self.shared.lock() {
+            shared.mark_journaled(call_id);
+            if !allowed {
+                shared.mark_resulted(call_id);
+            }
+        }
     }
 }
 
@@ -562,6 +589,7 @@ impl SessionRecorder {
         {
             self.assistant_attempt();
         }
+        self.pair_unfinished_tool_calls();
         let (turn, step) = self.state();
         self.append_quietly(NewSessionEvent::new(
             "step/end",
@@ -571,6 +599,45 @@ impl SessionRecorder {
             shared.step = step + 1;
         }
         self.step_open = false;
+    }
+
+    /// Close every current-step tool call that will not receive a real result.
+    /// Crash recovery already synthesizes the same pair for an open turn; a
+    /// user abort that writes `step/end` first would otherwise leave a hole
+    /// that later compaction cannot cross.
+    fn pair_unfinished_tool_calls(&mut self) {
+        let unfinished = self
+            .completed_calls
+            .iter()
+            .filter(|call| {
+                self.shared
+                    .lock()
+                    .map(|shared| !shared.is_resulted(&call.id))
+                    .unwrap_or(false)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        if unfinished.is_empty() {
+            return;
+        }
+        let (turn, step) = self.state();
+        for call in unfinished {
+            let started = self
+                .shared
+                .lock()
+                .map(|shared| shared.is_journaled(&call.id))
+                .unwrap_or(false);
+            let event = NewSessionEvent::new(
+                "tool/result",
+                crate::session::recovery::interrupted_tool_result(turn, step, &call.id, started),
+            )
+            .append(Vec::new());
+            self.append_quietly(event);
+            if let Ok(mut shared) = self.shared.lock() {
+                shared.mark_resulted(&call.id);
+            }
+        }
+        self.flush_quietly();
     }
 
     fn append_quietly(&mut self, event: NewSessionEvent) -> Option<u64> {
@@ -2400,5 +2467,186 @@ mod tests {
             ledger.exceeds_cap(),
             "a sampling-heavy run crosses the same cap the hard stop reads"
         );
+    }
+
+    fn emit_tool_call_response(recorder: &mut SessionRecorder, call: &crate::tool::ToolCall) {
+        recorder.emit(RunEvent::RunStarted {
+            project: "/proj".into(),
+            message: crate::message::MessageContent::text("run the tool"),
+            client_message_id: None,
+        });
+        recorder.emit(RunEvent::ModelRequested {
+            turn: 1,
+            provider: "p".into(),
+            model: "m".into(),
+        });
+        recorder.emit(RunEvent::ModelStream {
+            turn: 1,
+            event: ModelEvent::ToolCallCompleted { call: call.clone() },
+        });
+        recorder.emit(RunEvent::ModelResponded {
+            turn: 1,
+            outcome: crate::event::ModelOutcome {
+                has_text: false,
+                tool_calls: 1,
+            },
+            finish_reason: crate::model::FinishReason::ToolCalls,
+            provider_replay: None,
+        });
+    }
+
+    fn event_index(events: &[(String, Value)], kind: &str) -> usize {
+        events
+            .iter()
+            .position(|(event_type, _)| event_type == kind)
+            .unwrap_or_else(|| panic!("missing {kind}"))
+    }
+
+    /// A user abort after `tool/call` must pair the call before the step and
+    /// turn close. Pre-fix the closer wrote `step/end` + `turn/end` with no
+    /// `tool/result`, leaving a durable hole that later compaction cannot cross.
+    #[test]
+    fn cancelled_started_tool_writes_result_before_turn_closes() {
+        let (mut recorder, journal, _seen) = recorder();
+        let call = crate::tool::ToolCall {
+            id: "call-started".into(),
+            name: "exec_command".into(),
+            arguments: json!({"cmd": "sleep 30"}),
+        };
+        emit_tool_call_response(&mut recorder, &call);
+        recorder.emit(RunEvent::ToolRequested { call: call.clone() });
+        recorder.emit(RunEvent::ToolStarted {
+            call_id: call.id.clone(),
+            tool: call.name.clone(),
+        });
+        let _ = recorder.finish(TurnEndReason::Aborted {
+            reason: crate::session::event::TurnEndCancelCause::User,
+        });
+
+        let events = journal.events();
+        let results: Vec<_> = events
+            .iter()
+            .filter(|(kind, _)| kind == "tool/result")
+            .collect();
+        assert_eq!(results.len(), 1, "the started call is paired exactly once");
+        assert_eq!(results[0].1["message"]["toolCallId"], "call-started");
+        assert_eq!(results[0].1["message"]["isError"], json!(true));
+        assert_eq!(
+            results[0].1["error"]["code"],
+            json!(crate::session::recovery::TOOL_OUTCOME_UNKNOWN)
+        );
+        let result_at = event_index(&events, "tool/result");
+        let step_end_at = event_index(&events, "step/end");
+        let turn_end_at = event_index(&events, "turn/end");
+        assert!(
+            event_index(&events, "tool/call") < result_at
+                && result_at < step_end_at
+                && step_end_at < turn_end_at,
+            "the synthetic result is durable before the step and turn close"
+        );
+    }
+
+    /// A recorded assistant tool call that never started still needs a durable
+    /// result before close-out. The surface unpacks the call from the assistant
+    /// message even when `tool/call` was never written.
+    #[test]
+    fn cancelled_unstarted_tool_call_is_paired_before_turn_closes() {
+        let (mut recorder, journal, _seen) = recorder();
+        let call = crate::tool::ToolCall {
+            id: "call-pending".into(),
+            name: "read_file".into(),
+            arguments: json!({"path": "x"}),
+        };
+        emit_tool_call_response(&mut recorder, &call);
+        let _ = recorder.finish(TurnEndReason::Aborted {
+            reason: crate::session::event::TurnEndCancelCause::User,
+        });
+
+        let events = journal.events();
+        assert!(
+            events.iter().all(|(kind, _)| kind != "tool/call"),
+            "the call never started"
+        );
+        let result = events
+            .iter()
+            .find(|(kind, _)| kind == "tool/result")
+            .expect("unstarted call still receives a durable result");
+        assert_eq!(result.1["message"]["toolCallId"], "call-pending");
+        assert_eq!(
+            result.1["error"]["code"],
+            json!(crate::session::recovery::TOOL_NOT_STARTED)
+        );
+        assert!(
+            event_index(&events, "tool/result") < event_index(&events, "step/end"),
+            "the synthetic result lands before step/end"
+        );
+    }
+
+    /// Task workers close the step through `prepare_terminal` before the turn
+    /// terminal is committed. The same pairing invariant applies there.
+    #[test]
+    fn prepare_terminal_pairs_an_unfinished_tool_call() {
+        let (mut recorder, journal, _seen) = recorder();
+        let call = crate::tool::ToolCall {
+            id: "call-task".into(),
+            name: "exec_command".into(),
+            arguments: json!({"cmd": "sleep 30"}),
+        };
+        emit_tool_call_response(&mut recorder, &call);
+        recorder.emit(RunEvent::ToolRequested { call: call.clone() });
+        recorder.emit(RunEvent::ToolStarted {
+            call_id: call.id.clone(),
+            tool: call.name.clone(),
+        });
+        recorder.prepare_terminal(true);
+
+        let events = journal.events();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|(kind, _)| kind == "tool/result")
+                .count(),
+            1
+        );
+        assert!(event_index(&events, "tool/result") < event_index(&events, "step/end"));
+        assert!(events.iter().all(|(kind, _)| kind != "turn/end"));
+    }
+
+    /// A finished tool already wrote its result. Close-out must not invent a
+    /// second result for the same call.
+    #[test]
+    fn finished_tool_is_not_paired_again_on_close() {
+        let (mut recorder, journal, _seen) = recorder();
+        let call = crate::tool::ToolCall {
+            id: "call-done".into(),
+            name: "read_file".into(),
+            arguments: json!({"path": "x"}),
+        };
+        emit_tool_call_response(&mut recorder, &call);
+        recorder.emit(RunEvent::ToolRequested { call: call.clone() });
+        recorder.emit(RunEvent::ToolStarted {
+            call_id: call.id.clone(),
+            tool: call.name.clone(),
+        });
+        recorder.emit(RunEvent::ToolFinished {
+            result: ToolResult {
+                blocks: Vec::new(),
+                image_parts: Vec::new(),
+                call_id: call.id.clone(),
+                tool_name: call.name.clone(),
+                output: json!("body"),
+                is_error: false,
+            },
+        });
+        let _ = recorder.finish(TurnEndReason::Completed);
+
+        let results: Vec<_> = journal
+            .events()
+            .into_iter()
+            .filter(|(kind, _)| kind == "tool/result")
+            .collect();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].1["message"]["content"][0]["text"], "body");
+        assert!(results[0].1.get("error").is_none());
     }
 }

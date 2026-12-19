@@ -147,6 +147,12 @@ pub(crate) fn replay_event_json(event: &ReplayEvent) -> Value {
             ));
             fields.push(("provider", Value::String(provider.clone())));
             fields.push(("model", Value::String(model.clone())));
+            // Commentary channel: assistant text emitted in a step that also calls
+            // tools is mid-turn progress narration, not the final answer. Derived
+            // from the ReplayEvent fields so replay and live stay in step.
+            if !tool_calls.is_empty() {
+                fields.push(("phase", Value::String("commentary".into())));
+            }
             if let Some(state) = replay_state {
                 fields.push(("replay_state", state.clone()));
             }
@@ -792,7 +798,7 @@ mod tests {
             ),
             (
                 "assistant",
-                r#"{"type":"assistant_message","seq":2,"turn":1,"step":0,"time_ms":2000,"text":"done","tool_calls":[{"id":"c1","name":"read_file","arguments":{"path":"a"}}],"provider":"glm","model":"glm-5.3"}"#,
+                r#"{"type":"assistant_message","seq":2,"turn":1,"step":0,"time_ms":2000,"text":"done","tool_calls":[{"id":"c1","name":"read_file","arguments":{"path":"a"}}],"provider":"glm","model":"glm-5.3","phase":"commentary"}"#,
             ),
             (
                 "assistant_reasoning",

@@ -217,7 +217,33 @@ pub struct ModelOverrides {
     pub max_context_tokens: Override<u32>,
 }
 
+/// CLAT's own reply reserve for automatic compaction and the context ring.
+/// Built-in presets keep the vendor maximum as the request ceiling. A
+/// user-set Max Output replaces this reserve.
+pub const CLAT_OUTPUT_RESERVE: u32 = 32 * 1024;
+
 impl ModelConfig {
+    /// Output tokens compaction and the context ring hold back.
+    ///
+    /// Preset inherit uses [`CLAT_OUTPUT_RESERVE`], never above the vendor
+    /// maximum. An explicit Max Output, including Clear, keeps the previous
+    /// configured value.
+    pub(crate) fn compaction_output_reserve(&self) -> u32 {
+        let configured = self.output_limit.unwrap_or(4096);
+        if !self.overrides.output_limit.is_inherit() {
+            return configured;
+        }
+        let Some(vendor) = self
+            .preset
+            .as_deref()
+            .and_then(crate::presets::preset_by_id)
+            .map(|preset| preset.output_limit)
+        else {
+            return configured;
+        };
+        configured.min(vendor).min(CLAT_OUTPUT_RESERVE)
+    }
+
     /// Effective configuration: migrate → preset defaults → explicit overrides.
     pub(crate) fn normalized(mut self) -> Self {
         self.migrate_legacy_overrides();

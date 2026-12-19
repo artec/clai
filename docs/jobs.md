@@ -2,7 +2,7 @@
 
 CLAT can run non-interactive commands as Host-owned jobs. A job belongs to its original project and conversation. Closing a browser window or quitting the desktop client leaves it running. Stopping the Host requests cancellation and waits for process cleanup. A Host crash/restart marks unfinished jobs as interrupted with an unknown result; CLAT never replays their commands automatically.
 
-The Agent uses `job_start`, `job_output`, `job_list` and `job_kill`. Starting or stopping a job uses the normal execution permission pipeline. A successful start is a registration, not a successful command result. Inspect the actual exit code, timeout/cancellation flags and any verification receipt. Ordinary `exec_command`/`write_stdin` processes retain their existing per-Run lifetime.
+The Agent uses `job_start`, `job_output`, `job_list` and `job_kill`. Starting or stopping a job uses the normal execution permission pipeline. A successful start is a registration, not a successful command result. Inspect the actual exit code, timeout/cancellation flags and any verification receipt. Ordinary `exec_command`/`write_stdin` processes retain their existing per-Run lifetime. A background job cannot borrow the active Run scratch (removed at run end); each job gets its own scratch directory in the `CLAT_JOB_SCRATCH` environment variable.
 
 The workbench **Background jobs** panel lists the current project's jobs, reads retained output and explicitly stops a selected job. Job events and completion notifications retain the original conversation identity. Opening this panel never changes the selected conversation or its draft.
 

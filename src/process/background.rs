@@ -46,7 +46,7 @@ impl ProcessService {
                     .as_ref()
                     .is_some_and(|a| a.iter().any(|s| s.to_string_lossy().contains(&scratch))))
         {
-            return Err("background commands cannot borrow the current run scratch".into());
+            return Err(ProcessError::BackgroundRunScratch);
         }
         let mut request = request;
         let relative = prepared

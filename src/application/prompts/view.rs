@@ -118,7 +118,7 @@ const BUILTINS: [(&str, &str, &str); 7] = [
     (
         "builtin.default_prompt:clat:05-scope-and-stop",
         "builtin_base",
-        "scope_and_stop",
+        "scope",
     ),
     (
         "builtin.reply_links:clat:reply-links",

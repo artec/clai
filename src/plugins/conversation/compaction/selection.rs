@@ -35,7 +35,7 @@ fn protected_head_start(nodes: &[CompactionNode], protected_head: Option<u64>) -
 
 fn trim_to_balanced_end(nodes: &[CompactionNode], start: usize, mut end: usize) -> usize {
     while end > start
-        && (!plan::balanced(&nodes[start..end])
+        && (!plan::compactable(&nodes[start..end], nodes)
             || nodes
                 .get(end)
                 .is_some_and(|next| next.seq == nodes[end - 1].seq))
@@ -177,7 +177,7 @@ fn protected_segment(
             let mut end = edge[1];
             let start = edge[0];
             while end > start
-                && (!plan::balanced(&nodes[start..end])
+                && (!plan::compactable(&nodes[start..end], nodes)
                     || nodes
                         .get(end)
                         .is_some_and(|next| next.seq == nodes[end - 1].seq))
@@ -258,7 +258,7 @@ pub(super) fn historical_range(
             keep -= 1;
             continue;
         }
-        if plan::balanced(&nodes[start..keep]) {
+        if plan::compactable(&nodes[start..keep], nodes) {
             return Some(start..keep);
         }
         keep -= 1;
@@ -298,12 +298,14 @@ pub(super) fn active_range(nodes: &[CompactionNode], checkpoints: &[u64]) -> Opt
 /// A durable assistant node can project several calls. Only cut after all results,
 /// and only at the end of its seq group; parallel calls remain together.
 fn exchange_ends(nodes: &[CompactionNode]) -> Vec<usize> {
+    let dangling = plan::dangling_call_ids(nodes);
     let mut pending = HashSet::new();
     let mut ends = Vec::new();
     let mut valid = true;
     for (index, node) in nodes.iter().enumerate() {
         match &node.item {
             ModelItem::User { .. } => {
+                pending.retain(|id| !dangling.contains(id));
                 valid = pending.is_empty();
                 pending.clear();
             }

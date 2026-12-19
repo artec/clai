@@ -498,33 +498,32 @@ test('UX-8 streaming keeps following the bottom until the reader scrolls away', 
   await expect(page.locator('#back-to-latest')).not.toBeVisible();
 });
 
-test('UX-7 readonly task facts expose bounded logs without mutating tasks', async ({ page }) => {
+test('UX-7 readonly background job facts expose bounded output without mutating jobs', async ({ page }) => {
   await open(page);
   const mutations = [];
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
-    if (/\/api\/tasks\./.test(path) && !/\/api\/tasks\.(list|logs)$/.test(path)) mutations.push(path);
+    if (/\/api\/jobs\./.test(path) && !/\/api\/jobs\.(list|output)$/.test(path)) mutations.push(path);
   });
   await page.evaluate(() => {
     const original = rpc;
+    const job = { id: 7, label: '<script>job</script>', state: 'completed', started_at: 1, finished_at: 2,
+      session: state.sessionId, persistence_error: null, cleanup_error: null };
     rpc = async (method, params) => {
-      if (method === 'tasks.list') return { tasks: [{ id: 7, command: '<script>command</script>', state: 'completed', exit_code: 2 }], generation: 4, note: 'Current run only' };
-      if (method === 'tasks.logs') return { command: '<script>command</script>', session: state.sessionId, generation: 4, state: 'completed', exit_code: 2,
-        stdout: { text: 'bounded log', truncated: true }, stderr: { text: 'error', truncated: false }, pty: { text: '', truncated: false } };
+      if (method === 'jobs.list') return { total: 1, truncated: false, jobs: [job] };
+      if (method === 'jobs.output') return { job, text: 'bounded output', next_offset: 11, lost: false, more: false };
       return original(method, params);
     };
   });
   await openWorkbenchTool(page, 'tasks-open');
-  const tasks = page.locator('#task-review');
-  await tasks.locator('[data-task="7"]').click();
-  await expect(tasks.locator('pre').filter({hasText:'bounded log'})).toBeVisible(LIVE);
-  await expect(tasks.locator('pre').filter({hasText:'error'})).toBeVisible();
-  await expect(tasks).toContainText('exit 2');
-  await expect(tasks).toContainText('earlier omitted');
-  await expect(tasks).toContainText('<script>command</script>');
-  await expect(tasks.locator('script')).toHaveCount(0);
+  const jobs = page.locator('#task-review');
+  await jobs.locator('[data-job="7"]').click();
+  await expect(jobs.locator('pre').filter({hasText:'bounded output'})).toBeVisible(LIVE);
+  await expect(jobs).toContainText('Completed');
+  await expect(jobs).toContainText('<script>job</script>');
+  await expect(jobs.locator('script')).toHaveCount(0);
   await page.keyboard.press('Escape');
-  await expect(tasks).toBeHidden();
+  await expect(jobs).toBeHidden();
   await expect(page.locator('#prompt')).toBeVisible();
   expect(mutations).toEqual([]);
 });

@@ -91,11 +91,8 @@ fn minimal_core_host_keeps_chat_sessions_and_process_lifecycle_without_exec_tool
             .process_service
             .bind_run(first.as_str(), cancel.clone())
             .unwrap();
-        let reader = app.task_reader().unwrap();
-        assert_eq!(reader.list()["state"], "available");
         cancel.cancel();
         app.process_service.unbind_run(generation).unwrap();
-        assert_eq!(reader.list()["state"], "unavailable");
         app.new_session().unwrap();
         run(&mut app);
         assert_ne!(app.current_session_id().unwrap(), first);
