@@ -172,7 +172,13 @@ impl ModelFailover for ScriptedFailover {
     ) -> Option<FailoverTarget> {
         let (target_id, _) = self.initial.take()?;
         self.switched = true;
-        Some(make_target("primary", target_id, "circuit_open", self.backup_error, self.calls.clone()))
+        Some(make_target(
+            "primary",
+            target_id,
+            "circuit_open",
+            self.backup_error,
+            self.calls.clone(),
+        ))
     }
     fn failover_on_error(
         &mut self,
@@ -197,7 +203,13 @@ impl ModelFailover for ScriptedFailover {
             return None;
         }
         self.switched = true;
-        Some(make_target("primary", "backup", "server", self.backup_error, self.calls.clone()))
+        Some(make_target(
+            "primary",
+            "backup",
+            "server",
+            self.backup_error,
+            self.calls.clone(),
+        ))
     }
     fn record_success(&mut self) {
         self.successes.fetch_add(1, Ordering::SeqCst);
@@ -315,7 +327,11 @@ fn failover_never_switches_after_output_or_on_non_retryable_error() {
         assert!(err.is_err());
         assert_eq!(primary_calls.load(Ordering::SeqCst), 1);
         assert_eq!(backup_calls.load(Ordering::SeqCst), 0);
-        assert!(!events.iter().any(|e| matches!(e, RunEvent::ModelFailover { .. })));
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, RunEvent::ModelFailover { .. }))
+        );
     }
 }
 
@@ -383,5 +399,9 @@ fn failover_records_cancel_without_switching() {
     assert!(out.cancelled);
     assert_eq!(primary_calls.load(Ordering::SeqCst), 0);
     assert_eq!(backup_calls.load(Ordering::SeqCst), 0);
-    assert!(!events.iter().any(|e| matches!(e, RunEvent::ModelFailover { .. })));
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, RunEvent::ModelFailover { .. }))
+    );
 }

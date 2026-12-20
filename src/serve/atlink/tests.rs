@@ -45,6 +45,27 @@ fn build_test_shared(tag: &str, behavior: TestBehavior) -> (PathBuf, PathBuf, Ar
     (storage, project_root, shared)
 }
 
+fn run_prompt_to(
+    backend: &mut ClatAtlinkBackend,
+    session_id: &str,
+    delivery_id: &str,
+    text: &str,
+) -> String {
+    let mut emit = |_event: TurnStreamEvent| {};
+    let mut req_perm = |_req| Ok("reject_once".to_owned());
+    backend
+        .run_prompt(
+            json!({
+                "sessionId": session_id,
+                "deliveryId": delivery_id,
+                "prompt": [{ "type": "text", "text": text }]
+            }),
+            &mut emit,
+            &mut req_perm,
+        )
+        .unwrap()
+}
+
 fn call_rpc(shared: &Arc<ServeShared>, method: &str, params: Value) -> Result<Value, String> {
     let map: Map<String, Value> = params.as_object().cloned().unwrap_or_default();
     rpc::dispatch(method, &map, shared)
@@ -179,6 +200,170 @@ fn shared_session_streams_live_to_local_sse_and_continues_existing_session() {
         .unwrap();
     assert_eq!(reloaded["sessionId"].as_str(), Some(current_sid.as_str()));
 
+    cleanup_tree(&storage);
+    cleanup_tree(&project_root);
+}
+
+#[test]
+fn listed_sessions_restore_atlink_route_mapping_after_restart() {
+    let (storage, project_root, shared) =
+        build_test_shared("atlink-listed-session-route", TestBehavior::Success);
+    let (tx, _rx) = mpsc::channel();
+    let locale = RemoteLocale::fixed(LocaleContext::new(Locale::Simplified));
+    let mut initial = ClatAtlinkBackend::new(Arc::clone(&shared), locale, tx);
+    let created = initial
+        .create_session(json!({ "cwd": project_root.to_string_lossy() }))
+        .unwrap();
+    let created_id = created["sessionId"].as_str().unwrap().to_owned();
+    assert_eq!(
+        run_prompt_to(&mut initial, &created_id, "del-listed-seed", "seed"),
+        "end_turn"
+    );
+    let session_id = shared
+        .app
+        .lock()
+        .unwrap()
+        .current_session_id()
+        .map(|id| id.as_str().to_owned())
+        .expect("seed prompt must materialize a durable session");
+
+    let (tx, _rx) = mpsc::channel();
+    let locale = RemoteLocale::fixed(LocaleContext::new(Locale::Simplified));
+    let mut restarted = ClatAtlinkBackend::new(Arc::clone(&shared), locale, tx);
+    assert!(restarted.route_for_session(&session_id).is_none());
+    restarted
+        .list_sessions(&project_root.to_string_lossy())
+        .unwrap()
+        .expect("CLAT backend must list sessions");
+    let route = restarted
+        .route_for_session(&session_id)
+        .expect("listed sessions must retain their project route after reconnect");
+    assert!(Arc::ptr_eq(&route, &shared));
+    assert_eq!(
+        run_prompt_to(&mut restarted, &session_id, "del-after-restart", "continue"),
+        "end_turn"
+    );
+    let (other_storage, other_root, other) =
+        build_test_shared("conflicting-route", TestBehavior::Success);
+    restarted.track_session_route(session_id.clone(), other.clone());
+    assert_eq!(
+        run_prompt_to(&mut restarted, &session_id, "del-conflict", "stop"),
+        "cancelled"
+    );
+    assert!(other.app.lock().unwrap().current_session_id().is_none());
+    drop(other);
+    cleanup_tree(&other_storage);
+    cleanup_tree(&other_root);
+
+    drop(restarted);
+    drop(initial);
+    drop(shared);
+    cleanup_tree(&storage);
+    cleanup_tree(&project_root);
+}
+
+#[test]
+fn prompt_switches_to_requested_existing_session_instead_of_current_selection() {
+    let (storage, project_root, shared) =
+        build_test_shared("atlink-prompt-session-target", TestBehavior::Success);
+    let (tx, _rx) = mpsc::channel();
+    let locale = RemoteLocale::fixed(LocaleContext::new(Locale::Simplified));
+    let mut backend = ClatAtlinkBackend::new(Arc::clone(&shared), locale, tx);
+    let first = backend
+        .create_session(json!({ "cwd": project_root.to_string_lossy() }))
+        .unwrap();
+    let first_alias = first["sessionId"].as_str().unwrap().to_owned();
+    assert_eq!(
+        run_prompt_to(&mut backend, &first_alias, "del-first-seed", "seed first"),
+        "end_turn"
+    );
+    let first_sid = shared
+        .app
+        .lock()
+        .unwrap()
+        .current_session_id()
+        .map(|id| id.as_str().to_owned())
+        .expect("first prompt must materialize a durable session");
+    let second = backend
+        .create_session(json!({
+            "cwd": project_root.to_string_lossy(),
+            "_meta": { atlink_core::wire::META_FORCE_NEW_SESSION: true }
+        }))
+        .unwrap();
+    let second_alias = second["sessionId"].as_str().unwrap().to_owned();
+    assert_eq!(
+        run_prompt_to(
+            &mut backend,
+            &second_alias,
+            "del-second-seed",
+            "seed second"
+        ),
+        "end_turn"
+    );
+    let second_sid = shared
+        .app
+        .lock()
+        .unwrap()
+        .current_session_id()
+        .map(|id| id.as_str().to_owned())
+        .expect("second prompt must materialize a durable session");
+    assert_ne!(first_sid, second_sid);
+
+    // 在附件准备完成、即将启动模型的确定时刻，模拟电脑切回第二个会话。
+    let desktop = shared.clone();
+    let second = second_sid.clone();
+    backend.before_start = Some(Box::new(move || {
+        let mut app = desktop.app.lock().unwrap();
+        app.switch_session(crate::SessionId::new(second)).unwrap();
+        desktop.advance_selection_generation();
+    }));
+    let stop_reason = run_prompt_to(
+        &mut backend,
+        &first_sid,
+        "del-target-1",
+        "continue the older session",
+    );
+    assert_eq!(stop_reason, "end_turn");
+    assert_eq!(
+        shared
+            .app
+            .lock()
+            .unwrap()
+            .current_session_id()
+            .as_ref()
+            .map(|id| id.as_str().to_owned()),
+        Some(first_sid.clone())
+    );
+    let listed = backend
+        .list_sessions(&project_root.to_string_lossy())
+        .unwrap()
+        .unwrap();
+    let turns = |id: &str| {
+        listed
+            .iter()
+            .find(|session| session.session_id == id)
+            .map(|session| session.turns)
+            .unwrap()
+    };
+    assert_eq!(turns(&first_sid), 2);
+    assert_eq!(turns(&second_sid), 1);
+    assert_eq!(
+        run_prompt_to(&mut backend, &second_alias, "del-alias", "go back"),
+        "end_turn"
+    );
+    assert_eq!(
+        shared
+            .app
+            .lock()
+            .unwrap()
+            .current_session_id()
+            .unwrap()
+            .as_str(),
+        second_sid
+    );
+
+    drop(backend);
+    drop(shared);
     cleanup_tree(&storage);
     cleanup_tree(&project_root);
 }
@@ -732,10 +917,11 @@ fn invalid_attachment_finishes_without_running_or_blocking_the_next_turn() {
     let (tx, _rx) = mpsc::channel();
     let locale = RemoteLocale::fixed(LocaleContext::new(Locale::Simplified));
     let mut backend = ClatAtlinkBackend::new(shared.clone(), locale, tx);
+    let session = backend.create_session(json!({})).unwrap();
     let mut text = String::new();
     let reason = backend
         .run_prompt(
-            json!({"deliveryId":"bad","prompt":[{"type":"text","text":"not runnable"}],
+            json!({"sessionId":session["sessionId"],"deliveryId":"bad","prompt":[{"type":"text","text":"not runnable"}],
             "_meta":{"cn.at/attachments":{"pull":{"retrievalId":"never-echo-me"}}}}),
             &mut |event| {
                 if let TurnStreamEvent::TextDelta(part) = event {
@@ -751,6 +937,133 @@ fn invalid_attachment_finishes_without_running_or_blocking_the_next_turn() {
     assert!(shared.try_claim_run("next", 1));
     shared.release_run_claim();
     drop(backend);
+    drop(shared);
+    cleanup_tree(&storage);
+    cleanup_tree(&root);
+}
+
+#[test]
+fn unbound_or_stale_prompts_never_use_the_desktop_selection() {
+    let (storage, root, shared) = build_test_shared("unbound-session", TestBehavior::Success);
+    let (tx, _rx) = mpsc::channel();
+    let locale = RemoteLocale::fixed(LocaleContext::new(Locale::Simplified));
+    let mut backend = ClatAtlinkBackend::new(shared.clone(), locale, tx);
+    let alias = backend.create_session(json!({})).unwrap();
+    shared.advance_selection_generation();
+    for id in [
+        Value::Null,
+        json!(""),
+        json!("unknown"),
+        alias["sessionId"].clone(),
+    ] {
+        let mut notice = String::new();
+        let reason = backend
+            .run_prompt(
+                json!({"sessionId":id,"text":"do not run"}),
+                &mut |event| {
+                    if let TurnStreamEvent::TextDelta(text) = event {
+                        notice += &text;
+                    }
+                },
+                &mut |_| panic!("unexpected permission"),
+            )
+            .unwrap();
+        assert_eq!(reason, "cancelled");
+        assert!(!notice.is_empty());
+        assert!(shared.app.lock().unwrap().current_session_id().is_none());
+        assert!(shared.try_claim_run("next", 1));
+        shared.release_run_claim();
+    }
+    drop(backend);
+    drop(shared);
+    cleanup_tree(&storage);
+    cleanup_tree(&root);
+}
+
+#[test]
+fn cancellation_during_attachment_preparation_prevents_start_and_expires() {
+    let (storage, root, shared) = build_test_shared("cancel-before-start", TestBehavior::Success);
+    let (tx, _rx) = mpsc::channel();
+    let locale = RemoteLocale::fixed(LocaleContext::new(Locale::Simplified));
+    let mut backend = ClatAtlinkBackend::new(shared.clone(), locale, tx);
+    let session = backend.create_session(json!({})).unwrap();
+    let id = session["sessionId"].as_str().unwrap().to_owned();
+    let cancel = backend.cancel_handle();
+    let pending = id.clone();
+    backend.before_start = Some(Box::new(move || cancel.cancel_session(&pending)));
+    assert_eq!(
+        run_prompt_to(&mut backend, &id, "cancel-1", "stop"),
+        "cancelled"
+    );
+    assert!(shared.app.lock().unwrap().current_session_id().is_none());
+    backend.cancel_handle().cancel_session(&id);
+    assert_eq!(
+        run_prompt_to(&mut backend, &id, "cancel-2", "continue"),
+        "end_turn"
+    );
+    drop(backend);
+    drop(shared);
+    cleanup_tree(&storage);
+    cleanup_tree(&root);
+}
+
+#[test]
+fn cancelled_waiter_never_takes_or_releases_desktop_slot() {
+    let (storage, root, shared) = build_test_shared("cancel-waiter", TestBehavior::Success);
+    let (tx, _rx) = mpsc::channel();
+    let locale = RemoteLocale::fixed(LocaleContext::new(Locale::Simplified));
+    let backend = ClatAtlinkBackend::new(shared.clone(), locale, tx);
+    assert!(shared.try_claim_run("desktop", 1));
+    let turn = backend.cancel_handle.begin("mobile");
+    backend.cancel_handle().cancel_session("another");
+    assert!(!turn.cancelled());
+    backend.cancel_handle().cancel_session("mobile");
+    assert!(turn.cancelled());
+    assert!(
+        !super::backend::claim_run_slot_with_wait(&shared, "mobile", &mut |_| {}, &turn).unwrap()
+    );
+    assert!(!shared.try_claim_run("another", 2));
+    shared.release_run_claim();
+    drop(turn);
+    drop(backend);
+    drop(shared);
+    cleanup_tree(&storage);
+    cleanup_tree(&root);
+}
+
+#[test]
+fn cancel_running_prompt_only_by_its_registered_id() {
+    let (storage, root, shared) = build_test_shared("cancel-registered", TestBehavior::Cancel);
+    let (tx, _rx) = mpsc::channel();
+    let locale = RemoteLocale::fixed(LocaleContext::new(Locale::Simplified));
+    let mut backend = ClatAtlinkBackend::new(shared.clone(), locale, tx);
+    let session = backend.create_session(json!({})).unwrap();
+    let id = session["sessionId"].as_str().unwrap().to_owned();
+    let cancel = backend.cancel_handle();
+    let (sent, events) = mpsc::channel();
+    let worker = thread::spawn(move || {
+        let result = backend.run_prompt(
+            json!({"sessionId":session["sessionId"],"text":"wait"}),
+            &mut |event| {
+                if matches!(event, TurnStreamEvent::TextDelta(_)) {
+                    let _ = sent.send("delta");
+                }
+            },
+            &mut |_| panic!("unexpected permission"),
+        );
+        let _ = sent.send("finished");
+        result
+    });
+    let timeout = Duration::from_secs(5);
+    let started = events.recv_timeout(timeout);
+    cancel.cancel_session(&id);
+    let finished = events.recv_timeout(timeout);
+    if finished.is_err() {
+        shared.cancel_active_run();
+    }
+    assert_eq!(started, Ok("delta"));
+    assert_eq!(finished, Ok("finished"));
+    assert_eq!(worker.join().unwrap().unwrap(), "cancelled");
     drop(shared);
     cleanup_tree(&storage);
     cleanup_tree(&root);

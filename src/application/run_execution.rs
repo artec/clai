@@ -634,13 +634,15 @@ impl RunWorkerDeps {
         let failover_setup = failover::build_failover_setup(
             &spec.config,
             &spec.credentials,
-            &app.control,
-            &app.config,
-            &app.providers,
-            &app.circuit_breaker,
-            &resources.cancel,
-            app.subagents.clone(),
-            Arc::clone(&resources.slots.plugin_host),
+            failover::FailoverDeps {
+                control: Arc::clone(&app.control),
+                config_store: app.config.clone(),
+                providers: Arc::clone(&app.providers),
+                breaker: app.circuit_breaker.clone(),
+                cancel: resources.cancel.clone(),
+                subagent_service: app.subagents.clone(),
+                plugin_host: Arc::clone(&resources.slots.plugin_host),
+            },
         );
         let mut deps = RunWorkerDeps {
             workflow: app.workflow.clone(),

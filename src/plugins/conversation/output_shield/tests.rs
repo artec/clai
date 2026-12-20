@@ -147,7 +147,9 @@ fn structured_json_stdout_unpacks_to_true_lines_and_keeps_facts() {
 fn fallback_returns_head_and_tail_when_no_query_terms_match() {
     let mut lines = vec!["HEADER_START_MARKER".to_owned()];
     for i in 2..=300 {
-        lines.push(format!("middle filler row number {i} zzzzzzzzzzzzzzzzzzzzzzzz"));
+        lines.push(format!(
+            "middle filler row number {i} zzzzzzzzzzzzzzzzzzzzzzzz"
+        ));
     }
     lines.push("FOOTER_END_MARKER".to_owned());
     let text = lines.join("\n");
@@ -438,9 +440,8 @@ fn tool_output_search_redacts_embedded_json_caps_escaped_reply_and_validates_arg
     let (storage, root) = roots("output-shield-tool-audit");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::create_dir_all(storage.join("sessions")).unwrap();
-    let sessions = Arc::new(
-        SessionService::new(storage.join("sessions"), JsonlCompression::Zstd).unwrap(),
-    );
+    let sessions =
+        Arc::new(SessionService::new(storage.join("sessions"), JsonlCompression::Zstd).unwrap());
     let _session = sessions
         .new_session(&ProjectKey::from_cwd(&root.display().to_string()))
         .unwrap();
@@ -488,7 +489,11 @@ fn tool_output_search_redacts_embedded_json_caps_escaped_reply_and_validates_arg
 
     // 校验高转义膨胀载荷序列化后严格不超过 4096 B。
     let escaped_reply = search_tool
-        .invoke(&json!({"event_seq": seq_escape, "offset": 0}), &project, &cancel)
+        .invoke(
+            &json!({"event_seq": seq_escape, "offset": 0}),
+            &project,
+            &cancel,
+        )
         .unwrap();
     let serialized = serde_json::to_string(&escaped_reply).unwrap();
     assert!(
@@ -631,11 +636,7 @@ impl Plugin for E2eProviderPlugin {
         let lease = tools
             .register(context.owner(), Arc::new(DumpBuildLogTool))
             .map_err(|e| PluginError::new(e.to_string()))?;
-        context.defer(move || {
-            lease
-                .revoke()
-                .map_err(|e| DisposeError::new(e.to_string()))
-        });
+        context.defer(move || lease.revoke().map_err(|e| DisposeError::new(e.to_string())));
         Ok(())
     }
 }
@@ -860,7 +861,10 @@ fn end_to_end_shields_large_output_preserves_cache_safety_and_recalls_across_reo
         .iter()
         .filter(|e| e.event_type == "compaction/prune")
         .count();
-    assert_eq!(prune_count, 1, "shield must replace fresh output exactly once");
+    assert_eq!(
+        prune_count, 1,
+        "shield must replace fresh output exactly once"
+    );
     let orig_event = events.iter().find(|e| e.seq == seq).unwrap();
     assert!(orig_event.data.to_string().contains("SENTINEL_ALPHA_9981"));
 

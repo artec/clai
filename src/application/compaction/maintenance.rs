@@ -106,7 +106,9 @@ impl ActiveContext {
         }
         let (tool_name, call_args, is_error) = result_call_context(items, index, &event.data);
         let (orig_seq, recorded_facts) = match self.sessions.original_tool_result(event.seq) {
-            Some((seq, orig)) if !orig.is_error => (seq, crate::tool::evidence::tool_facts(&orig.output)),
+            Some((seq, orig)) if !orig.is_error => {
+                (seq, crate::tool::evidence::tool_facts(&orig.output))
+            }
             Some((seq, _)) => (seq, serde_json::Map::new()),
             None => return Ok(None),
         };
@@ -155,11 +157,15 @@ impl ActiveContext {
                     }),
                 )
                 .log_only(),
-                NewSessionEvent::new("tool/result", data)
-                    .replace(event.seq, event.seq, vec![event.seq]),
+                NewSessionEvent::new("tool/result", data).replace(
+                    event.seq,
+                    event.seq,
+                    vec![event.seq],
+                ),
             ],
         )?;
-        self.maintenance().refresh_item(items, index, range.start + 1)?;
+        self.maintenance()
+            .refresh_item(items, index, range.start + 1)?;
         Ok(Some(range.start + 1))
     }
     pub(super) fn maintain_images(
@@ -570,7 +576,9 @@ fn result_call_context(
     // 与 `live_index` 同口径按 `call_id` 出现序号对齐，避免复用 `call_id` 时串用旧调用的参数。
     let occurrence = items[..index]
         .iter()
-        .filter(|item| matches!(item, ModelItem::ToolResult(other) if other.call_id == result.call_id))
+        .filter(
+            |item| matches!(item, ModelItem::ToolResult(other) if other.call_id == result.call_id),
+        )
         .count();
     let matching_calls: Vec<_> = items[..index]
         .iter()
@@ -586,9 +594,7 @@ fn result_call_context(
     let tool_name = if !result.tool_name.is_empty() {
         result.tool_name.clone()
     } else {
-        matching_call
-            .map(|c| c.name.clone())
-            .unwrap_or_default()
+        matching_call.map(|c| c.name.clone()).unwrap_or_default()
     };
     let args = matching_call.map(|c| c.arguments.clone());
     let durable_is_error = durable_result_is_error(event_data).unwrap_or(result.is_error);

@@ -50,9 +50,11 @@ pub(super) fn exploration_bucket(tool: &str) -> Option<ExplorationBucket> {
         "read_file" | "view_image" | "session_event_read" | "read_task" => {
             Some(ExplorationBucket::Read)
         }
-        "search" | "memory_search" | "session_search" | "session_event_search" | "tool_output_search" => {
-            Some(ExplorationBucket::Search)
-        }
+        "search"
+        | "memory_search"
+        | "session_search"
+        | "session_event_search"
+        | "tool_output_search" => Some(ExplorationBucket::Search),
         "list_files" | "job_list" | "schedule_list" | "ui_apps" | "query_capabilities" => {
             Some(ExplorationBucket::List)
         }
@@ -384,7 +386,10 @@ fn fold_bucket(tool: &str) -> Option<usize> {
         "run_command" => Some(1),
         "bash" | "shell" => Some(2),
         "read_file" | "view_image" | "session_event_read" | "read_task" => Some(3),
-        "search" | "memory_search" | "session_search" | "session_event_search"
+        "search"
+        | "memory_search"
+        | "session_search"
+        | "session_event_search"
         | "tool_output_search" => Some(4),
         "list_files" | "list_dir" | "job_list" | "schedule_list" | "ui_apps"
         | "query_capabilities" => Some(5),

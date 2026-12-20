@@ -129,7 +129,9 @@ impl TrustedProjectApplication {
         let handoff = settings
             .map(|settings| {
                 if !settings.use_for_goal {
-                    return Err("enable Goal handoff in settings before configuring a Goal queue".into());
+                    return Err(
+                        "enable Goal handoff in settings before configuring a Goal queue".into(),
+                    );
                 }
                 self.validate_handoff_settings(settings)?;
                 self.prepare_goal_handoff(settings, goal.state.handoff.as_ref())

@@ -4,9 +4,9 @@
 //! 卸载后核心零残留。
 
 mod bm25;
-mod tool;
 #[cfg(test)]
 mod tests;
+mod tool;
 
 use crate::plugin::{
     DisposeError, Plugin, PluginContext, PluginDescriptor, PluginError, PluginId, ScopeKind,

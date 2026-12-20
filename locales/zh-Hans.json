@@ -5180,6 +5180,8 @@
   "worktree.fork_format": "请先把原会话更新到当前 CLAT 会话格式，再创建分叉。",
   "worktree.switch_failed": "无法打开 {path} 的工作树，已返回原项目。{detail}",
   "worktree.git_unavailable": "管理工作树需要 Git。请确认 Git 已安装且位于 PATH 中。",
+  "atlink.session_unavailable": "未能在所选会话中发送，请刷新并重新选择会话。",
+  "atlink.workspace_busy": "电脑正在处理其他任务，请稍后重试。",
   "atlink.attachment_unavailable": "无法读取附件，请重新上传后再试。",
   "atlink.perm_allow_once": "仅本次允许",
   "atlink.perm_reject_once": "拒绝",

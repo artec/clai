@@ -2,6 +2,10 @@
 
 CLAT natively embeds the open ATLink v0 reverse-dial client (`atlink-core` and `atlink-client`) inside the single `clat` binary—no Node.js runtime, public IP, or port forwarding required. Once bound to an ATLink Hub (default `https://link.at.cn`, or any self-hosted Hub), the shared CLAT Host keeps a single-active WebSocket connection so your phone or browser shares live sessions and dual-surface tool approvals with your computer.
 
+## Conversation selection
+
+The session directory restores project routes after a reconnect. Each prompt must identify a known conversation. CLAT checks the selection after preparing attachments and starts the run under the same application lock. A missing route or a replaced empty conversation stops the request. A phone cancellation targets only its own pending or running turn, including briefing follow-ups. It cannot stop unrelated desktop work.
+
 ## Binding and connecting
 
 ### Terminal (`clat link`)

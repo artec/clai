@@ -1206,9 +1206,12 @@ impl ConversationModel {
                 failure,
                 ..
             } => self.retry_notice(*retry, *max_retries, &failure.message),
-            ReplayEvent::ModelFailover { from_model, to_model, reason_kind, .. } => {
-                self.failover_notice(from_model, to_model, reason_kind)
-            }
+            ReplayEvent::ModelFailover {
+                from_model,
+                to_model,
+                reason_kind,
+                ..
+            } => self.failover_notice(from_model, to_model, reason_kind),
         }
     }
 

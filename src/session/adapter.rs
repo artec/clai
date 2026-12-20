@@ -148,11 +148,7 @@ pub(crate) fn original_tool_result_seq(
 }
 
 /// 在 `result_seq` 及之前事件中定位对应 `call_id` 的工具名（按同 `call_id` 出现序号对齐）。
-pub(crate) fn resolve_tool_name(
-    events: &[SessionEvent],
-    result_seq: u64,
-    call_id: &str,
-) -> String {
+pub(crate) fn resolve_tool_name(events: &[SessionEvent], result_seq: u64, call_id: &str) -> String {
     if call_id.is_empty() {
         return String::new();
     }

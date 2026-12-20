@@ -301,7 +301,9 @@ impl TestModelScript for FailoverScript {
             return Err(ModelError::with_kind(self.fail_kind, "upstream 503"));
         }
         let text = format!("answered by {model}");
-        events.emit(crate::ModelEvent::TextDelta { delta: text.clone() });
+        events.emit(crate::ModelEvent::TextDelta {
+            delta: text.clone(),
+        });
         Ok(ModelResponse {
             text,
             tool_calls: Vec::new(),
@@ -453,7 +455,10 @@ fn failover_skips_tiny_context_and_prevents_loops() {
     assert!(rx.recv_timeout(crate::test_support::HANG).unwrap().is_err());
     // primary 失败 2 次 -> 跳过 tiny（容量不足）-> backup 失败 2 次 -> 停止（绝不回环 primary）。
     let calls = trace.lock().unwrap().clone();
-    assert_eq!(calls, vec!["deterministic", "deterministic", "backup", "backup"]);
+    assert_eq!(
+        calls,
+        vec!["deterministic", "deterministic", "backup", "backup"]
+    );
     app.close().unwrap();
     crate::test_support::cleanup_tree(storage.parent().unwrap());
 }
@@ -492,11 +497,20 @@ fn goal_handoff_disabled_blocks_configuration_and_save_validates_allowance() {
     let goal = app
         .goal_service()
         .unwrap()
-        .create("Ship it", GoalAcceptance::User, GoalLimits::default(), false)
+        .create(
+            "Ship it",
+            GoalAcceptance::User,
+            GoalLimits::default(),
+            false,
+        )
         .unwrap();
     assert!(
-        app.workflow_configure_goal_handoff(&goal.state.id, goal.state.revision, Some(&failover_on))
-            .is_err()
+        app.workflow_configure_goal_handoff(
+            &goal.state.id,
+            goal.state.revision,
+            Some(&failover_on)
+        )
+        .is_err()
     );
     app.close().unwrap();
     crate::test_support::cleanup_tree(storage.parent().unwrap());
@@ -543,7 +557,10 @@ fn circuit_open_skips_primary_and_all_open_picks_shortest_cooldown() {
         .unwrap();
     handle.join().unwrap();
     assert_eq!(
-        rx.recv_timeout(crate::test_support::HANG).unwrap().unwrap().output,
+        rx.recv_timeout(crate::test_support::HANG)
+            .unwrap()
+            .unwrap()
+            .output,
         "answered by backup"
     );
     assert_eq!(trace.lock().unwrap().as_slice(), &["backup"]);

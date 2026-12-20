@@ -32,33 +32,106 @@ const PUMP_POLL_INTERVAL: Duration = Duration::from_millis(40);
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 const BUSY_WAIT_LIMIT: Duration = Duration::from_secs(30);
 
-/// 跨线程取消句柄：WS 读线程收到 `session/cancel` 时直接取消对应工作区活跃回合。
+// 后端串行处理回合。目录映射不能授予取消权限，只有当前请求持有自己的运行句柄。
 #[derive(Default)]
 pub(crate) struct ClatCancelHandle {
-    sessions: Mutex<HashMap<String, Arc<ServeShared>>>,
+    active: Mutex<Option<RemoteRun>>,
 }
 
+struct RemoteRun {
+    session_id: String,
+    cancelled: bool,
+    handle: Option<crate::RunHandle>,
+}
+
+pub(super) struct RemoteTurn<'a>(&'a ClatCancelHandle);
+
 impl ClatCancelHandle {
-    pub(super) fn track(&self, session_id: String, shared: Arc<ServeShared>) {
-        self.sessions
+    pub(super) fn begin(&self, id: &str) -> RemoteTurn<'_> {
+        let mut slot = self.active.lock().expect("remote turn");
+        debug_assert!(slot.is_none());
+        *slot = Some(RemoteRun {
+            session_id: id.into(),
+            cancelled: false,
+            handle: None,
+        });
+        RemoteTurn(self)
+    }
+}
+
+impl RemoteTurn<'_> {
+    pub(super) fn cancelled(&self) -> bool {
+        self.0
+            .active
             .lock()
-            .expect("atlink cancel handle lock")
-            .insert(session_id, shared);
+            .expect("remote turn")
+            .as_ref()
+            .is_none_or(|run| run.cancelled)
+    }
+
+    pub(super) fn attach(&self, handle: &crate::RunHandle) {
+        let mut slot = self.0.active.lock().expect("remote turn");
+        let run = slot.as_mut().expect("registered remote turn");
+        if run.cancelled {
+            handle.cancel();
+        }
+        run.handle = Some(handle.clone());
+    }
+}
+
+impl Drop for RemoteTurn<'_> {
+    fn drop(&mut self) {
+        self.0.active.lock().expect("remote turn").take();
     }
 }
 
 impl CancelHandle for ClatCancelHandle {
     fn cancel_session(&self, session_id: &str) {
-        let target = self
-            .sessions
-            .lock()
-            .expect("atlink cancel handle lock")
-            .get(session_id)
-            .cloned();
-        if let Some(shared) = target {
-            shared.cancel_active_run();
+        let mut slot = self.active.lock().expect("remote turn");
+        if let Some(run) = slot.as_mut().filter(|r| r.session_id == session_id) {
+            run.cancelled = true;
+            if let Some(handle) = &run.handle {
+                handle.cancel();
+            }
         }
     }
+}
+
+enum PromptTarget {
+    Existing(String),
+    Pending(u64),
+}
+
+impl PromptTarget {
+    // 与 start_run 共用同一把应用锁，避免附件下载期间桌面切换导致串会话。
+    fn select(
+        &self,
+        app: &mut crate::TrustedProjectApplication,
+        shared: &ServeShared,
+    ) -> Result<(), ClientError> {
+        let current = app.current_session_id();
+        match self {
+            Self::Pending(generation) => {
+                if current.is_some() || *generation != shared.selection_generation() {
+                    return Err(ClientError::Backend("stale_session".into()));
+                }
+            }
+            Self::Existing(target) => {
+                if !current.is_some_and(|id| id.as_str() == target) {
+                    app.switch_session(SessionId::new(target.clone()))
+                        .map_err(|error| ClientError::Backend(error.to_string()))?;
+                    shared.advance_selection_generation();
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+struct SessionAlias {
+    shared: Arc<ServeShared>,
+    materialized_id: Option<String>,
+    generation: u64,
 }
 
 /// 面向 `atlink-client` 的 CLAT 原生后端实现。
@@ -67,7 +140,10 @@ pub(crate) struct ClatAtlinkBackend {
     locale: RemoteLocale,
     local_perm_tx: mpsc::Sender<LocalPermissionCommand>,
     pub(super) cancel_handle: Arc<ClatCancelHandle>,
-    session_routes: HashMap<String, Arc<ServeShared>>,
+    session_routes: HashMap<String, Option<Arc<ServeShared>>>,
+    session_aliases: HashMap<String, SessionAlias>,
+    #[cfg(test)]
+    pub(super) before_start: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl ClatAtlinkBackend {
@@ -82,6 +158,9 @@ impl ClatAtlinkBackend {
             local_perm_tx,
             cancel_handle: Arc::new(ClatCancelHandle::default()),
             session_routes: HashMap::new(),
+            session_aliases: HashMap::new(),
+            #[cfg(test)]
+            before_start: None,
         }
     }
 
@@ -116,11 +195,61 @@ impl ClatAtlinkBackend {
         ))
     }
 
-    fn resolve_route_for_session(&self, session_id: &str) -> Arc<ServeShared> {
+    fn resolve_prompt(&self, id: &str) -> Option<(Arc<ServeShared>, PromptTarget)> {
+        let shared = self.session_routes.get(id)?.as_ref()?.clone();
+        let target = match self.session_aliases.get(id) {
+            Some(alias) if !Arc::ptr_eq(&alias.shared, &shared) => return None,
+            Some(alias) => match &alias.materialized_id {
+                Some(real) => PromptTarget::Existing(real.clone()),
+                None => PromptTarget::Pending(alias.generation),
+            },
+            None => PromptTarget::Existing(id.to_owned()),
+        };
+        Some((shared, target))
+    }
+
+    fn refused(
+        &self,
+        emit: &mut dyn FnMut(TurnStreamEvent),
+        key: &str,
+    ) -> Result<String, ClientError> {
+        // 返回终态，避免只发 RPC 错误导致云端一直等待。
+        emit(TurnStreamEvent::TextDelta(
+            self.locale.current().text(key).to_owned(),
+        ));
+        Ok("cancelled".into())
+    }
+
+    #[cfg(test)]
+    pub(super) fn route_for_session(&self, session_id: &str) -> Option<Arc<ServeShared>> {
+        self.session_routes.get(session_id)?.clone()
+    }
+
+    pub(super) fn track_session_route(&mut self, session_id: String, shared: Arc<ServeShared>) {
+        // prompt 只有会话编号。若两个不同工作区声明同一编号，禁止后来的目录覆盖原路由。
         self.session_routes
-            .get(session_id)
-            .cloned()
-            .unwrap_or_else(|| Arc::clone(&self.default_shared))
+            .entry(session_id)
+            .and_modify(|route| {
+                if route
+                    .as_ref()
+                    .is_some_and(|existing| !Arc::ptr_eq(existing, &shared))
+                {
+                    *route = None;
+                }
+            })
+            .or_insert(Some(shared));
+        self.default_shared
+            .atlink_mapped_chats
+            .store(self.session_routes.len(), Ordering::Release);
+    }
+
+    fn record_session(&mut self, id: &str, real_id: String, shared: &Arc<ServeShared>) {
+        self.track_session_route(real_id.clone(), Arc::clone(shared));
+        if let Some(alias) = self.session_aliases.get_mut(id)
+            && Arc::ptr_eq(&alias.shared, shared)
+        {
+            alias.materialized_id = Some(real_id);
+        }
     }
 
     fn bind_or_open_session(
@@ -139,7 +268,7 @@ impl ClatAtlinkBackend {
                     .to_owned(),
             ));
         }
-        let session_id = {
+        let (session_id, fresh_alias) = {
             let mut app = shared.app.lock().expect("application lock");
             if let Some(target_id) = requested_id.filter(|id| !id.is_empty()) {
                 let current_matches = app
@@ -150,29 +279,44 @@ impl ClatAtlinkBackend {
                         .map_err(|error| ClientError::Backend(error.to_string()))?;
                     shared.advance_selection_generation();
                 }
-                target_id.to_owned()
+                (target_id.to_owned(), None)
             } else if !force_new && let Some(current) = app.current_session_id() {
                 // 默认首次接入：承接电脑 CLAT 当前会话，实现电脑 ↔ 手机同会话无缝续聊。
                 if private_session(current.as_str()) {
                     return Err(ClientError::Backend("private_session".into()));
                 }
-                current.as_str().to_owned()
+                (current.as_str().to_owned(), None)
             } else {
                 app.new_session()
                     .map_err(|error| ClientError::Backend(error.to_string()))?;
                 shared.advance_selection_generation();
-                app.current_session_id()
-                    .map(|id| id.as_str().to_owned())
-                    .unwrap_or_else(|| format!("clat-{}", uuid::Uuid::new_v4()))
+                match app.current_session_id() {
+                    Some(id) => (id.as_str().to_owned(), None),
+                    None => (
+                        format!("clat-{}", uuid::Uuid::new_v4()),
+                        Some(shared.selection_generation()),
+                    ),
+                }
             }
         };
-        self.session_routes
-            .insert(session_id.clone(), Arc::clone(shared));
-        self.default_shared
-            .atlink_mapped_chats
-            .store(self.session_routes.len(), Ordering::Release);
-        self.cancel_handle
-            .track(session_id.clone(), Arc::clone(shared));
+        self.session_aliases.retain(|id, alias| {
+            if alias.materialized_id.is_none() && Arc::ptr_eq(&alias.shared, shared) {
+                self.session_routes.remove(id);
+                return false;
+            }
+            true
+        });
+        if let Some(generation) = fresh_alias {
+            self.session_aliases.insert(
+                session_id.clone(),
+                SessionAlias {
+                    shared: Arc::clone(shared),
+                    materialized_id: None,
+                    generation,
+                },
+            );
+        }
+        self.track_session_route(session_id.clone(), Arc::clone(shared));
         Ok(session_id)
     }
 }
@@ -256,8 +400,16 @@ impl AgentBackend for ClatAtlinkBackend {
             .map_err(|error| ClientError::Backend(error.to_string()))?;
         sessions.retain(|s| !s.archived && !private_session(s.id.as_str()));
         sessions.sort_by_key(|s| std::cmp::Reverse(s.last_activity_ms));
+        // 最近恢复的旧会话可能不在最新 30 项中，仍须让手机确认它的路由。
+        if let Some(index) = sessions
+            .iter()
+            .position(|s| Some(s.id.as_str()) == current_id.as_deref())
+            && index >= 30
+        {
+            sessions.swap(29, index);
+        }
         sessions.truncate(30);
-        let metadata = sessions
+        let metadata: Vec<SessionMetadata> = sessions
             .into_iter()
             .map(|s| {
                 let sid = s.id.as_str().to_owned();
@@ -270,6 +422,9 @@ impl AgentBackend for ClatAtlinkBackend {
                 }
             })
             .collect();
+        for session in &metadata {
+            self.track_session_route(session.session_id.clone(), Arc::clone(&shared));
+        }
         Ok(Some(metadata))
     }
 
@@ -279,23 +434,23 @@ impl AgentBackend for ClatAtlinkBackend {
         emit_event: &mut dyn FnMut(TurnStreamEvent),
         request_permission: PermissionRequester<'_>,
     ) -> Result<String, ClientError> {
-        let session_id = params
-            .get("sessionId")
-            .and_then(Value::as_str)
-            .unwrap_or("default")
-            .to_owned();
         if params["_meta"].get(CAP_BRIEFINGS_FOLLOWUP).is_some() {
             return self.run_briefing(&params, emit_event);
         }
-        if private_session(&session_id) {
-            return Err(ClientError::Backend("private_session".into()));
-        }
+        let session_id = params["sessionId"].as_str().unwrap_or_default();
+        let Some((shared, target)) = self.resolve_prompt(session_id) else {
+            return self.refused(emit_event, "atlink.session_unavailable");
+        };
         let delivery_id = extract_delivery_id(&params);
         let prompt_text = extract_prompt_text(&params)?;
-        let shared = self.resolve_route_for_session(&session_id);
         let rpc_id = format!("atlink-{delivery_id}");
-
-        claim_run_slot_with_wait(&shared, &rpc_id, emit_event)?;
+        let cancel = self.cancel_handle.clone();
+        let turn = cancel.begin(session_id);
+        match claim_run_slot_with_wait(&shared, &rpc_id, emit_event, &turn) {
+            Ok(true) => (),
+            Ok(false) => return Ok("cancelled".into()),
+            Err(_) => return self.refused(emit_event, "atlink.workspace_busy"),
+        }
         let (bridge_tx, bridge_rx) = mpsc::channel();
         let (completion_tx, completion_rx) = mpsc::channel();
 
@@ -308,20 +463,19 @@ impl AgentBackend for ClatAtlinkBackend {
         let input = match input {
             Ok(input) => input,
             Err(_) => {
-                // A bare RPC error leaves the Hub waiting for a terminal receipt.
                 shared.release_run_claim();
-                emit_event(TurnStreamEvent::TextDelta(
-                    self.locale
-                        .current()
-                        .text("atlink.attachment_unavailable")
-                        .to_owned(),
-                ));
-                return Ok("cancelled".to_owned());
+                return self.refused(emit_event, "atlink.attachment_unavailable");
             }
         };
+        #[cfg(test)]
+        if let Some(hook) = self.before_start.take() {
+            hook();
+        }
         let started = start_clat_run(
             &shared,
-            &session_id,
+            session_id,
+            target,
+            &turn,
             input.message,
             self.locale.clone(),
             bridge_tx,
@@ -330,20 +484,18 @@ impl AgentBackend for ClatAtlinkBackend {
         );
         let (handle, actual_session_id) = match started {
             Ok(pair) => pair,
-            Err(error) => {
+            Err(_) => {
                 shared.release_run_claim();
-                return Err(error);
+                if turn.cancelled() {
+                    return Ok("cancelled".into());
+                }
+                return self.refused(emit_event, "atlink.session_unavailable");
             }
         };
+        turn.attach(&handle);
         if let Some(real_id) = actual_session_id {
-            self.session_routes
-                .insert(real_id.clone(), Arc::clone(&shared));
-            self.default_shared
-                .atlink_mapped_chats
-                .store(self.session_routes.len(), Ordering::Release);
-            self.cancel_handle.track(real_id, Arc::clone(&shared));
+            self.record_session(session_id, real_id, &shared);
         }
-
         let run_result =
             pump_run_until_settled(&bridge_rx, &completion_rx, emit_event, request_permission);
         let stop_reason = classify_stop_reason(&run_result);
@@ -356,6 +508,8 @@ impl AgentBackend for ClatAtlinkBackend {
 fn start_clat_run(
     shared: &Arc<ServeShared>,
     session_id: &str,
+    target: PromptTarget,
+    turn: &RemoteTurn<'_>,
     message: PendingMessage,
     locale: RemoteLocale,
     bridge_tx: mpsc::Sender<BridgeEvent>,
@@ -376,11 +530,18 @@ fn start_clat_run(
         local_perm_tx,
     ));
     let mut app = shared.app.lock().expect("application lock");
+    if turn.cancelled() {
+        return Err(ClientError::Backend("cancelled".into()));
+    }
+    target.select(&mut app, shared)?;
     if app
         .current_session_id()
         .is_some_and(|id| private_session(id.as_str()))
     {
         return Err(ClientError::Backend("private_session".into()));
+    }
+    if turn.cancelled() {
+        return Err(ClientError::Backend("cancelled".into()));
     }
     let handle = app
         .start_run(ApplicationRunRequest {
@@ -400,12 +561,16 @@ pub(super) fn claim_run_slot_with_wait(
     shared: &ServeShared,
     rpc_id: &str,
     emit_event: &mut dyn FnMut(TurnStreamEvent),
-) -> Result<(), ClientError> {
+    turn: &RemoteTurn<'_>,
+) -> Result<bool, ClientError> {
     let deadline = Instant::now() + BUSY_WAIT_LIMIT;
     let mut last_beat = Instant::now();
     loop {
+        if turn.cancelled() {
+            return Ok(false);
+        }
         if shared.try_claim_run(rpc_id, now_ms()) {
-            return Ok(());
+            return Ok(true);
         }
         if Instant::now() >= deadline {
             return Err(ClientError::Backend(

@@ -23,10 +23,10 @@ impl Run<'_> {
                 return Ok(response);
             }
             let error = result.unwrap_err();
-            if self.cancel.is_cancelled() || error.kind() == ModelErrorKind::Cancelled {
-                if let Some(failover) = &mut self.failover {
-                    failover.record_cancelled();
-                }
+            if (self.cancel.is_cancelled() || error.kind() == ModelErrorKind::Cancelled)
+                && let Some(failover) = &mut self.failover
+            {
+                failover.record_cancelled();
             }
             // The configured model window is authoritative. A provider
             // capacity rejection is reported verbatim: never guess a smaller

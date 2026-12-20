@@ -10,7 +10,8 @@ use std::sync::atomic::Ordering;
 pub(in crate::application) struct ActiveContext {
     pub(in crate::application) compactor: Option<Arc<dyn HistoryCompactor>>,
     pub(in crate::application) pruner: Option<Arc<crate::plugins::ResultPruner>>,
-    pub(in crate::application) output_shield: Option<Arc<dyn crate::plugins::services::ToolOutputShield>>,
+    pub(in crate::application) output_shield:
+        Option<Arc<dyn crate::plugins::services::ToolOutputShield>>,
     /// 输出护盾单次写入水位线：仅处理大于该 seq 的新产出工具结果，绝不回改既有历史前缀。
     pub(in crate::application) shielded_watermark: Option<u64>,
     pub(in crate::application) image_offload: Option<Arc<crate::plugins::ImageOffloadPolicy>>,
@@ -43,11 +44,7 @@ impl RequestContextManager for ActiveContext {
         std::mem::take(&mut self.history_changed)
     }
 
-    fn switch_model(
-        &mut self,
-        config: &ModelConfig,
-        credentials: &ProviderCredentials,
-    ) {
+    fn switch_model(&mut self, config: &ModelConfig, credentials: &ProviderCredentials) {
         self.config = config.clone();
         self.credentials = credentials.clone();
         self.switched_first_request = true;

@@ -464,7 +464,10 @@ fn resolve_and_freeze(
         monitor: optional(manager, MONITOR_SERVICE)?,
         compactor: optional(manager, COMPACTION_SERVICE)?,
         pruner: optional(manager, crate::plugins::services::TOOL_PRUNER_SERVICE)?,
-        output_shield: optional(manager, crate::plugins::services::TOOL_OUTPUT_SHIELD_SERVICE)?,
+        output_shield: optional(
+            manager,
+            crate::plugins::services::TOOL_OUTPUT_SHIELD_SERVICE,
+        )?,
         image_offload: optional(manager, crate::plugins::services::IMAGE_OFFLOAD_SERVICE)?,
         todo: optional(manager, TODO_SERVICE)?,
         titler: optional(manager, SESSION_TITLE_SERVICE)?,

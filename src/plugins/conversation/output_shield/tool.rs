@@ -79,7 +79,10 @@ fn parse_args(args: &Value) -> Result<ParsedArgs<'_>, ToolError> {
         .as_object()
         .ok_or_else(|| ToolError::new("tool_output_search requires a JSON object"))?;
     for key in obj.keys() {
-        if !matches!(key.as_str(), "event_seq" | "query" | "offset" | "session_id") {
+        if !matches!(
+            key.as_str(),
+            "event_seq" | "query" | "offset" | "session_id"
+        ) {
             return Err(ToolError::new(format!("unknown argument `{key}`")));
         }
     }
@@ -284,11 +287,9 @@ fn redact_value(value: &Value, depth: usize) -> Value {
                 })
                 .collect(),
         ),
-        Value::Array(list) => Value::Array(
-            list.iter()
-                .map(|v| redact_value(v, depth + 1))
-                .collect(),
-        ),
+        Value::Array(list) => {
+            Value::Array(list.iter().map(|v| redact_value(v, depth + 1)).collect())
+        }
         other => other.clone(),
     }
 }

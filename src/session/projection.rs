@@ -2338,11 +2338,15 @@ mod tests {
         reg.fold_all(&events).unwrap();
 
         // 当前 surface 仍通过 seq=4 指向原始 seq=3，可读取原文并解析真实 tool_name。
-        let (orig_seq, orig) = reg.archived_tool_result(3).expect("visible archived result");
+        let (orig_seq, orig) = reg
+            .archived_tool_result(3)
+            .expect("visible archived result");
         assert_eq!(orig_seq, 3);
         assert_eq!(orig.tool_name, "run_command");
         assert_eq!(orig.output.as_str(), Some("full archived output"));
-        let (orig_seq2, orig2) = reg.archived_tool_result(4).expect("visible via replace seq");
+        let (orig_seq2, orig2) = reg
+            .archived_tool_result(4)
+            .expect("visible via replace seq");
         assert_eq!(orig_seq2, 3);
         assert_eq!(orig2.tool_name, "run_command");
 

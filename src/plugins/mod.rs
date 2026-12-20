@@ -90,12 +90,12 @@ pub(crate) use process::acceptance::{
     command_observation, command_plan, prior_command_matches, task_checkers,
 };
 
+pub(crate) use conversation::output_shield::execution_tool as target_output_shield_tool;
 pub(crate) use goal::execution_tool as target_goal_tool;
 pub(crate) use instructions::execution_observer as target_instruction_observer;
 pub(crate) use permission::execution_factory as target_permission_factory;
 pub(crate) use plan_mode::execution_tool as target_plan_tool;
 pub(crate) use todo::execution_tool as target_todo_tool;
-pub(crate) use conversation::output_shield::execution_tool as target_output_shield_tool;
 
 pub(crate) use conversation::compaction::CompactionCandidate;
 #[cfg(all(test, feature = "runtime-tests"))]

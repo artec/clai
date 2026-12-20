@@ -19,7 +19,9 @@ mod response;
 mod state;
 mod steering;
 mod tools;
-pub(crate) use context::{FailoverTarget, ModelFailover, ModelFailoverNotice, RequestContextManager};
+pub(crate) use context::{
+    FailoverTarget, ModelFailover, ModelFailoverNotice, RequestContextManager,
+};
 use state::{EvidenceTracker, StepState};
 use steering::SteeringSealGuard;
 pub(crate) use steering::{PushOutcome, SteeringQueue};

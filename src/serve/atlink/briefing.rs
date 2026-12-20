@@ -263,7 +263,10 @@ impl ClatAtlinkBackend {
             .route(&t)
             .map_err(|_| denied())?;
         let rpc = format!("atlink-{delivery}");
-        claim_run_slot_with_wait(&shared, &rpc, emit)?;
+        let turn = self.cancel_handle.begin(id);
+        if !claim_run_slot_with_wait(&shared, &rpc, emit, &turn)? {
+            return Ok("cancelled".into());
+        }
         let (completion, rx) = mpsc::channel();
         let request = crate::application::AutomaticRequest {
             completion,
@@ -287,7 +290,7 @@ impl ClatAtlinkBackend {
             shared.release_run_claim();
             return Err(denied());
         };
-        self.cancel_handle.track(id.to_owned(), shared.clone());
+        turn.attach(&handle);
         let result = loop {
             match rx.recv_timeout(Duration::from_secs(2)) {
                 Ok(result) => break Some(result),

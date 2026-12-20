@@ -306,13 +306,15 @@ mod tests {
         // The upstream set is sorted; every entry is known and the surface
         // subset is exactly the five released message types, including
         // the protected system head and V4 developer messages.
-        assert_eq!(KNOWN_EVENT_TYPES.len(), 70);
+        // The 71st seat is the opt-in failover audit event
+        // "clat/model-failover" (four gates: failover_tests).
+        assert_eq!(KNOWN_EVENT_TYPES.len(), 71);
         assert_eq!(
             KNOWN_EVENT_TYPES
                 .iter()
                 .collect::<std::collections::BTreeSet<_>>()
                 .len(),
-            70,
+            71,
             "each vocabulary seat must be unique"
         );
         assert!(is_known_type("user/message"));

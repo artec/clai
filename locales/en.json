@@ -5180,6 +5180,8 @@
   "worktree.fork_format": "Update the original conversation to the current CLAT session format before forking.",
   "worktree.switch_failed": "Could not open the worktree at {path}. Returned to the previous project. {detail}",
   "worktree.git_unavailable": "Git is required to manage worktrees. Install it and make sure it is on PATH.",
+  "atlink.session_unavailable": "Could not send to the selected conversation. Refresh and select it again.",
+  "atlink.workspace_busy": "Your computer is busy. Please try again later.",
   "atlink.attachment_unavailable": "Could not read the attachment. Upload it again to retry.",
   "atlink.perm_allow_once": "Allow once",
   "atlink.perm_reject_once": "Deny",

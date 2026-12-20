@@ -132,10 +132,8 @@ impl TrustedProjectApplication {
                 }
                 let allowance_provider = allowance_provider(&config, &credentials, &self.control);
                 let allowance_supported = allowance_provider.is_some();
-                let provider = allowance_provider.map_or_else(
-                    || config.protocol.to_string(),
-                    str::to_owned,
-                );
+                let provider =
+                    allowance_provider.map_or_else(|| config.protocol.to_string(), str::to_owned);
                 let name = id.strip_prefix("profile:").unwrap_or(&config.model);
                 let entry = GlmCodingEntry::from_gateway(&config.endpoint)
                     .map(|entry| entry.as_str())
