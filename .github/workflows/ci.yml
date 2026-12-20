@@ -231,7 +231,11 @@ jobs:
           prefix-key: v2-rust-ci
 
       - name: Test
-        timeout-minutes: 15
+        # 30 min: warm runs fit in ~12, but a rust-cache miss (profile/toolchain
+        # change) adds a ~7 min cold rebuild on the slower Windows runner —
+        # 15 min cancelled the first such run before the suite finished and a
+        # cancelled job saves no cache, looping the cold build (run 50649548429).
+        timeout-minutes: 30
         # Same product workspace members as Linux; never narrow this to -p clat.
         # windows_sandbox is included: its native ACL/token/Job acceptance has
         # no self-skip path; provider unavailable is a failed test.
