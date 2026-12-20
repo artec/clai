@@ -76,6 +76,8 @@ class SourceExportTests(unittest.TestCase):
         self.assertIn("source-files.py | docker run", entrypoint)
         self.assertIn("--null --no-recursion -T -", entrypoint)
         self.assertIn("scripts/gates.sh --ci", entrypoint)
+        self.assertIn("--faces|--face", entrypoint)
+        self.assertIn('scripts/gates.sh --ci --face "$CI_BOX_FACES"', entrypoint)
         gates = (SCRIPT_ROOT / "gates.sh").read_text().replace("\r\n", "\n")
         self.assertIn("test_ci_box_sources.py", gates)
 

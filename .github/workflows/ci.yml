@@ -4,9 +4,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    # 每周日 UTC 03:00 全量兜底，防止路径规划出现长期盲区。
+    - cron: '0 3 * * 0'
   # 六平台插件性能基线平时不跑（2026-11-05 负责人裁定：push 墙钟由其
   # 最慢腿 34min 主导，不值）。发布前手动到 Actions 页 Run workflow
-  # 勾选 perf 跑一次全基线；push/PR 路径零变化。
+  # 勾选 perf 跑一次全基线；普通 workflow_dispatch 仍按全量常规面执行。
   workflow_dispatch:
     inputs:
       perf:
@@ -16,8 +19,8 @@ on:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  # 手动基线跑（可长达 34 分钟）不得被后续 push 的自动取消杀掉。
-  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+  # 手动基线跑与每周定时全量兜底不得被后续 push 的自动取消杀掉。
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && github.event_name != 'schedule' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -25,10 +28,19 @@ env:
 
 jobs:
   desktop-plan:
+    name: Plan checks
     runs-on: ubuntu-24.04
     outputs:
       native: ${{ steps.changes.outputs.native }}
       tooling: ${{ steps.changes.outputs.tooling }}
+      lint_faces: ${{ steps.ci.outputs.lint_faces }}
+      lint_needs_rust: ${{ steps.ci.outputs.lint_needs_rust }}
+      linux_test: ${{ steps.ci.outputs.linux_test }}
+      linux_gated: ${{ steps.ci.outputs.linux_gated }}
+      web_faces: ${{ steps.ci.outputs.web_faces }}
+      web_needs_rust: ${{ steps.ci.outputs.web_needs_rust }}
+      windows_clippy: ${{ steps.ci.outputs.windows_clippy }}
+      windows_test: ${{ steps.ci.outputs.windows_test }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -38,12 +50,58 @@ jobs:
           bun-version: 1.3.14
       - id: changes
         run: bun desktop/scripts/check-plan.ts
+      - id: ci
+        run: bun scripts/ci-plan.ts
 
-  check:
-    name: Format, lint, test
-    # 钉版（同 release.yml 先例）：ubuntu-latest 将于 2026-10-19 迁往
-    # Ubuntu 26；CI 平台变更须显式验证后再切换，不随 label 漂移。
+  linux-lint:
+    name: "Linux: lint & contracts"
+    needs: desktop-plan
+    if: needs.desktop-plan.outputs.lint_faces != ''
+    # 钉版（同 release.yml 先例）：不随 ubuntu-latest 漂移。
     runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Checkout sibling atlink
+        if: needs.desktop-plan.outputs.lint_needs_rust == 'true'
+        shell: bash
+        run: bash scripts/checkout-atlink.sh
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: needs.desktop-plan.outputs.lint_needs_rust == 'true'
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2.9.2
+        if: needs.desktop-plan.outputs.lint_needs_rust == 'true'
+        with:
+          # Do not restore older caches containing target/doc: rust-cache 2.9.2
+          # mistakes rustdoc's source directories named tests for build output.
+          prefix-key: v2-rust-ci
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+
+      - name: Run Linux lint and contract faces
+        timeout-minutes: 20
+        run: scripts/gates.sh --ci --face "${{ needs.desktop-plan.outputs.lint_faces }}"
+
+      # Documentation is checked above, but is not a published CI artifact.
+      # Keep it out of the cache plugin's post-job target traversal, including
+      # when a later gate fails after cargo doc has already succeeded.
+      - name: Exclude generated documentation from Rust cache
+        if: always() && needs.desktop-plan.outputs.lint_needs_rust == 'true'
+        shell: bash
+        run: rm -rf -- target/doc
+
+  linux-test:
+    name: "Linux: Rust tests"
+    needs: desktop-plan
+    if: needs.desktop-plan.outputs.linux_test == 'true'
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v5
 
@@ -52,49 +110,79 @@ jobs:
         run: bash scripts/checkout-atlink.sh
 
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
 
       - uses: Swatinem/rust-cache@v2.9.2
         with:
-          # Do not restore older caches containing target/doc: rust-cache 2.9.2
-          # mistakes rustdoc's source directories named tests for build output.
-          prefix-key: v1-rust-without-doc
+          prefix-key: v2-rust-ci
+
+      - name: Run Linux Rust test faces
+        timeout-minutes: 20
+        run: scripts/gates.sh --ci --face test,wasm_net
+
+  linux-gated:
+    name: "Linux: gated tests"
+    needs: desktop-plan
+    if: needs.desktop-plan.outputs.linux_gated == 'true'
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Checkout sibling atlink
+        shell: bash
+        run: bash scripts/checkout-atlink.sh
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2.9.2
+        with:
+          prefix-key: v2-rust-ci
 
       - uses: actions/setup-node@v5
         with:
           node-version: 22
 
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.3.14
+      - name: Run Linux gated tests
+        timeout-minutes: 20
+        run: scripts/gates.sh --ci --face gated
 
-      - name: Complete Linux gates
-        # This is the whole sequential gate, including cold Rust builds and
-        # the real JS component probe. Run 39561574997 exhausted 15 minutes.
-        # Keep per-test/tool deadlines unchanged; bound the aggregate instead.
-        timeout-minutes: 30
-        # Workspace default-members cover both product crates. Shared gates also
-        # install the pinned official web recipe and run the isolated JS component
-        # experiment before the ignored MCP tests.
-        run: scripts/gates.sh --ci
+  linux-web:
+    name: "Linux: web & SDK"
+    needs: desktop-plan
+    if: needs.desktop-plan.outputs.web_faces != ''
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v5
 
-      # Documentation is checked above, but is not a published CI artifact.
-      # Keep it out of the cache plugin's post-job target traversal, including
-      # when a later gate fails after cargo doc has already succeeded.
-      - name: Exclude generated documentation from Rust cache
-        if: always()
+      - name: Checkout sibling atlink
+        if: needs.desktop-plan.outputs.web_needs_rust == 'true'
         shell: bash
-        run: rm -rf -- target/doc
+        run: bash scripts/checkout-atlink.sh
 
-  # F-W1（2026-08-22 复核派工）：Windows 测试腿——收口所有
-  # `#[cfg(windows)]` 代码与测试的历史性 CI 零覆盖，并完成 FP-05
-  # （替换原子性）偏差裁定的实机验证：`upgrade::` 的 stage/swap/
-  # 回滚测试在真 Windows 文件系统语义（rename-no-replace、运行中
-  # exe 占用）下常跑。门控腿（python3 假 server / node e2e）不在
-  # Windows 跑——那些 fixture 依赖 POSIX shell 形态。
-  windows:
-    name: Test (windows-latest)
+      - uses: dtolnay/rust-toolchain@stable
+        if: needs.desktop-plan.outputs.web_needs_rust == 'true'
+
+      - uses: Swatinem/rust-cache@v2.9.2
+        if: needs.desktop-plan.outputs.web_needs_rust == 'true'
+        with:
+          prefix-key: v2-rust-ci
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Run Linux web and SDK faces
+        timeout-minutes: 20
+        run: scripts/gates.sh --ci --face "${{ needs.desktop-plan.outputs.web_faces }}"
+
+  # F-W1：Windows 腿拆为 clippy 与 test 并行 job，受 plan 门控，缩短最长腿墙钟。
+  windows-clippy:
+    name: "Windows: clippy & installer"
+    needs: desktop-plan
+    if: needs.desktop-plan.outputs.windows_clippy == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -113,12 +201,34 @@ jobs:
           components: clippy
 
       - uses: Swatinem/rust-cache@v2.9.2
+        with:
+          prefix-key: v2-rust-ci
 
       # Target-specific cfg arms used to accumulate warnings that macOS/Linux
       # clippy could not see. Keep the complete Windows code/test surface
-      # warning-free before executing the native filesystem tests below.
+      # warning-free in parallel with the native test job.
       - name: Clippy
+        timeout-minutes: 20
         run: cargo clippy --all-targets --all-features -- -D warnings
+
+  windows-test:
+    name: "Windows: tests"
+    needs: desktop-plan
+    if: needs.desktop-plan.outputs.windows_test == 'true'
+    runs-on: windows-latest
+    env:
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v5
+      - name: Checkout sibling atlink
+        shell: bash
+        run: bash scripts/checkout-atlink.sh
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2.9.2
+        with:
+          prefix-key: v2-rust-ci
 
       - name: Test
         timeout-minutes: 15
@@ -126,7 +236,8 @@ jobs:
         # windows_sandbox is included: its native ACL/token/Job acceptance has
         # no self-skip path; provider unavailable is a failed test.
         # Separate steps preserve each native command's exit status in pwsh.
-        run: cargo test --all-targets --all-features
+        # Single-quoted '--' prevents pwsh from consuming the option terminator.
+        run: python scripts/rust_flake_retry.py --ci cargo test --all-targets --all-features '--'
 
       - name: Test WASM network backend
         timeout-minutes: 15

@@ -362,20 +362,65 @@ After a failure, repair and rerun the failed/affected checks; do not restart
 every already-green check without a reason. Test failures are evidence to
 investigate, not permission to retry until green.
 
-Linux CI and the Linux container call `scripts/gates.sh --ci`, the same full
-sequence without xwin. After the Linux CI gates, an always-run step removes
-generated `target/doc` before Rust cache cleanup; rustdoc validation still
-runs in the shared gates. The cache prefix excludes older caches containing
-those docs, which rust-cache 2.9.2 can misidentify as test build directories.
-This cleanup preserves compilation artifacts and does not run locally or in
-the container, where documentation remains available for inspection.
-Windows CI still runs native clippy and tests on every
-PR/main push. Superseded CI runs for the same ref are cancelled. CI has no
-path-based omissions; it remains the safety net for quick-selection misses.
-The Linux gate step has a 30-minute CI timeout and each Windows test step 15 minutes.
-Windows product and WASM backend tests run in separate steps so a later
-successful native command cannot mask the product suite exit code.
-`scripts/test_ci_windows.py` pins this workflow contract in the shared gates.
+### CI faces, path planning, lock-window retry and box tiers
+
+Every gate step in `scripts/gates.sh` is registered as a stable face in fixed
+execution order:
+
+`selection_contract`, `fmt`, `clippy`, `xwin` (local `--full` only), `rustdoc`,
+`test`, `wasm_net`, `adapter`, `dsh_web`, `market_flavor`, `pwa_web`, `plg3`,
+`gated`.
+
+Use `scripts/gates.sh --full --face A,B` or `scripts/gates.sh --ci --face A,B`
+to execute a subset in registered order (identical commands to the full gate,
+with idempotent prerequisite setup for `dsh_web`/`plg3`/`gated`). `--face` is
+mutually exclusive with `--fast`, `--precommit` and `--rust-only`, and `--ci`
+rejects `--face xwin`.
+
+- **Path-to-face planning (`scripts/ci-plan.ts`).** The `desktop-plan` job in
+  `.github/workflows/ci.yml` computes changed paths across all commits of a
+  push (`event.before..head`) or PR (`pull_request.base.sha..head`) using NUL
+  diffs (`git diff --no-renames -z`), pinned by `scripts/ci-plan.test.ts`:
+  - Docs/metadata/Playwright-only edits (`docs/`, root `README*`, `LICENSE`,
+    `AGENTS.md`, `.agents/`, `.claude/`, `.github/ISSUE_TEMPLATE/`,
+    `.gitignore`, `.editorconfig`, `web/e2e/`) skip all CI faces.
+  - Pure `web/` code runs `pwa_web`; `market/` runs `market_flavor`; JS SDK
+    directories (`sdk/dsh-adapter/`, `sdk/dsh-wasm-flavor/`,
+    `sdk/dsh-wasm-spike/`) run `adapter,dsh_web,market_flavor,plg3`; non-native
+    `desktop/` tooling/UI files run `selection_contract`.
+  - `locales/` and `scripts/i18n-*` run `selection_contract` plus the complete
+    Linux/Windows Rust faces.
+  - Rust sources (`src/`, `crates/`, `tests/`, `benches/`, workspace SDK crates
+    under `sdk/clat-plugin/` and `sdk/wit-proposals/`), `Cargo.toml`/`Cargo.lock`,
+    `rust-toolchain*`, `atlink.rev`, `scripts/`, `.github/workflows/`,
+    installers, native desktop build inputs and **any unknown path** widen to
+    all faces.
+  - **Safety valves:** weekly scheduled runs (`schedule`), `workflow_dispatch`,
+    tag pushes, missing/all-zero/invalid SHAs or failed diffs always widen to
+    all faces.
+- **Parallel Linux and Windows jobs.** Linux splits into four parallel jobs
+  (`linux-lint`, `linux-test`, `linux-gated`, `linux-web`) calling
+  `scripts/gates.sh --ci --face ...`, and Windows splits into two parallel jobs
+  (`windows-clippy` with `install.ps1` parsing, and `windows-test` with
+  separate single-command product and `clat-wasm-net` steps). GitHub
+  "Re-run failed jobs" maps directly to each failed face group. `linux-lint`
+  retains the always-run `rm -rf -- target/doc` cleanup before Rust cache save.
+  `scripts/test_ci_windows.py` and `desktop/scripts/ci-contract.test.ts` pin
+  the workflow/gates parity contract.
+- **Compact test debug info on verdict paths.** `scripts/gates.sh --ci` and the
+  CI test jobs set `CARGO_PROFILE_TEST_DEBUG=line-tables-only` (matching box
+  and remote CI) to reduce test binary link time while keeping panic file/line
+  metadata intact.
+- **Bounded lock-window retry (CI verdict path only).** `scripts/rust_flake_retry.py`
+  runs only in `--ci` mode (remote CI and the Linux box) — never in local
+  `--full` or fast peeling, where flakes must remain visible. It passes
+  `--no-fail-fast` before `--` through `rust_test_ports.py`, parses libtest
+  `failures:` summaries and `---- <name> stdout ----` sections, and performs at
+  most one `--exact` re-run **only** when every failed test carries one of the
+  two verbatim lock-window signatures (`another CLAT process holds this storage
+  root` or `already has an active writer`) and no compilation error, abnormal
+  crash or count mismatch occurred. A passed retry emits a grep-friendly
+  `FLAKY-RETRIED` banner; any other failure or a second failure stays red.
 
 Windows native tests include `tests/windows_sandbox.rs`: the same binary's
 restricted-token runner must allow workspace writes and reject outside writes,
@@ -388,10 +433,18 @@ logged-in guest user; a SYSTEM/service token without a logon SID fails closed.
 It does not modify guest security settings. Local VM results do not replace
 the native windows-latest CI result after the owner's commit and push.
 
-`scripts/ci-box.sh` runs the full Linux gate on a two-CPU container during
-remote release verification (its only flag is `--cpus N`). During
-development, select only the affected platform tests; do not launch the full
-container gate for every platform-related edit.
+`scripts/ci-box.sh` supports two Linux container tiers sharing the same named
+cache volumes:
+
+- **Final verdict box (default):** `scripts/ci-box.sh` runs the complete
+  `scripts/gates.sh --ci` sequence under `--cpus=2` to mirror low-core runner
+  contention during release verification.
+- **Fast iteration box:** `scripts/ci-box.sh --cpus "$(sysctl -n hw.ncpu 2>/dev/null || nproc)" --faces <A,B>`
+  uses all host CPUs and forwards `--faces` to `scripts/gates.sh --ci --face A,B`
+  to iterate or reproduce a single remote red face locally.
+
+During development, select only the affected platform tests; do not launch the
+full container gate for every platform-related edit.
 
 **Peel on the host, box as the single final verdict (2026-12-16).** Before
 launching the container on a fresh tree, run the host fast battery to green

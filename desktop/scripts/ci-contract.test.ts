@@ -31,7 +31,7 @@ test('CI and Docker share the pinned Bun runtime before desktop tooling', () => 
   pinnedBefore(release.jobs.plan!.steps!, 'release.ts matrix');
   pinnedBefore(desktop.jobs.native!.steps!, 'bun install');
   pinnedBefore(release.jobs.build!.steps!, 'bun install');
-  pinnedBefore(workflow('.github/workflows/ci.yml').jobs.check!.steps!, 'scripts/gates.sh');
+  pinnedBefore(workflow('.github/workflows/ci.yml').jobs['linux-lint']!.steps!, 'scripts/gates.sh');
   expect(source('scripts/ci-box/Dockerfile')).toContain('npm install --global bun@1.3.14');
   const gates = source('scripts/gates.sh'); expect(gates).toContain('bun test ./desktop/scripts --timeout 60000'); expect(gates).toContain('typescript/bin/tsc');
 });
