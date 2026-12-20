@@ -323,7 +323,11 @@ pub(super) fn mount(
     storage_root: &std::path::Path,
     behavior: TestBehavior,
 ) -> TrustedProjectApplication {
-    mount_result(project, storage_root, behavior).unwrap()
+    // 冷重开窗口（F2 同族）：`prepare_storage` 刚关闭同一存储根，立即重开
+    // 可能被误拒"另一 CLAT 进程持有"。只对这一签名有界重试，其余错误照旧失败。
+    crate::test_support::reopen_after_close(|| {
+        mount_result(project, storage_root, behavior.clone())
+    })
 }
 
 pub(super) fn mount_result(

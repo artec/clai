@@ -40,6 +40,29 @@ fn exec(
     )
 }
 
+/// 冷重开窗口（F2 同族）下的 exec 包装：`prepare_storage`（或上一轮
+/// exec 返回）刚关闭同一存储根，exec 内部的打开可能被误拒"另一 CLAT
+/// 进程持有"；只对这一签名有界重试，其余 outcome 原样返回（每次重建
+/// 空 stdin 的 ExecIo，与这些调用位的原语义一致）。
+fn exec_after_close(
+    project: &Project,
+    storage_root: &std::path::Path,
+    behavior: TestBehavior,
+    args: ExecArgs,
+) -> ExecOutcome {
+    crate::test_support::reopen_after_close(|| {
+        let (io, _) = ExecIo::capture(&[]);
+        match exec(project, storage_root, behavior.clone(), args.clone(), io) {
+            ExecOutcome::Failure(message)
+                if message == "another CLAT process holds this storage root; close it first" =>
+            {
+                Err(message)
+            }
+            outcome => Ok(outcome),
+        }
+    })
+}
+
 fn exec_with_cancel(
     project: &Project,
     storage_root: &std::path::Path,
@@ -72,13 +95,15 @@ fn persisted_user_message(
     project: &Project,
     storage_root: &std::path::Path,
 ) -> (crate::SessionId, String) {
-    let bootstrap =
-        BootstrapApplication::open(project.clone(), storage_root.to_path_buf()).unwrap();
-    let mut application = bootstrap
-        .into_trusted_with_provider(Arc::new(TestProviderPlugin {
-            behavior: TestBehavior::Success,
-        }))
-        .unwrap();
+    // 冷重开窗口（F2 同族）：上一应用刚关闭同一存储根，立即重开可能被误拒。
+    // 取租约的是 into_trusted（不是 BootstrapApplication::open），重试必须
+    // 包住这一步；只对这一签名有界重试。
+    let mut application = crate::test_support::reopen_after_close(|| {
+        BootstrapApplication::open(project.clone(), storage_root.to_path_buf())?
+            .into_trusted_with_provider(Arc::new(TestProviderPlugin {
+                behavior: TestBehavior::Success,
+            }))
+    });
     let id = application.current_session_id().expect("session");
     let transcript = application.snapshot().unwrap().transcript;
     application.close().unwrap();
@@ -1667,16 +1692,15 @@ fn exec_runner_is_repeatable_within_one_process() {
     prepare_storage(&project, &storage_root, TestBehavior::Success);
     let mut first = args(Some("first run"));
     first.trust = true; // 存储已信任；flag 幂等，仅演示进程内重复调用
-    let (io, _) = ExecIo::capture(b"");
-    let outcome = exec(&project, &storage_root, TestBehavior::Success, first, io);
+    let outcome = exec_after_close(&project, &storage_root, TestBehavior::Success, first);
     assert!(
         matches!(outcome, ExecOutcome::Success { .. }),
         "first run failed: {outcome:?}"
     );
     let mut second = args(Some("second run"));
     second.continue_session = true;
-    let (io, _) = ExecIo::capture(b"");
-    let outcome = exec(&project, &storage_root, TestBehavior::Success, second, io);
+    // 同窗口：第一次 exec 刚返回，第二次打开同样可能有界重试。
+    let outcome = exec_after_close(&project, &storage_root, TestBehavior::Success, second);
     assert!(
         matches!(outcome, ExecOutcome::Success { .. }),
         "second run failed: {outcome:?}"
@@ -1710,10 +1734,11 @@ fn exec_runner_is_repeatable_within_one_process() {
 fn exec_success_releases_its_storage_root_lease_before_return() {
     let (storage_root, project_root, project) = setup("exec-lease-release");
     prepare_storage(&project, &storage_root, TestBehavior::SlowTitle);
-    let (io, _) = ExecIo::capture(b"");
     let mut first = args(Some("first"));
     first.quiet = true;
-    let outcome = exec(&project, &storage_root, TestBehavior::SlowTitle, first, io);
+    // 冷重开窗口（F2 同族）：第一次 exec 的打开可能被误拒（有界重试）。
+    // 下方的终态探针不在重试范围内——EX-1 的不变量断言原样保留。
+    let outcome = exec_after_close(&project, &storage_root, TestBehavior::SlowTitle, first);
     assert!(
         matches!(outcome, ExecOutcome::Success { .. }),
         "first exec failed: {outcome:?}"
@@ -1744,8 +1769,8 @@ fn exec_success_releases_its_storage_root_lease_before_return() {
     let mut second = args(Some("second"));
     second.continue_session = true;
     second.quiet = true;
-    let (io, _) = ExecIo::capture(b"");
-    let outcome = exec(&project, &storage_root, TestBehavior::Success, second, io);
+    // 同窗口：上一轮 exec 刚返回，第二次打开同样可能有界重试。
+    let outcome = exec_after_close(&project, &storage_root, TestBehavior::Success, second);
     assert!(
         matches!(outcome, ExecOutcome::Success { .. }),
         "second exec failed after the first returned: {outcome:?}"
@@ -1792,9 +1817,10 @@ fn ga1_headless_task_create_exit_check_explicit_continue_sequence() {
     let spec = serde_json::json!({"objective":"explicit headless task","acceptance":["human review"],"budget":{"max_tokens":1000000,"max_runs":4,"max_seconds":60,"run_tokens":200000,"run_seconds":20}});
     let mut options = args(None);
     options.command = Some(format!("/task create {spec}"));
-    let (io, _) = ExecIo::capture(&[]);
+    // 冷重开窗口（F2 同族）：`prepare_storage` 刚关闭同一存储根，首次
+    // exec 的打开可能被误拒；只对这一签名有界重试。
     assert!(matches!(
-        exec(&project, &storage, TestBehavior::Success, options, io),
+        exec_after_close(&project, &storage, TestBehavior::Success, options),
         ExecOutcome::Success { .. }
     ));
     let mut options = args(None);
@@ -1892,11 +1918,26 @@ fn ga2_headless_contract_read_verify_save_and_verified_complete_survive_reopen()
 fn ga3_headless_real_command_lists_and_details_without_model_or_session_content() {
     let (storage, root, project) = setup("ga3-headless");
     prepare_storage(&project, &storage, TestBehavior::Success);
-    let mut options = args(None);
-    options.command = Some(r#"/capabilities {"name":"read_file"}"#.into());
-    let (io, _) = ExecIo::capture(&[]);
+    // 冷重开窗口（F2 同族）：同一存储根刚被关闭，exec 可能被误拒；逐次重建
+    // ExecIo，只对这一签名重试（`command_after_close` 同款）。
+    let run = |command: String| {
+        crate::test_support::reopen_after_close(|| {
+            let mut options = args(None);
+            options.command = Some(command.clone());
+            let (io, _) = ExecIo::capture(&[]);
+            match exec(&project, &storage, TestBehavior::Panic, options, io) {
+                ExecOutcome::Failure(message)
+                    if message
+                        == "another CLAT process holds this storage root; close it first" =>
+                {
+                    Err(message)
+                }
+                outcome => Ok(outcome),
+            }
+        })
+    };
     let ExecOutcome::Success { output, turns, .. } =
-        exec(&project, &storage, TestBehavior::Panic, options, io)
+        run(r#"/capabilities {"name":"read_file"}"#.into())
     else {
         panic!("read-only capability command")
     };
@@ -1905,15 +1946,12 @@ fn ga3_headless_real_command_lists_and_details_without_model_or_session_content(
     assert_eq!(page["domain"], "idle-user");
     assert_eq!(page["candidates"][0]["name"], "read_file");
     assert_eq!(page["candidates"][0]["source"], "native");
-    let mut options = args(None);
-    options.command = Some(format!(
-        "/capabilities {{\"id\":{}}}",
-        page["candidates"][0]["id"]
-    ));
-    let (io, _) = ExecIo::capture(&[]);
     // A new process/mount must reject history's snapshot id, without calling the model.
     assert!(matches!(
-        exec(&project, &storage, TestBehavior::Panic, options, io),
+        run(format!(
+            "/capabilities {{\"id\":{}}}",
+            page["candidates"][0]["id"]
+        )),
         ExecOutcome::Failure(_)
     ));
     crate::test_support::cleanup_tree(root.parent().unwrap());

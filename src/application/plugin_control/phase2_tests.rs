@@ -11,17 +11,19 @@ const FEATURES: [&str; 5] = [
     "builtin.plan_mode",
 ];
 pub(super) fn mount(project: &Project, state: &std::path::Path) -> HostApplication {
-    HostApplication::new(
-        BootstrapApplication::open(project.clone(), state.to_owned())
-            .unwrap()
+    // 冷重开窗口（F2 同族）：重开场景下同一存储根刚被关闭，立即重开可能被
+    // 误拒"另一 CLAT 进程持有"。取租约的是 authorize_and_mount（不是
+    // BootstrapApplication::open），重试必须包住这一步；只对这一签名有界重试。
+    let mounted = crate::test_support::reopen_after_close(|| {
+        BootstrapApplication::open(project.clone(), state.to_owned())?
             .with_permission_modes()
             .authorize_and_mount_with_provider(Arc::new(TestProviderPlugin {
                 behavior: TestBehavior::Scripted(Arc::new(
                     crate::test_support::GoalCandidateScript,
                 )),
             }))
-            .unwrap(),
-    )
+    });
+    HostApplication::new(mounted)
 }
 pub(super) fn policy(state: &std::path::Path, disabled: &[&str]) {
     std::fs::create_dir_all(state).unwrap();

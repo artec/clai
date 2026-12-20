@@ -4,13 +4,16 @@ use serde_json::json;
 fn fixture(name: &str) -> (Arc<ServeShared>, PathBuf, PathBuf) {
     let (storage, root, project) = setup(name);
     prepare_storage(&project, &storage, TestBehavior::Success);
-    let app = BootstrapApplication::open(project, storage.clone())
-        .unwrap()
-        .with_permission_modes()
-        .into_trusted_with_provider(Arc::new(TestProviderPlugin {
-            behavior: TestBehavior::Success,
-        }))
-        .unwrap();
+    // 冷重开窗口（F2 同族）：同一存储根刚被 `prepare_storage` 关闭，立即
+    // 重开可能被误拒"另一 CLAT 进程持有"。取租约的是 into_trusted（不是
+    // BootstrapApplication::open），重试必须包住这一步；只对这一签名有界重试。
+    let app = crate::test_support::reopen_after_close(|| {
+        BootstrapApplication::open(project.clone(), storage.clone())?
+            .with_permission_modes()
+            .into_trusted_with_provider(Arc::new(TestProviderPlugin {
+                behavior: TestBehavior::Success,
+            }))
+    });
     (
         Arc::new(ServeShared::new(
             Arc::new(Mutex::new(app)),

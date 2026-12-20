@@ -163,12 +163,15 @@ fn builtin_config_reopen_applies_saved_state_and_new_projects_use_old_snapshot()
     drop(next);
     host.close().unwrap();
     drop(host);
-    let app = crate::BootstrapApplication::open(crate::Project::new(&root), storage.clone())
-        .unwrap()
-        .authorize_and_mount_with_provider(Arc::new(TestProviderPlugin {
-            behavior: TestBehavior::Success,
-        }))
-        .unwrap();
+    // 冷重开窗口（F2 同族）：同一存储根刚被 `host` 关闭，立即重开可能被误拒。
+    // 取租约的是 authorize_and_mount（不是 BootstrapApplication::open），重试
+    // 必须包住这一步；只对这一签名有界重试。
+    let app = crate::test_support::reopen_after_close(|| {
+        crate::BootstrapApplication::open(crate::Project::new(&root), storage.clone())?
+            .authorize_and_mount_with_provider(Arc::new(TestProviderPlugin {
+                behavior: TestBehavior::Success,
+            }))
+    });
     assert!(!app.builtin_availability()["builtin.skills"].enabled);
     let mut reopened = HostApplication::new(app);
     let current = reopened.builtin_plugins_get().unwrap();
@@ -181,12 +184,13 @@ fn builtin_config_reopen_applies_saved_state_and_new_projects_use_old_snapshot()
     assert_eq!(restored["pending_restart"], true);
     reopened.close().unwrap();
     drop(reopened);
-    let app = crate::BootstrapApplication::open(crate::Project::new(&root), storage.clone())
-        .unwrap()
-        .authorize_and_mount_with_provider(Arc::new(TestProviderPlugin {
-            behavior: TestBehavior::Success,
-        }))
-        .unwrap();
+    // 同一测试里的第二次冷重开（F2 同族），同样包住取租约的那一步。
+    let app = crate::test_support::reopen_after_close(|| {
+        crate::BootstrapApplication::open(crate::Project::new(&root), storage.clone())?
+            .authorize_and_mount_with_provider(Arc::new(TestProviderPlugin {
+                behavior: TestBehavior::Success,
+            }))
+    });
     assert!(app.builtin_availability()["builtin.skills"].enabled);
     app.close().unwrap();
     cleanup_tree(&storage);

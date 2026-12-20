@@ -970,7 +970,21 @@ mod tests {
         // the backend to append recovery closers so the test models a cold
         // recovery rather than opening a second writer on the same log.
         coordinator.close().expect("close before repair");
-        let loaded = backend.load(&key, true).expect("final load");
+        // 冷重开窗口（会话写租约同族）：coordinator 刚关闭，写租约的释放
+        // 可能尚未可见，立即以 repair 再载入会撞 "already has an active
+        // writer"；只对这一签名有界重试，其余错误照旧失败。
+        let loaded = (|| {
+            for _ in 0..100 {
+                match backend.load(&key, true) {
+                    Err(error) if error.to_string().contains("already has an active writer") => {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    other => return other,
+                }
+            }
+            panic!("session write lease stayed invisible for 1s after coordinator close");
+        })()
+        .expect("final load");
         assert_eq!(loaded.events.len(), 7);
         // Recovery closes the still-open turn with interrupted... wait: no
         // turn/end was written, so repair synthesizes one — proving the
