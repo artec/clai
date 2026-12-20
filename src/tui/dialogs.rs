@@ -566,7 +566,7 @@ pub(super) fn render_trust_dialog(
     let layout = size.layout(area, 0, lines.len(), footer.len());
     let visible = usize::from(layout.body.height);
     let max = lines.len().saturating_sub(visible);
-    paint_dialog(frame, layout.outer, locale.text("tui.trust_title"), false);
+    popup::paint_panel(frame, layout.outer, locale.text("tui.trust_title"));
     let page: Vec<_> = lines
         .into_iter()
         .skip(offset.min(max))

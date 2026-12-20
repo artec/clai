@@ -10,6 +10,7 @@ use super::run_admission::{PreparedRun, committed_error};
 use super::run_context::RunContextSnapshot;
 use super::run_lifecycle::{ApplicationRunDone, ApplicationRunFailure, ApplicationRunResult};
 use super::title::AutotitleJob;
+pub(super) mod failover;
 pub(super) mod goal_handoff;
 pub(super) mod handoff_models;
 mod preparation;
@@ -219,6 +220,8 @@ struct RunWorkerDeps {
     sessions: Arc<crate::session::use_cases::SessionService>,
     agent: Arc<dyn crate::plugins::services::AgentRuntime>,
     providers: Arc<crate::plugins::services::ProviderRegistry>,
+    tools: Arc<crate::tool::ToolRegistry>,
+    failover_setup: Option<failover::FailoverSetup>,
     process_service: Arc<crate::process::ProcessService>,
     jobs: Option<Arc<crate::background_jobs::JobRegistry>>,
     monitor: Option<Arc<dyn crate::plugins::services::MonitorService>>,
@@ -627,6 +630,17 @@ impl RunWorkerDeps {
         spec: RunExecutionSpec,
         resources: WorkerResources,
     ) -> (Self, Box<dyn EventSink + Send>) {
+        let failover_setup = failover::build_failover_setup(
+            &spec.config,
+            &spec.credentials,
+            &app.control,
+            &app.config,
+            &app.providers,
+            &app.circuit_breaker,
+            &resources.cancel,
+            app.subagents.clone(),
+            Arc::clone(&resources.slots.plugin_host),
+        );
         let mut deps = RunWorkerDeps {
             workflow: app.workflow.clone(),
             config_store: app.config.clone(),
@@ -637,6 +651,8 @@ impl RunWorkerDeps {
             sessions: Arc::clone(&app.sessions),
             agent: Arc::clone(&app.agent),
             providers: Arc::clone(&app.providers),
+            tools: Arc::clone(&app.tools),
+            failover_setup,
             process_service: Arc::clone(&app.process_service),
             jobs: app.jobs.clone(),
             monitor: app.monitor.clone(),

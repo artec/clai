@@ -1342,6 +1342,13 @@ view models, and channel multiplexing. They do not create providers, tools,
 storage, MCP processes, or run workers. An approver adapter and user-question
 adapter translate core requests into dialog state.
 
+Centered dialogs use `popup::paint_dialog`. The first dialog drawn in a
+frame dims the background once, so nested dialogs keep their parent readable.
+Custom centered widgets that draw their own borders call `popup::prepare_dialog`.
+Startup screens, conversation search and the block viewer use
+`popup::paint_panel` to share the border without dimming the background.
+Inline docks and composer suggestions keep their own rendering paths.
+
 The transcript caches display block heights and row offsets for the current
 width and disclosure state. It locates the visible blocks by row and reuses
 that geometry for drawing, mouse targets, and turn navigation. After a width
@@ -2502,3 +2509,26 @@ and the route transition after journal and process settlement; admission of
 the next synthetic round follows that commit. Credentials remain in the
 control store, and the new route keeps the frozen execution permission policy.
 Human stop, verification and durable permission facts retain their lifecycle roles.
+
+### Automatic model failover and circuit breaker
+
+The user-authorized `HandoffSettings` queue carries two orthogonal switches:
+`useForGoal` (default `true` when absent from legacy settings) and
+`useForFailover` (default `false`, opt-in). When `useForFailover` is enabled and
+at least one distinct configured backup exists, `RunWorkerDeps` freezes a
+`FailoverSetup` and passes a `FailoverController` implementing `run::ModelFailover`
+into `Run` alongside `RetryPolicy::for_failover()` (`max_attempts: 2`, immediate
+handoff on `RateLimited` with `Retry-After >= 15s`). Failover is strictly gated
+to `!delivered && !cancel.is_cancelled()` and the typed error whitelist
+`Transport | Server | RateLimited | QuotaExhausted`. `Run` updates its active
+model, options, capabilities, context window, `runtime_context.model`, tool
+access/definitions, and `ActiveContext` route; `SessionRecorder` closes the
+failed attempt/step, updates route metadata (preserving pending `"initial"` /
+`"resume"` header reasons and otherwise setting `"change"`), and records the
+ignorable log-only `clat/model-failover` event (`version: 1`, four-gate catalog
+registration with `ModelFailoverUnit` checkpoint/restore and `ReplayEvent`
+parity). The saved primary selection (`app.model_state()`) is never mutated.
+A bounded (64-entry) process-local `ModelCircuitBreaker` shared across runs on
+`TrustedProjectApplication` tracks `Closed / Open / HalfOpen` state using only
+`(protocol, normalized_endpoint, model, sha256(key))`, with single-flight
+half-open probes released on success, failure, cancellation, or drop.

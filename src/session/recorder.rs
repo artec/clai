@@ -388,6 +388,8 @@ pub(crate) struct SessionRecorder {
     header_reason: Option<&'static str>,
     /// Canonical request/header body from the real model-request inputs.
     request_header: Value,
+    /// 故障转移暂时剥离 `view_image` 时保留原始定义，切回支持图模型时恢复。
+    stashed_view_image: Option<Value>,
     request_witness_pending: bool,
     tool_registry: Option<Arc<crate::tool::ToolRegistry>>,
     /// V3 protected-head bookkeeping: the journaled system head's journal
@@ -460,6 +462,7 @@ impl SessionRecorder {
             model: model.into(),
             header_reason,
             request_header: request_header.header,
+            stashed_view_image: None,
             request_witness_pending: false,
             tool_registry: request_header.tool_registry,
             system_head_seq: request_header.system_head.as_ref().map(|(seq, _)| *seq),
@@ -622,6 +625,73 @@ impl SessionRecorder {
             self.append_quietly(event);
         }
         self.prepare_context_boundary()
+    }
+
+    /// 故障转移前落盘失败尝试并关闭当前 step（不结束 user turn）。
+    pub(crate) fn finish_failover_failure(
+        &mut self,
+        kind: crate::model::ModelErrorKind,
+    ) -> Result<(), String> {
+        let usage = self.stream_usage.take();
+        if let Some(usage) = &usage {
+            self.assistant_stream.push(
+                crate::session::event::now_ms(),
+                serde_json::json!({"type":"usage","usage":usage_value(usage)}),
+            );
+        }
+        let code = match kind {
+            crate::model::ModelErrorKind::Transport => "transport",
+            crate::model::ModelErrorKind::Server => "server",
+            crate::model::ModelErrorKind::RateLimited => "rate_limited",
+            crate::model::ModelErrorKind::QuotaExhausted => "quota_exhausted",
+            _ => "other",
+        };
+        self.assistant_stream.push(
+            crate::session::event::now_ms(),
+            serde_json::json!({
+                "type": "finish",
+                "reason": {"kind": "error", "failure": {"message": "model failover triggered", "code": code}},
+            }),
+        );
+        self.assistant_attempt();
+        let actual = usage.map(|usage| usage.input_tokens.saturating_add(usage.output_tokens));
+        if actual.is_none()
+            && let Some(ledger) = &self.budget.ledger
+        {
+            ledger.commit_pending();
+        }
+        for event in self.budget.crossing_events(actual, 0) {
+            self.append_quietly(event);
+        }
+        self.prepare_context_boundary()
+    }
+
+    /// 切换后续 step 的记录路由，下次 `open_step()` 自动落盘 `request/header`。
+    /// 保留已挂起的 `"initial"` / `"resume"` 原因，仅在未设置时置为 `"change"`。
+    pub(crate) fn switch_model_route(
+        &mut self,
+        provider: &str,
+        model: &str,
+        route_patch: serde_json::Map<String, Value>,
+        strip_view_image: bool,
+    ) {
+        self.provider = provider.to_owned();
+        self.model = model.to_owned();
+        if let Some(current) = self.request_header.as_object_mut() {
+            current.extend(route_patch);
+        }
+        if let Some(tools) = self.request_header["tools"].as_array_mut() {
+            if strip_view_image {
+                if let Some(index) = tools.iter().position(|tool| tool["name"] == "view_image") {
+                    self.stashed_view_image = Some(tools.remove(index));
+                }
+            } else if let Some(saved) = self.stashed_view_image.take()
+                && !tools.iter().any(|tool| tool["name"] == "view_image")
+            {
+                tools.push(saved);
+            }
+        }
+        self.header_reason.get_or_insert("change");
     }
 
     /// A compaction boundary closes a complete step, without ending the user turn.

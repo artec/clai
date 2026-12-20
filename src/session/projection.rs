@@ -68,6 +68,7 @@ impl ProjectionRegistry {
                 Box::new(StatsUnit::default()),
                 Box::new(CompactionUnit::default()),
                 Box::new(RequestHeaderUnit::default()),
+                Box::new(ModelFailoverUnit::default()),
             ],
         }
     }
@@ -1755,6 +1756,52 @@ impl ProjectionUnit for RequestHeaderUnit {
     }
     fn restore(&mut self, row: &CheckpointRow) -> Result<(), String> {
         self.header = row.val.get("header").cloned();
+        self.as_of = row.seq;
+        Ok(())
+    }
+}
+
+/// 跟踪会话内模型故障转移计数与最近一次切换摘要，支持完整 checkpoint/restore。
+struct ModelFailoverUnit {
+    count: u64,
+    last: Option<Value>,
+    as_of: i64,
+}
+
+impl Default for ModelFailoverUnit {
+    fn default() -> Self {
+        Self {
+            count: 0,
+            last: None,
+            as_of: -1,
+        }
+    }
+}
+
+impl ProjectionUnit for ModelFailoverUnit {
+    fn key(&self) -> &'static str {
+        "modelFailover"
+    }
+    fn state_version(&self) -> u64 {
+        1
+    }
+    fn as_of(&self) -> i64 {
+        self.as_of
+    }
+    fn fold(&mut self, event: &SessionEvent) -> Result<(), String> {
+        if event.event_type == "clat/model-failover" {
+            self.count = self.count.saturating_add(1);
+            self.last = Some(event.data.clone());
+        }
+        self.as_of = event.seq as i64;
+        Ok(())
+    }
+    fn snapshot(&self) -> Value {
+        json!({ "count": self.count, "last": self.last })
+    }
+    fn restore(&mut self, row: &CheckpointRow) -> Result<(), String> {
+        self.count = row.val.get("count").and_then(Value::as_u64).unwrap_or(0);
+        self.last = row.val.get("last").filter(|v| !v.is_null()).cloned();
         self.as_of = row.seq;
         Ok(())
     }

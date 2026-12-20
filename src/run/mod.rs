@@ -19,7 +19,7 @@ mod response;
 mod state;
 mod steering;
 mod tools;
-pub(crate) use context::RequestContextManager;
+pub(crate) use context::{FailoverTarget, ModelFailover, ModelFailoverNotice, RequestContextManager};
 use state::{EvidenceTracker, StepState};
 use steering::SteeringSealGuard;
 pub(crate) use steering::{PushOutcome, SteeringQueue};
@@ -28,6 +28,10 @@ pub(crate) type RequestNotice = Box<dyn FnMut() -> Option<String> + Send>;
 
 pub(crate) struct Run<'a> {
     model: &'a mut dyn Model,
+    /// 故障转移切换后的托管模型实例；存在时 `active_model()` 优先使用它。
+    owned_model: Option<Box<dyn Model>>,
+    failover: Option<Box<dyn ModelFailover>>,
+    base_request_tail: Option<String>,
     tools: &'a ToolRegistry,
     permissions: &'a dyn PermissionPolicy,
     project: &'a Project,
@@ -70,6 +74,9 @@ impl<'a> Run<'a> {
     ) -> Self {
         Self {
             model,
+            owned_model: None,
+            failover: None,
+            base_request_tail: None,
             tools,
             permissions,
             project,
@@ -126,8 +133,35 @@ impl<'a> Run<'a> {
     }
 
     pub(crate) fn with_model_options(mut self, options: ModelOptions) -> Self {
+        self.base_request_tail = options.request_tail.clone();
         self.model_options = options;
         self
+    }
+
+    pub(crate) fn with_failover(mut self, failover: Option<Box<dyn ModelFailover>>) -> Self {
+        self.failover = failover;
+        self
+    }
+
+    pub(super) fn active_model(&mut self) -> &mut dyn Model {
+        match &mut self.owned_model {
+            Some(model) => model.as_mut(),
+            None => self.model,
+        }
+    }
+
+    pub(super) fn active_provider(&self) -> &str {
+        match &self.owned_model {
+            Some(model) => model.provider(),
+            None => self.model.provider(),
+        }
+    }
+
+    pub(super) fn active_model_id(&self) -> &str {
+        match &self.owned_model {
+            Some(model) => model.model_id(),
+            None => self.model.model_id(),
+        }
     }
 
     pub(crate) fn with_context_window(mut self, window: Option<u32>) -> Self {

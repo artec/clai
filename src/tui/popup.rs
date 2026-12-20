@@ -376,8 +376,59 @@ pub(crate) struct DialogSections {
     pub(crate) footer: Rect,
 }
 
-pub(crate) fn paint_dialog(frame: &mut Frame, rect: Rect, title: &str, warning: bool) {
+// Like COMPACT, this is scoped to synchronous rendering on the UI thread.
+// A nested editor or an approval above another dialog must not dim its parent.
+#[derive(Clone, Copy)]
+enum Backdrop {
+    Standalone,
+    Pending,
+    Painted,
+}
+
+thread_local! {
+    static BACKDROP: std::cell::Cell<Backdrop> = const { std::cell::Cell::new(Backdrop::Standalone) };
+}
+
+#[must_use]
+pub(super) struct DialogFrame(Backdrop);
+
+pub(super) fn begin_dialog_frame() -> DialogFrame {
+    DialogFrame(BACKDROP.replace(Backdrop::Pending))
+}
+
+impl Drop for DialogFrame {
+    fn drop(&mut self) {
+        BACKDROP.set(self.0);
+    }
+}
+
+/// Start a centered dialog, including custom widgets that draw their own border.
+pub(super) fn prepare_dialog(frame: &mut Frame, rect: Rect) {
+    let state = BACKDROP.get();
+    if !matches!(state, Backdrop::Painted) {
+        if matches!(state, Backdrop::Pending) {
+            BACKDROP.set(Backdrop::Painted);
+        }
+        frame.render_widget(
+            Block::default().style(Style::default().add_modifier(Modifier::DIM)),
+            frame.area(),
+        );
+    }
     clear_popup_with_guards(frame, rect);
+}
+
+pub(crate) fn paint_dialog(frame: &mut Frame, rect: Rect, title: &str, warning: bool) {
+    prepare_dialog(frame, rect);
+    paint_border(frame, rect, title, warning);
+}
+
+/// Startup screens and non-modal panels share the border, without a backdrop.
+pub(super) fn paint_panel(frame: &mut Frame, rect: Rect, title: &str) {
+    clear_popup_with_guards(frame, rect);
+    paint_border(frame, rect, title, false);
+}
+
+fn paint_border(frame: &mut Frame, rect: Rect, title: &str, warning: bool) {
     let title = truncate_display_width(title, usize::from(rect.width.saturating_sub(8)));
     frame.render_widget(modal_block(&title, warning), rect);
 }
@@ -665,6 +716,40 @@ mod tests {
         assert!(truncated.contains('…'), "over-wide bodies truncate");
     }
     use ratatui::{Terminal, backend::TestBackend};
+
+    #[test]
+    fn centered_dialog_preserves_and_dims_existing_content_without_app_state() {
+        let mut terminal = Terminal::new(TestBackend::new(40, 12)).unwrap();
+        terminal
+            .draw(|frame| {
+                frame.buffer_mut()[(0, 0)].set_char('X');
+                paint_dialog(frame, Rect::new(4, 2, 32, 8), "", false);
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(0, 0)].symbol(), "X");
+        assert!(buffer[(0, 0)].modifier.contains(Modifier::DIM));
+        assert!(!buffer[(8, 4)].modifier.contains(Modifier::DIM));
+    }
+
+    #[test]
+    fn backdrop_is_lazy_and_shared_only_within_the_current_frame() {
+        let mut terminal = Terminal::new(TestBackend::new(48, 16)).unwrap();
+        for _ in 0..2 {
+            terminal
+                .draw(|frame| {
+                    let _frame = begin_dialog_frame();
+                    let panel = Rect::new(3, 2, 42, 12);
+                    paint_panel(frame, panel, "");
+                    assert!(!frame.buffer_mut()[(0, 0)].modifier.contains(Modifier::DIM));
+                    paint_dialog(frame, panel, "", false);
+                    assert!(frame.buffer_mut()[(0, 0)].modifier.contains(Modifier::DIM));
+                    paint_dialog(frame, Rect::new(14, 5, 20, 6), "", true);
+                    assert!(!frame.buffer_mut()[(7, 4)].modifier.contains(Modifier::DIM));
+                })
+                .unwrap();
+        }
+    }
 
     /// CP-3（2026-09-02）判别：守卫几何——Clear 恰为 rect 左右各扩
     /// 1 列、纵向不扩。pre-fix（上下各扩 1 行的历史对称实现）本测试

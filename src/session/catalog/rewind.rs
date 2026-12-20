@@ -76,6 +76,7 @@ fn is_rewindable_observation(event: &SessionEvent, failed: bool) -> bool {
             | "step/end"
             | "llm/retry"
             | "llm/retry-started"
+            | "clat/model-failover"
             | "compaction/start"
             | "compaction/summary"
             | "compaction/end"

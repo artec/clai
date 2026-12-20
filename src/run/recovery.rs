@@ -9,6 +9,9 @@ impl Run<'_> {
         state: &mut StepState,
         events: &mut dyn EventSink,
     ) -> Result<ModelResponse, RunError> {
+        if let Some(target) = self.preflight_failover(&input) {
+            input = self.apply_failover_target(target, input, state, events)?;
+        }
         loop {
             let (result, partial, delivered, usage) =
                 self.capacity_attempt(&input, state.turn, events);
@@ -16,23 +19,15 @@ impl Run<'_> {
                 state.usage.add_assign(&usage);
             }
             if let Ok(response) = result {
-                if !matches!(
-                    response.finish_reason,
-                    FinishReason::Cancelled | FinishReason::Error
-                ) && let Some(usage) = &response.usage
-                    && let Some(manager) = &mut self.context_manager
-                {
-                    manager.observe(
-                        input.instructions.as_deref(),
-                        &input.items,
-                        &input.definitions,
-                        usage,
-                        input.options.request_overhead_tokens(),
-                    );
-                }
+                self.handle_stream_ok(&input, &response);
                 return Ok(response);
             }
             let error = result.unwrap_err();
+            if self.cancel.is_cancelled() || error.kind() == ModelErrorKind::Cancelled {
+                if let Some(failover) = &mut self.failover {
+                    failover.record_cancelled();
+                }
+            }
             // The configured model window is authoritative. A provider
             // capacity rejection is reported verbatim: never guess a smaller
             // tier or rewrite history based on the server's error text.
@@ -58,11 +53,108 @@ impl Run<'_> {
                     }
                 }
             }
+            if let Some(target) = self.try_failover(&error, delivered, &input) {
+                input = self.apply_failover_target(target, input, state, events)?;
+                continue;
+            }
             let mut failure = state.fail(events, &self.steering, format!("model error: {error}"));
             failure.model_kind = Some(error.kind());
             failure.model_hint = error.model_hint();
             return Err(failure);
         }
+    }
+
+    fn handle_stream_ok(&mut self, input: &RequestInputs, response: &ModelResponse) {
+        match response.finish_reason {
+            FinishReason::Cancelled => {
+                if let Some(failover) = &mut self.failover {
+                    failover.record_cancelled();
+                }
+            }
+            FinishReason::Error => {}
+            _ => {
+                if let Some(failover) = &mut self.failover {
+                    failover.record_success();
+                }
+                if let Some(usage) = &response.usage
+                    && let Some(manager) = &mut self.context_manager
+                {
+                    manager.observe(
+                        input.instructions.as_deref(),
+                        &input.items,
+                        &input.definitions,
+                        usage,
+                        input.options.request_overhead_tokens(),
+                    );
+                }
+            }
+        }
+    }
+
+    fn preflight_failover(&mut self, input: &RequestInputs) -> Option<FailoverTarget> {
+        let failover = self.failover.as_mut()?;
+        failover.select_initial(
+            input.instructions.as_deref(),
+            &input.items,
+            &input.definitions,
+            &input.options,
+            &self.tool_access,
+        )
+    }
+
+    fn try_failover(
+        &mut self,
+        error: &ModelError,
+        delivered: bool,
+        input: &RequestInputs,
+    ) -> Option<FailoverTarget> {
+        if delivered || self.cancel.is_cancelled() {
+            return None;
+        }
+        let failover = self.failover.as_mut()?;
+        failover.failover_on_error(
+            error,
+            delivered,
+            input.instructions.as_deref(),
+            &input.items,
+            &input.definitions,
+            &input.options,
+            &self.tool_access,
+        )
+    }
+
+    fn apply_failover_target(
+        &mut self,
+        target: FailoverTarget,
+        input: RequestInputs,
+        state: &mut StepState,
+        events: &mut dyn EventSink,
+    ) -> Result<RequestInputs, RunError> {
+        self.owned_model = Some(target.model);
+        self.model_options = target.model_options;
+        self.capabilities = target.capabilities;
+        self.context_window = target.context_window;
+        self.runtime_context.model = Some(target.serving_model);
+        if let Some(access) = target.tool_access {
+            self.tool_access = access;
+        }
+        if let Some(defs) = target.tool_definitions {
+            self.tool_definitions = Some(defs);
+        }
+        if let Some(manager) = &mut self.context_manager {
+            manager.switch_model(&target.config, &target.credentials);
+        }
+        let notice = target.notice;
+        events.emit(RunEvent::ModelFailover {
+            turn: state.turn,
+            from_model: notice.from_model,
+            to_model: notice.to_model,
+            reason_kind: notice.reason_kind,
+            attempt: notice.attempt,
+            skipped: notice.skipped,
+        });
+        self.rebuild_request_for_model(input.instructions, state)
+            .map_err(|error| state.fail(events, &self.steering, error))
     }
     fn capacity_attempt(
         &mut self,
@@ -81,10 +173,12 @@ impl Run<'_> {
         if let Some(manager) = &mut self.context_manager {
             manager.stage_request(&input.snapshot);
         }
+        let provider = self.active_provider().to_owned();
+        let model_id = self.active_model_id().to_owned();
         events.emit(RunEvent::ModelRequested {
             turn,
-            provider: self.model.provider().to_owned(),
-            model: self.model.model_id().to_owned(),
+            provider,
+            model: model_id,
         });
         if let Some(manager) = &mut self.context_manager
             && let Err(error) = manager.flush_request()
@@ -103,15 +197,17 @@ impl Run<'_> {
             delivered: false,
             last_usage: None,
         };
-        let result = self.model.stream(
+        let cancel = self.cancel.clone();
+        let session_id = self.session_id.clone();
+        let result = self.active_model().stream(
             ModelRequest {
                 instructions: input.instructions.as_deref(),
                 items: &input.items,
                 tools: &input.definitions,
                 options: &input.options,
-                cancel: &self.cancel,
+                cancel: &cancel,
 
-                session_id: self.session_id.as_deref(),
+                session_id: session_id.as_deref(),
             },
             &mut sink,
         );

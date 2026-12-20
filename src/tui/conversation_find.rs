@@ -213,12 +213,7 @@ impl App {
         if layout.head.is_empty() {
             return;
         }
-        paint_dialog(
-            frame,
-            layout.outer,
-            self.locale.text("tui.find_title"),
-            false,
-        );
+        popup::paint_panel(frame, layout.outer, self.locale.text("tui.find_title"));
         let query = self.locale.render(
             &UiMessage::new("tui.find_query")
                 .arg("query", find.query.text())

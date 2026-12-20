@@ -1074,6 +1074,7 @@ fn steering_extends_a_completed_run_and_feeds_the_next_request() {
                     RunEvent::RunCompleted { .. } => "RunCompleted",
                     RunEvent::RunCancelled { .. } => "RunCancelled",
                     RunEvent::RunFailed { .. } => "RunFailed",
+                    RunEvent::ModelFailover { .. } => "ModelFailover",
                 };
                 variant == needle
             })
@@ -1760,6 +1761,7 @@ fn run_event_protocol_order_and_payload_remain_compatible() {
             RunEvent::RunCompleted { .. } => "RunCompleted",
             RunEvent::RunCancelled { .. } => "RunCancelled",
             RunEvent::RunFailed { .. } => "RunFailed",
+            RunEvent::ModelFailover { .. } => "ModelFailover",
         })
         .collect::<Vec<_>>();
     assert_eq!(

@@ -26,6 +26,9 @@ function page() {
     markdown,
     actions: input => Array.from(context.goalHandoffActions(input)),
     label: action => context.goalHandoffAcceptLabel(action),
+    hint: (action, locked, canPause, goalEnabled) => context.goalHandoffHint(action, locked, canPause, goalEnabled),
+    summary: settings => context.handoffSettingsSummaryText(settings),
+    modelLabel: model => context.handoffModelLabel(model),
     language: next => { language = next; },
     render(lastResult) {
       markdown.length = 0;
@@ -71,4 +74,29 @@ test('model handoff offers start before it is on, and stop once it is on', () =>
   assert.deepEqual(view.actions({
     locked: true, canPause: true, settings: true, handoff: true, busy: true, switching: false,
   }), ['pause', 'settings']);
+});
+
+test('model handoff dual switches control summaries, badges, and Goal apply gating', () => {
+  const view = page();
+  assert.deepEqual(view.actions({
+    locked: false, canPause: false, settings: true, handoff: false, busy: false, switching: false, goalEnabled: false,
+  }), ['settings']);
+  assert.equal(view.hint('settings', false, false, false), 'en:workflow.handoff_goal_disabled_hint');
+  assert.equal(
+    view.summary({profiles: ['a', 'b'], threshold: 15, useForGoal: true, useForFailover: true}),
+    'en:workflow.handoff_settings_summary_both{"count":2,"percent":15}',
+  );
+  assert.equal(
+    view.summary({profiles: ['a'], threshold: 15, useForFailover: false}),
+    'en:workflow.handoff_settings_summary{"count":1,"percent":15}',
+  );
+  assert.equal(
+    view.summary({profiles: ['a'], threshold: 15, useForGoal: false, useForFailover: true}),
+    'en:workflow.handoff_settings_summary_failover{"count":1}',
+  );
+  assert.equal(
+    view.summary({profiles: ['a'], threshold: 15, useForGoal: false, useForFailover: false}),
+    'en:workflow.handoff_settings_summary_paused{"count":1}',
+  );
+  assert.ok(view.modelLabel({name: 'custom', provider: 'openai-chat', allowanceSupported: false}).includes('workflow.handoff_no_allowance_badge'));
 });

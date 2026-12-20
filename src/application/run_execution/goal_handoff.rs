@@ -128,6 +128,9 @@ impl TrustedProjectApplication {
         }
         let handoff = settings
             .map(|settings| {
+                if !settings.use_for_goal {
+                    return Err("enable Goal handoff in settings before configuring a Goal queue".into());
+                }
                 self.validate_handoff_settings(settings)?;
                 self.prepare_goal_handoff(settings, goal.state.handoff.as_ref())
             })
@@ -139,7 +142,7 @@ impl TrustedProjectApplication {
     }
 }
 
-fn resolve_route(
+pub(super) fn resolve_route(
     store: &dyn crate::plugins::services::ConfigStore,
     control: &crate::control_storage::ControlStorage,
     route: &HandoffRoute,
@@ -164,7 +167,13 @@ pub(super) struct HandoffChoice {
 
 impl RunWorker {
     pub(super) fn goal_request_notice(&self) -> Option<crate::run::RequestNotice> {
-        if !self.goal_mode {
+        if !self.goal_mode
+            || self
+                .deps
+                .control
+                .goal_handoff()
+                .is_some_and(|settings| !settings.use_for_goal)
+        {
             return None;
         }
         let goal = self.deps.goal_service.0.clone()?;
@@ -186,7 +195,14 @@ impl RunWorker {
         round: &round::SettledRound,
         accounting: &worker::RoundAccounting,
     ) -> Option<HandoffChoice> {
-        if accounting.cancelled || self.deps.cancel.is_cancelled() {
+        if accounting.cancelled
+            || self.deps.cancel.is_cancelled()
+            || self
+                .deps
+                .control
+                .goal_handoff()
+                .is_some_and(|settings| !settings.use_for_goal)
+        {
             return None;
         }
         let goal = self.deps.goal_service.0.as_ref()?;

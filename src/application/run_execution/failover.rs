@@ -1,0 +1,734 @@
+//! 通用模型故障自动转移与进程内轻量三态熔断器。
+//!
+//! 仅在 `!delivered && !cancel.is_cancelled()` 且错误属于白名单故障时，
+//! 按用户显式授权的备选队列切换路由，绝不修改 `app.model_state()`。
+
+use crate::CancelToken;
+use crate::control_storage::ControlStorage;
+use crate::goal::HandoffRoute;
+use crate::model::{
+    ContextBudget, ImageProjectionBudget, Model, ModelConfig, ModelError, ModelErrorKind, ModelItem,
+    ModelOptions, ProviderCredentials,
+};
+use crate::plugins::services::{ConfigStore, ProviderRegistry};
+use crate::providers::RetryPolicy;
+use crate::run::{FailoverTarget, ModelFailover, ModelFailoverNotice};
+use crate::session::recorder::SessionRecorder;
+use crate::tool::{ToolAccessPolicy, ToolDefinition, ToolRegistry};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const FAILURE_THRESHOLD: u32 = 2;
+const BASE_COOLDOWN: Duration = Duration::from_secs(60);
+const MAX_COOLDOWN: Duration = Duration::from_secs(300);
+const MIN_RETRY_AFTER: Duration = Duration::from_secs(15);
+const MAX_CIRCUIT_ENTRIES: usize = 64;
+const MAX_SKIPPED_EVENTS: usize = 32;
+
+/// 仅允许可安全重试的瞬态/额度故障触发自动转移；认证、参数、容量、解码与取消绝不切换。
+pub(crate) fn is_failover_error(kind: ModelErrorKind) -> bool {
+    matches!(
+        kind,
+        ModelErrorKind::Transport
+            | ModelErrorKind::Server
+            | ModelErrorKind::RateLimited
+            | ModelErrorKind::QuotaExhausted
+    )
+}
+
+pub(crate) fn failover_reason_code(kind: ModelErrorKind) -> &'static str {
+    match kind {
+        ModelErrorKind::Transport => "transport",
+        ModelErrorKind::Server => "server",
+        ModelErrorKind::RateLimited => "rate_limited",
+        ModelErrorKind::QuotaExhausted => "quota_exhausted",
+        _ => "transport",
+    }
+}
+
+/// 熔断器路由键：只保存规范化路由与凭证 SHA-256 哈希，绝不保存明文 Key。
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) struct RouteKey {
+    protocol: String,
+    endpoint: String,
+    model: String,
+    key_hash: [u8; 32],
+}
+
+impl RouteKey {
+    pub(crate) fn from_route(config: &ModelConfig, credentials: &ProviderCredentials) -> Self {
+        let endpoint = config.endpoint.trim().trim_end_matches('/').to_ascii_lowercase();
+        let key = credentials.value(0).unwrap_or("").trim();
+        let digest = Sha256::digest(key.as_bytes());
+        let mut key_hash = [0u8; 32];
+        key_hash.copy_from_slice(&digest);
+        Self {
+            protocol: config.protocol.to_string(),
+            endpoint,
+            model: config.model.clone(),
+            key_hash,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct CircuitEntry {
+    consecutive_failures: u32,
+    open_until: Option<Instant>,
+    cooldown_step: u32,
+    probe_in_flight: bool,
+    last_touched: Instant,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum AllowDecision {
+    Allowed { half_open_probe: bool },
+    Open { retry_in: Duration },
+}
+
+/// 进程内跨 Run 共享的轻量三态熔断器（`Closed / Open / HalfOpen`）。
+#[derive(Clone, Default)]
+pub(crate) struct ModelCircuitBreaker {
+    inner: Arc<Mutex<BTreeMap<RouteKey, CircuitEntry>>>,
+}
+
+impl ModelCircuitBreaker {
+    pub(crate) fn allow(&self, key: &RouteKey, now: Instant) -> AllowDecision {
+        let mut map = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(entry) = map.get_mut(key) else {
+            return AllowDecision::Allowed {
+                half_open_probe: false,
+            };
+        };
+        entry.last_touched = now;
+        let Some(until) = entry.open_until else {
+            return AllowDecision::Allowed {
+                half_open_probe: false,
+            };
+        };
+        if now < until {
+            return AllowDecision::Open {
+                retry_in: until.saturating_duration_since(now),
+            };
+        }
+        // 冷却到期进入半开单飞探测：仅允许一个请求通过，避免惊群。
+        if entry.probe_in_flight {
+            return AllowDecision::Open {
+                retry_in: Duration::from_secs(1),
+            };
+        }
+        entry.probe_in_flight = true;
+        AllowDecision::Allowed {
+            half_open_probe: true,
+        }
+    }
+
+    pub(crate) fn record_success(&self, key: &RouteKey, now: Instant) {
+        let mut map = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(entry) = map.get_mut(key) {
+            entry.consecutive_failures = 0;
+            entry.open_until = None;
+            entry.cooldown_step = 0;
+            entry.probe_in_flight = false;
+            entry.last_touched = now;
+        }
+    }
+
+    pub(crate) fn record_cancelled(&self, key: &RouteKey, now: Instant) {
+        let mut map = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(entry) = map.get_mut(key) {
+            entry.probe_in_flight = false;
+            entry.last_touched = now;
+        }
+    }
+
+    pub(crate) fn record_failure(
+        &self,
+        key: &RouteKey,
+        retry_after: Option<Duration>,
+        now: Instant,
+    ) {
+        let mut map = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        evict_if_full(&mut map, key);
+        let entry = map.entry(key.clone()).or_insert(CircuitEntry {
+            consecutive_failures: 0,
+            open_until: None,
+            cooldown_step: 0,
+            probe_in_flight: false,
+            last_touched: now,
+        });
+        entry.last_touched = now;
+        let was_probe = std::mem::replace(&mut entry.probe_in_flight, false);
+        entry.consecutive_failures = entry.consecutive_failures.saturating_add(1);
+        if was_probe || entry.consecutive_failures >= FAILURE_THRESHOLD {
+            let cooldown = next_cooldown(entry.cooldown_step, retry_after);
+            entry.open_until = Some(now + cooldown);
+            entry.cooldown_step = entry.cooldown_step.saturating_add(1);
+        }
+    }
+}
+
+fn evict_if_full(map: &mut BTreeMap<RouteKey, CircuitEntry>, keep: &RouteKey) {
+    if map.len() < MAX_CIRCUIT_ENTRIES || map.contains_key(keep) {
+        return;
+    }
+    let victim = map
+        .iter()
+        .filter(|(_, entry)| !entry.probe_in_flight)
+        .min_by_key(|(_, entry)| entry.last_touched)
+        .map(|(k, _)| k.clone());
+    if let Some(victim) = victim {
+        map.remove(&victim);
+    }
+}
+
+fn next_cooldown(step: u32, retry_after: Option<Duration>) -> Duration {
+    if let Some(hint) = retry_after {
+        return hint.clamp(MIN_RETRY_AFTER, MAX_COOLDOWN);
+    }
+    let factor = 1u32.checked_shl(step.min(4)).unwrap_or(16);
+    BASE_COOLDOWN.saturating_mul(factor).min(MAX_COOLDOWN)
+}
+
+#[derive(Clone)]
+pub(super) struct FailoverSetup {
+    pub(super) routes: Vec<HandoffRoute>,
+    pub(super) breaker: ModelCircuitBreaker,
+    pub(super) providers: Arc<ProviderRegistry>,
+    pub(super) config_store: Arc<dyn ConfigStore>,
+    pub(super) control: Arc<ControlStorage>,
+    pub(super) cancel: CancelToken,
+    pub(super) subagent_service: Option<Arc<crate::subagent::SubagentService>>,
+    pub(super) plugin_host: Arc<crate::plugin_host::PluginHostBridge>,
+}
+
+/// 从用户全局 `goal_handoff` 设置构造本次 Run 冻结的故障转移候选列表。
+/// 仅当 `use_for_failover == true` 且除主模型外存在至少一个已配置可构建备选时返回 `Some`。
+pub(super) fn build_failover_setup(
+    config: &ModelConfig,
+    credentials: &ProviderCredentials,
+    control: &Arc<ControlStorage>,
+    config_store: &Arc<dyn ConfigStore>,
+    providers: &Arc<ProviderRegistry>,
+    breaker: &ModelCircuitBreaker,
+    cancel: &CancelToken,
+    subagent_service: Option<Arc<crate::subagent::SubagentService>>,
+    plugin_host: Arc<crate::plugin_host::PluginHostBridge>,
+) -> Option<FailoverSetup> {
+    let settings = control.goal_handoff()?;
+    if !settings.use_for_failover || settings.profiles.is_empty() || !config.is_configured() {
+        return None;
+    }
+    let primary_key = RouteKey::from_route(config, credentials);
+    let mut routes = vec![HandoffRoute::new(None, config)];
+    let mut seen = BTreeSet::new();
+    seen.insert(primary_key);
+    for source in &settings.profiles {
+        let Some((cand_cfg, cand_creds)) =
+            super::handoff_models::load_route(config_store.as_ref(), control.as_ref(), source)
+        else {
+            continue;
+        };
+        let key = RouteKey::from_route(&cand_cfg, &cand_creds);
+        if !cand_cfg.is_configured() || !seen.insert(key) {
+            continue;
+        }
+        if providers.build(&cand_cfg, &cand_creds).is_err() {
+            continue;
+        }
+        let mut route = HandoffRoute::new(
+            (!source.starts_with("preset:")).then(|| {
+                source
+                    .strip_prefix("profile:")
+                    .unwrap_or(source)
+                    .to_owned()
+            }),
+            &cand_cfg,
+        );
+        route.source = Some(source.clone());
+        routes.push(route);
+    }
+    (routes.len() >= 2).then_some(FailoverSetup {
+        routes,
+        breaker: breaker.clone(),
+        providers: Arc::clone(providers),
+        config_store: Arc::clone(config_store),
+        control: Arc::clone(control),
+        cancel: cancel.clone(),
+        subagent_service,
+        plugin_host,
+    })
+}
+
+pub(super) struct FailoverController {
+    setup: FailoverSetup,
+    recorder: Arc<Mutex<SessionRecorder>>,
+    tools: Arc<ToolRegistry>,
+    current_config: ModelConfig,
+    current_credentials: ProviderCredentials,
+    current_key: RouteKey,
+    current_probe: bool,
+    attempted: BTreeSet<RouteKey>,
+    attempt_count: usize,
+    preflight_done: bool,
+    base_tool_access: Option<ToolAccessPolicy>,
+    base_tool_definitions: Option<Arc<[ToolDefinition]>>,
+    clock: Arc<dyn Fn() -> Instant + Send + Sync>,
+}
+
+impl FailoverController {
+    pub(super) fn new(
+        setup: FailoverSetup,
+        recorder: Arc<Mutex<SessionRecorder>>,
+        tools: Arc<ToolRegistry>,
+        config: ModelConfig,
+        credentials: ProviderCredentials,
+    ) -> Self {
+        Self::with_clock(
+            setup,
+            recorder,
+            tools,
+            config,
+            credentials,
+            Arc::new(Instant::now),
+        )
+    }
+
+    pub(super) fn with_clock(
+        setup: FailoverSetup,
+        recorder: Arc<Mutex<SessionRecorder>>,
+        tools: Arc<ToolRegistry>,
+        config: ModelConfig,
+        credentials: ProviderCredentials,
+        clock: Arc<dyn Fn() -> Instant + Send + Sync>,
+    ) -> Self {
+        let current_key = RouteKey::from_route(&config, &credentials);
+        Self {
+            setup,
+            recorder,
+            tools,
+            current_config: config,
+            current_credentials: credentials,
+            current_key,
+            current_probe: false,
+            attempted: BTreeSet::new(),
+            attempt_count: 0,
+            preflight_done: false,
+            base_tool_access: None,
+            base_tool_definitions: None,
+            clock,
+        }
+    }
+
+    fn resolve_candidate(&self, route: &HandoffRoute) -> Option<(ModelConfig, ProviderCredentials)> {
+        let selected = (self.current_config.clone(), self.current_credentials.clone());
+        super::goal_handoff::resolve_route(
+            self.setup.config_store.as_ref(),
+            self.setup.control.as_ref(),
+            route,
+            &selected,
+        )
+    }
+
+    fn build_model(
+        &self,
+        config: &ModelConfig,
+        credentials: &ProviderCredentials,
+    ) -> Result<Box<dyn Model>, ModelError> {
+        // 先校验一次即时构造，避免选定已失效候选。
+        let _ = self.setup.providers.build(config, credentials)?;
+        let providers = Arc::clone(&self.setup.providers);
+        let cfg = config.clone();
+        let creds = credentials.clone();
+        Ok(crate::providers::retry_model_with(
+            config.protocol.to_string(),
+            config.model.clone(),
+            Box::new(move || providers.build(&cfg, &creds)),
+            RetryPolicy::for_failover(),
+        ))
+    }
+
+    fn push_skipped(skipped: &mut Vec<(String, String)>, model: String, reason: &str) {
+        if skipped.len() < MAX_SKIPPED_EVENTS {
+            skipped.push((model, reason.into()));
+        }
+    }
+
+    fn capture_base_tools(&mut self, access: &ToolAccessPolicy, definitions: &[ToolDefinition]) {
+        if self.base_tool_access.is_none() {
+            self.base_tool_access = Some(access.clone());
+            self.base_tool_definitions = Some(Arc::from(definitions.to_vec()));
+        }
+    }
+
+    fn effective_base<'a>(
+        &'a self,
+        fallback_access: &'a ToolAccessPolicy,
+        fallback_defs: &'a [ToolDefinition],
+    ) -> (&'a ToolAccessPolicy, &'a [ToolDefinition]) {
+        (
+            self.base_tool_access.as_ref().unwrap_or(fallback_access),
+            self.base_tool_definitions
+                .as_deref()
+                .unwrap_or(fallback_defs),
+        )
+    }
+
+    fn evaluate_candidate(
+        &self,
+        route: &HandoffRoute,
+        now: Instant,
+        has_images: bool,
+        instructions: Option<&str>,
+        items: &[ModelItem],
+        base_defs: &[ToolDefinition],
+        options: &ModelOptions,
+        base_access: &ToolAccessPolicy,
+    ) -> Result<Option<(AllowDecision, CandidatePick)>, (String, &'static str)> {
+        let Some((config, credentials)) = self.resolve_candidate(route) else {
+            return Err((route.model.clone(), "profile-changed"));
+        };
+        let key = RouteKey::from_route(&config, &credentials);
+        if self.attempted.contains(&key) {
+            return Ok(None);
+        }
+        let (next_access, next_defs) =
+            restrict_image_tool(&self.tools, &config, base_defs, base_access);
+        let check_defs = next_defs.as_deref().unwrap_or(base_defs);
+        if let Some(reason) = compatibility_skip(
+            &config,
+            has_images,
+            instructions,
+            items,
+            check_defs,
+            options,
+        ) {
+            return Err((config.model.clone(), reason));
+        }
+        let decision = self.setup.breaker.allow(&key, now);
+        let Ok(model) = self.build_model(&config, &credentials) else {
+            if matches!(decision, AllowDecision::Allowed { half_open_probe: true }) {
+                self.setup.breaker.record_cancelled(&key, now);
+            }
+            return Err((config.model.clone(), "profile-unavailable"));
+        };
+        let half_open_probe = matches!(
+            decision,
+            AllowDecision::Allowed {
+                half_open_probe: true
+            }
+        );
+        Ok(Some((
+            decision,
+            CandidatePick {
+                model,
+                config,
+                credentials,
+                key,
+                half_open_probe,
+                tool_access: next_access,
+                tool_definitions: next_defs,
+            },
+        )))
+    }
+
+    fn choose_candidate(
+        &self,
+        now: Instant,
+        has_images: bool,
+        instructions: Option<&str>,
+        items: &[ModelItem],
+        definitions: &[ToolDefinition],
+        options: &ModelOptions,
+        tool_access: &ToolAccessPolicy,
+    ) -> (Option<CandidatePick>, Vec<(String, String)>) {
+        let (base_access, base_defs) = self.effective_base(tool_access, definitions);
+        let mut skipped = Vec::new();
+        let mut best_open: Option<(Duration, CandidatePick)> = None;
+        for route in &self.setup.routes {
+            match self.evaluate_candidate(
+                route,
+                now,
+                has_images,
+                instructions,
+                items,
+                base_defs,
+                options,
+                base_access,
+            ) {
+                Err((model, reason)) => Self::push_skipped(&mut skipped, model, reason),
+                Ok(None) => {}
+                Ok(Some((AllowDecision::Allowed { .. }, pick))) => {
+                    return (Some(pick), skipped);
+                }
+                Ok(Some((AllowDecision::Open { retry_in }, pick))) => {
+                    Self::push_skipped(&mut skipped, pick.config.model.clone(), "circuit-open");
+                    if best_open.as_ref().is_none_or(|(best, _)| retry_in < *best) {
+                        best_open = Some((retry_in, pick));
+                    }
+                }
+            }
+        }
+        (best_open.map(|(_, pick)| pick), skipped)
+    }
+
+    fn apply_pick(
+        &mut self,
+        pick: CandidatePick,
+        reason_kind: &str,
+        skipped: Vec<(String, String)>,
+        close_failed: Option<ModelErrorKind>,
+    ) -> Result<FailoverTarget, String> {
+        let model = pick.model;
+        let from_model = self.current_config.model.clone();
+        let to_model = pick.config.model.clone();
+        let strip_view_image = !pick.config.capabilities.accepts_image_tool_results();
+        let route_patch = super::super::run_context::route_header(&pick.config);
+        {
+            let mut recorder = self
+                .recorder
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(kind) = close_failed {
+                recorder.finish_failover_failure(kind)?;
+            }
+            recorder.switch_model_route(
+                &pick.config.protocol.to_string(),
+                &pick.config.model,
+                route_patch,
+                strip_view_image,
+            );
+        }
+        if let Some(service) = &self.setup.subagent_service {
+            service.update_model(pick.config.clone(), pick.credentials.clone());
+        }
+        self.setup
+            .plugin_host
+            .update_run_model(pick.config.clone(), pick.credentials.clone());
+        let next_options = ModelOptions {
+            output_limit: pick.config.output_limit,
+            temperature: pick.config.temperature,
+            parallel_tool_calls: pick.config.request_parallel_tool_calls(),
+            image_projection: Some(ImageProjectionBudget::for_config(&pick.config)),
+            request_tail: None,
+            ..ModelOptions::default()
+        };
+        let serving_model = super::super::run_context::serving_model(&pick.config);
+        let capabilities = pick.config.capabilities.clone();
+        let context_window = pick.config.max_context_tokens;
+        self.current_config = pick.config.clone();
+        self.current_credentials = pick.credentials.clone();
+        self.current_key = pick.key.clone();
+        self.current_probe = pick.half_open_probe;
+        self.attempted.insert(pick.key);
+        self.attempt_count = self.attempt_count.saturating_add(1);
+        Ok(FailoverTarget {
+            model,
+            model_options: next_options,
+            capabilities,
+            context_window,
+            serving_model,
+            tool_access: pick.tool_access,
+            tool_definitions: pick.tool_definitions,
+            config: pick.config,
+            credentials: pick.credentials,
+            notice: ModelFailoverNotice {
+                from_model,
+                to_model,
+                reason_kind: reason_kind.into(),
+                attempt: self.attempt_count,
+                skipped,
+            },
+        })
+    }
+}
+
+struct CandidatePick {
+    model: Box<dyn Model>,
+    config: ModelConfig,
+    credentials: ProviderCredentials,
+    key: RouteKey,
+    half_open_probe: bool,
+    tool_access: Option<ToolAccessPolicy>,
+    tool_definitions: Option<Arc<[ToolDefinition]>>,
+}
+
+fn compatibility_skip(
+    config: &ModelConfig,
+    has_images: bool,
+    instructions: Option<&str>,
+    items: &[ModelItem],
+    definitions: &[ToolDefinition],
+    options: &ModelOptions,
+) -> Option<&'static str> {
+    if has_images && !config.capabilities.accepts_image_input() {
+        return Some("image-unsupported");
+    }
+    let Ok(budget) = ContextBudget::resolve(config) else {
+        return Some("context-invalid");
+    };
+    if let Some(budget) = budget {
+        let mut target_options = options.clone();
+        target_options.image_projection = Some(ImageProjectionBudget::for_config(config));
+        let estimated = crate::model::estimate_request_tokens_for_config(
+            config,
+            instructions,
+            items,
+            definitions,
+            None,
+        )
+        .saturating_add(target_options.request_overhead_tokens());
+        if estimated > budget.capacity {
+            return Some("context-capacity");
+        }
+    }
+    None
+}
+
+fn restrict_image_tool(
+    tools: &ToolRegistry,
+    config: &ModelConfig,
+    base_definitions: &[ToolDefinition],
+    base_access: &ToolAccessPolicy,
+) -> (Option<ToolAccessPolicy>, Option<Arc<[ToolDefinition]>>) {
+    if !base_definitions.iter().any(|tool| tool.name == "view_image") {
+        return (None, None);
+    }
+    if config.capabilities.accepts_image_tool_results() {
+        return (
+            Some(base_access.clone()),
+            Some(Arc::from(base_definitions.to_vec())),
+        );
+    }
+    let next_access = base_access.clone().with_view_image(false);
+    let next_defs = tools.definitions_for(&next_access).into();
+    (Some(next_access), Some(next_defs))
+}
+
+impl ModelFailover for FailoverController {
+    fn select_initial(
+        &mut self,
+        instructions: Option<&str>,
+        items: &[ModelItem],
+        definitions: &[ToolDefinition],
+        options: &ModelOptions,
+        tool_access: &ToolAccessPolicy,
+    ) -> Option<FailoverTarget> {
+        if self.preflight_done || self.setup.cancel.is_cancelled() {
+            return None;
+        }
+        self.preflight_done = true;
+        self.capture_base_tools(tool_access, definitions);
+        let now = (self.clock)();
+        match self.setup.breaker.allow(&self.current_key, now) {
+            AllowDecision::Allowed { half_open_probe } => {
+                self.current_probe = half_open_probe;
+                None
+            }
+            AllowDecision::Open { .. } => {
+                self.attempted.insert(self.current_key.clone());
+                let has_images = items
+                    .iter()
+                    .flat_map(crate::model::model_item_image_parts)
+                    .next()
+                    .is_some();
+                let (pick, skipped) = self.choose_candidate(
+                    now,
+                    has_images,
+                    instructions,
+                    items,
+                    definitions,
+                    options,
+                    tool_access,
+                );
+                let pick = pick?;
+                self.apply_pick(pick, "circuit_open", skipped, None).ok()
+            }
+        }
+    }
+
+    fn failover_on_error(
+        &mut self,
+        error: &ModelError,
+        delivered: bool,
+        instructions: Option<&str>,
+        items: &[ModelItem],
+        definitions: &[ToolDefinition],
+        options: &ModelOptions,
+        tool_access: &ToolAccessPolicy,
+    ) -> Option<FailoverTarget> {
+        if delivered || self.setup.cancel.is_cancelled() || !is_failover_error(error.kind()) {
+            return None;
+        }
+        let now = (self.clock)();
+        self.capture_base_tools(tool_access, definitions);
+        let retry_after = error.retry_hint().map(|hint| hint.retry_after);
+        self.current_probe = false;
+        self.setup
+            .breaker
+            .record_failure(&self.current_key, retry_after, now);
+        self.attempted.insert(self.current_key.clone());
+        let has_images = items
+            .iter()
+            .flat_map(crate::model::model_item_image_parts)
+            .next()
+            .is_some();
+        let (pick, skipped) = self.choose_candidate(
+            now,
+            has_images,
+            instructions,
+            items,
+            definitions,
+            options,
+            tool_access,
+        );
+        let pick = pick?;
+        let reason = failover_reason_code(error.kind());
+        self.apply_pick(pick, reason, skipped, Some(error.kind()))
+            .ok()
+    }
+
+    fn record_success(&mut self) {
+        self.current_probe = false;
+        self.setup
+            .breaker
+            .record_success(&self.current_key, (self.clock)());
+    }
+
+    fn record_cancelled(&mut self) {
+        if self.current_probe {
+            self.current_probe = false;
+            self.setup
+                .breaker
+                .record_cancelled(&self.current_key, (self.clock)());
+        }
+    }
+}
+
+impl Drop for FailoverController {
+    fn drop(&mut self) {
+        if self.current_probe {
+            self.setup
+                .breaker
+                .record_cancelled(&self.current_key, (self.clock)());
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "failover_tests.rs"]
+mod tests;

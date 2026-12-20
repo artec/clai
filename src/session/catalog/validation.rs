@@ -643,3 +643,72 @@ pub(super) fn plan_document(event: &SessionEvent, _version: u32) -> Result<(), S
     }
     crate::plan_mode::documents::decode(&event.data).map(|_| ())
 }
+
+/// 校验 `clat/model-failover` 载荷：必须 `ignorable: true`，且全部字段有界、原因码受白名单约束。
+pub(super) fn model_failover(event: &SessionEvent, _version: u32) -> Result<(), String> {
+    if event.ignorable != Some(true) {
+        return Err("clat/model-failover must be ignorable".into());
+    }
+    validate_model_failover_data(&event.data)
+}
+
+pub(crate) fn validate_model_failover_data(data: &serde_json::Value) -> Result<(), String> {
+    let obj = data
+        .as_object()
+        .ok_or_else(|| "clat/model-failover payload must be an object".to_owned())?;
+    if obj.get("version").and_then(|v| v.as_u64()) != Some(1) {
+        return Err("clat/model-failover version must be 1".into());
+    }
+    for num_field in ["turn", "attempt"] {
+        if obj
+            .get(num_field)
+            .and_then(|v| v.as_u64())
+            .is_none_or(|n| n == 0)
+        {
+            return Err(format!("clat/model-failover {num_field} must be >= 1"));
+        }
+    }
+    for text_field in ["fromModel", "toModel"] {
+        let valid = obj
+            .get(text_field)
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| !s.is_empty() && s.len() <= 256);
+        if !valid {
+            return Err(format!(
+                "clat/model-failover {text_field} must be a non-empty string <= 256 bytes"
+            ));
+        }
+    }
+    let reason = obj.get("reasonKind").and_then(|v| v.as_str());
+    if !matches!(
+        reason,
+        Some("transport" | "server" | "rate_limited" | "quota_exhausted" | "circuit_open")
+    ) {
+        return Err("clat/model-failover reasonKind is invalid".into());
+    }
+    if let Some(skipped) = obj.get("skipped") {
+        let items = skipped
+            .as_array()
+            .ok_or_else(|| "clat/model-failover skipped must be an array".to_owned())?;
+        if items.len() > 32 {
+            return Err("clat/model-failover skipped exceeds 32 entries".into());
+        }
+        for entry in items {
+            let entry_obj = entry
+                .as_object()
+                .ok_or_else(|| "clat/model-failover skipped entry must be an object".to_owned())?;
+            for key in ["model", "reason"] {
+                let valid = entry_obj
+                    .get(key)
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|s| !s.is_empty() && s.len() <= 128);
+                if !valid {
+                    return Err(format!(
+                        "clat/model-failover skipped.{key} must be a non-empty string <= 128 bytes"
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}

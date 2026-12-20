@@ -144,6 +144,17 @@ pub enum ReplayEvent {
         #[serde(default)]
         disclosure: Option<CompactionDisclosure>,
     },
+    /// 可忽略审计事件 `clat/model-failover` 的回放形态，与 live `RunEvent::ModelFailover` 对齐。
+    ModelFailover {
+        seq: u64,
+        turn: u64,
+        time_ms: i64,
+        from_model: String,
+        to_model: String,
+        reason_kind: String,
+        attempt: usize,
+        skipped: Vec<(String, String)>,
+    },
 }
 
 impl ReplayEvent {
@@ -155,6 +166,7 @@ impl ReplayEvent {
             | Self::ToolRequested { time_ms, .. }
             | Self::ToolFinished { time_ms, .. }
             | Self::RetryScheduled { time_ms, .. }
+            | Self::ModelFailover { time_ms, .. }
             | Self::TurnEnded { time_ms, .. }
             | Self::Compaction { time_ms, .. } => *time_ms,
         }
@@ -167,6 +179,7 @@ impl ReplayEvent {
             | Self::ToolRequested { seq, .. }
             | Self::ToolFinished { seq, .. }
             | Self::RetryScheduled { seq, .. }
+            | Self::ModelFailover { seq, .. }
             | Self::TurnEnded { seq, .. }
             | Self::Compaction { seq, .. } => *seq,
         }
@@ -180,6 +193,7 @@ impl ReplayEvent {
             | Self::ToolRequested { turn, .. }
             | Self::ToolFinished { turn, .. }
             | Self::RetryScheduled { turn, .. }
+            | Self::ModelFailover { turn, .. }
             | Self::TurnEnded { turn, .. }
             | Self::Compaction { turn, .. } => *turn,
         }
@@ -402,6 +416,11 @@ impl ReplayAdapter {
                     out.push(item);
                 }
             }
+            crate::session::catalog::ReplayKind::ModelFailover => {
+                if let Some(item) = replay_model_failover(event, self.turn) {
+                    out.push(item);
+                }
+            }
             crate::session::catalog::ReplayKind::TurnEnd => {
                 let turn = event
                     .data
@@ -593,6 +612,42 @@ fn retry_scheduled(event: &SessionEvent) -> Option<ReplayEvent> {
                 .to_owned(),
             provider_retry_after_ms: failure.get("providerRetryAfterMs").and_then(Value::as_u64),
         },
+    })
+}
+
+fn replay_model_failover(event: &SessionEvent, fallback_turn: u64) -> Option<ReplayEvent> {
+    let data = &event.data;
+    let from_model = data.get("fromModel").and_then(Value::as_str)?.to_owned();
+    let to_model = data.get("toModel").and_then(Value::as_str)?.to_owned();
+    let reason_kind = data.get("reasonKind").and_then(Value::as_str)?.to_owned();
+    let attempt = data.get("attempt").and_then(Value::as_u64)? as usize;
+    let turn = data
+        .get("turn")
+        .and_then(Value::as_u64)
+        .unwrap_or(fallback_turn);
+    let skipped = data
+        .get("skipped")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let model = item.get("model").and_then(Value::as_str)?.to_owned();
+                    let reason = item.get("reason").and_then(Value::as_str)?.to_owned();
+                    Some((model, reason))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(ReplayEvent::ModelFailover {
+        seq: event.seq,
+        turn,
+        time_ms: event.time,
+        from_model,
+        to_model,
+        reason_kind,
+        attempt,
+        skipped,
     })
 }
 

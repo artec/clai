@@ -163,6 +163,7 @@ impl TrustedProjectApplication {
             jobs: ports.jobs,
             scheduler: ports.scheduler,
             providers: ports.providers,
+            circuit_breaker: run_execution::failover::ModelCircuitBreaker::default(),
             tools: ports.tools,
             tool_pipeline: ports.tool_pipeline,
             prompts: ports.prompts,

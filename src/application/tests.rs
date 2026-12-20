@@ -1244,6 +1244,7 @@ fn canon_live(events: &[crate::RunEvent]) -> Vec<Canon> {
                 }
                 out.push(Canon::TurnEnd("error"));
             }
+            RunEvent::ModelFailover { .. } => {}
         }
     }
     out
@@ -1340,7 +1341,9 @@ fn canon_replay(items: &[crate::session::replay::ReplayEvent]) -> Vec<Canon> {
                 ReplayTurnEnd::MaxTokens => Canon::TurnEnd("max-tokens"),
                 ReplayTurnEnd::Interrupted => Canon::TurnEnd("interrupted"),
             }),
-            ReplayEvent::RetryScheduled { .. } | ReplayEvent::Compaction { .. } => None,
+            ReplayEvent::RetryScheduled { .. }
+            | ReplayEvent::ModelFailover { .. }
+            | ReplayEvent::Compaction { .. } => None,
         })
         .collect()
 }

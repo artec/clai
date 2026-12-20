@@ -186,9 +186,19 @@ impl RoundExecution {
                 self.process_generation.as_ref().err(),
                 self.file_capture_error.as_ref(),
             )?;
+            let failover = worker.deps.failover_setup.clone().map(|setup| {
+                Box::new(super::failover::FailoverController::new(
+                    setup,
+                    Arc::clone(&self.recorder),
+                    Arc::clone(&worker.deps.tools),
+                    worker.deps.config.clone(),
+                    worker.deps.credentials.clone(),
+                )) as Box<dyn crate::run::ModelFailover>
+            });
             worker.deps.agent.execute(AgentRequest {
                 runtime: worker.deps.target.as_ref().map(|t| t.runtime.clone()),
                 context_manager: self.context_manager(worker),
+                failover,
                 request_notice: worker.goal_request_notice(),
                 config: worker.deps.config.clone(),
                 spend_ledger: Some(Arc::clone(&self.spend_ledger)),

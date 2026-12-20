@@ -124,9 +124,18 @@ impl TrustedProjectApplication {
     }
 
     pub fn handoff_settings_view(&self) -> Result<Value, ApplicationError> {
-        let models = self.configured_model_routes()?
+        let models = self
+            .configured_model_routes()?
             .filter_map(|(id, config, credentials)| {
-                let provider = allowance_provider(&config, &credentials, &self.control)?;
+                if !config.is_configured() || self.providers.build(&config, &credentials).is_err() {
+                    return None;
+                }
+                let allowance_provider = allowance_provider(&config, &credentials, &self.control);
+                let allowance_supported = allowance_provider.is_some();
+                let provider = allowance_provider.map_or_else(
+                    || config.protocol.to_string(),
+                    str::to_owned,
+                );
                 let name = id.strip_prefix("profile:").unwrap_or(&config.model);
                 let entry = GlmCodingEntry::from_gateway(&config.endpoint)
                     .map(|entry| entry.as_str())
@@ -136,7 +145,14 @@ impl TrustedProjectApplication {
                     .or_else(|| {
                         VaPlanEntry::from_gateway(&config.endpoint).map(|entry| entry.as_str())
                     });
-            Some(json!({"id":id, "name":name, "provider":provider, "entry":entry, "model":config.model}))
+                Some(json!({
+                    "id": id,
+                    "name": name,
+                    "provider": provider,
+                    "entry": entry,
+                    "model": config.model,
+                    "allowanceSupported": allowance_supported,
+                }))
             })
             .collect::<Vec<_>>();
         Ok(json!({"settings":self.control.goal_handoff(), "models":models}))
@@ -163,17 +179,20 @@ impl TrustedProjectApplication {
         let catalog = self
             .handoff_settings_view()
             .map_err(|err| err.to_string())?;
+        let models = catalog["models"].as_array().unwrap();
         let mut seen = std::collections::HashSet::new();
         if !(1..=99).contains(&value.threshold)
             || value.profiles.is_empty()
             || value.note.len() > 16 * 1024
             || value.profiles.iter().any(|id| {
-                !seen.insert(id)
-                    || !catalog["models"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .any(|row| row["id"] == *id)
+                if !seen.insert(id) {
+                    return true;
+                }
+                let Some(row) = models.iter().find(|row| row["id"] == *id) else {
+                    return true;
+                };
+                // 仅用于 Goal 额度交接时要求所有候选项支持额度查询；开启故障转移或暂停自动触发时允许保留无额度源模型。
+                value.use_for_goal && !value.use_for_failover && row["allowanceSupported"] != true
             })
         {
             return Err("Invalid or unavailable Goal handoff settings".into());

@@ -21,6 +21,7 @@ pub(crate) enum ReplayKind {
     ToolCall,
     ToolResult,
     Retry,
+    ModelFailover,
     TurnEnd,
     Compaction,
 }
@@ -164,6 +165,7 @@ vocabulary! {
     "agent-preset/selected" => (None, false, Skip, false),
     conversation_summary::EVENT => (Some(conversation_summary::validate), false, Skip, false),
     "clat/plan/change" => (Some(validation::plan_document), false, Skip, false),
+    "clat/model-failover" => (Some(validation::model_failover), false, ModelFailover, false),
     "clat/budget" => (None, false, Skip, false),
     "clat/task" => (Some(validation::task), false, Skip, false),
     "clat/subagent" => (Some(validation::subagent), false, Skip, false),

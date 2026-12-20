@@ -15,6 +15,7 @@ fn run_event_witness(event: &RunEvent) {
     match event {
         RunEvent::RunStarted { .. } => {}
         RunEvent::ModelRequested { .. } => {}
+        RunEvent::ModelFailover { .. } => {}
         RunEvent::ModelStream { .. } => {}
         RunEvent::ModelResponded { .. } => {}
         RunEvent::ToolRequested { .. } => {}

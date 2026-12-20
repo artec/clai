@@ -978,6 +978,8 @@ fn exercise_goal_handoff(trigger: HandoffTrigger, all_unavailable: bool) {
         profiles: vec!["unknown".into(), "backup".into()],
         threshold: 15,
         note: "keep the test narrow".into(),
+        use_for_goal: true,
+        use_for_failover: false,
     };
     let queue = app.prepare_goal_handoff(&settings, None).unwrap();
     let created = app
@@ -1139,11 +1141,9 @@ fn goal_handoff_catalog_includes_configured_presets_without_saved_profiles() {
     let before = app.handoff_settings_view().unwrap();
     for provider in ["qianwen", "tencent"] {
         assert!(
-            !before["models"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|model| model["provider"] == provider)
+            !before["models"].as_array().unwrap().iter().any(|model| {
+                model["provider"] == provider && model["allowanceSupported"] == true
+            })
         );
         app.control
             .write_console_credential(
@@ -1178,12 +1178,22 @@ fn goal_handoff_catalog_includes_configured_presets_without_saved_profiles() {
         .unwrap();
     let switched = app.handoff_settings_view().unwrap();
     let models = switched["models"].as_array().unwrap();
-    assert!(models.iter().any(|model| model["provider"] == "bailian"));
-    assert!(!models.iter().any(|model| model["provider"] == "qianwen"));
+    assert!(
+        models
+            .iter()
+            .any(|model| model["provider"] == "bailian" && model["allowanceSupported"] == true)
+    );
+    assert!(
+        !models
+            .iter()
+            .any(|model| model["provider"] == "qianwen" && model["allowanceSupported"] == true)
+    );
     let settings = crate::goal::HandoffSettings {
         profiles: vec!["preset:deepseek-flash".into(), "preset:glm-5.4:zai".into()],
         threshold: 15,
         note: "Continue the same objective".into(),
+        use_for_goal: true,
+        use_for_failover: false,
     };
     app.save_handoff_settings(Some(settings.clone())).unwrap();
     assert_eq!(
@@ -1221,6 +1231,8 @@ fn an_armed_goal_can_stop_model_handoff_but_cannot_replace_it() {
         profiles: vec!["backup".into()],
         threshold: 15,
         note: String::new(),
+        use_for_goal: true,
+        use_for_failover: false,
     };
     let queue = app.prepare_goal_handoff(&settings, None).unwrap();
     let created = app
@@ -1356,6 +1368,8 @@ fn goal_continuation_advances_protected_floor_for_text_only_handoff() {
         profiles: vec!["backup".into()],
         threshold: 15,
         note: "handoff to text model".into(),
+        use_for_goal: true,
+        use_for_failover: false,
     };
     let queue = app.prepare_goal_handoff(&settings, None).unwrap();
     let created = app

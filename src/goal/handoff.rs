@@ -3,6 +3,10 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HandoffSettings {
@@ -10,6 +14,12 @@ pub struct HandoffSettings {
     pub threshold: u8,
     #[serde(default)]
     pub note: String,
+    /// 是否用于 Goal 模式的低额度 / 额度耗尽交接（旧配置缺省为 true，保持兼容）。
+    #[serde(default = "default_true")]
+    pub use_for_goal: bool,
+    /// 是否用于超时、5xx、429 限流耗尽、断连等可转移故障的自动转移（缺省为 false）。
+    #[serde(default)]
+    pub use_for_failover: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]

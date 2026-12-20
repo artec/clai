@@ -967,6 +967,25 @@ impl ConversationModel {
         );
     }
 
+    fn failover_notice(&mut self, from_model: &str, to_model: &str, reason_kind: &str) {
+        let reason_key = match reason_kind {
+            "transport" => "web.failover_reason_transport",
+            "server" => "web.failover_reason_server",
+            "rate_limited" => "web.failover_reason_rate_limited",
+            "quota_exhausted" => "web.failover_reason_quota_exhausted",
+            "circuit_open" => "web.failover_reason_circuit_open",
+            _ => "web.failover_reason_transport",
+        };
+        let reason = self.locale.render(&UiMessage::new(reason_key));
+        self.push_process_notice(
+            UiMessage::new("web.model_failover_detail")
+                .arg("from", from_model)
+                .arg("to", to_model)
+                .arg("reason", reason),
+            true,
+        );
+    }
+
     // ---- live 入口 ----
 
     pub(crate) fn apply_run_event(&mut self, event: &RunEvent) {
@@ -976,6 +995,12 @@ impl ConversationModel {
             } => {
                 self.open_assistant(provider.clone(), model.clone());
             }
+            RunEvent::ModelFailover {
+                from_model,
+                to_model,
+                reason_kind,
+                ..
+            } => self.failover_notice(from_model, to_model, reason_kind),
             RunEvent::ModelStream { event, .. } => self.apply_model_stream(event),
             RunEvent::ToolRequested { call } => {
                 self.open_tool_card(call.id.clone(), call.name.clone(), call.arguments.clone());
@@ -1085,6 +1110,7 @@ impl ConversationModel {
                             | crate::PermissionDecision::Unavailable { .. },
                         ..
                     } | ReplayEvent::RetryScheduled { .. }
+                        | ReplayEvent::ModelFailover { .. }
                 );
             let first_new_item = self
                 .items
@@ -1180,6 +1206,9 @@ impl ConversationModel {
                 failure,
                 ..
             } => self.retry_notice(*retry, *max_retries, &failure.message),
+            ReplayEvent::ModelFailover { from_model, to_model, reason_kind, .. } => {
+                self.failover_notice(from_model, to_model, reason_kind)
+            }
         }
     }
 

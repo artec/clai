@@ -734,6 +734,7 @@ const EVENT_LABELS = {
   tool_finished: CLATI18n.msg("web.tool_finished", {}, "Tool finished"),
   steering_applied: CLATI18n.msg("web.steering_applied", {}, "Steering applied"),
   retry_scheduled: CLATI18n.msg("web.retry_scheduled", {}, "Retry scheduled"),
+  model_failover: CLATI18n.msg("web.model_failover", {}, "Model failover"),
   turn_ended: CLATI18n.msg("web.turn_ended", {}, "Turn ended"),
   compaction: CLATI18n.msg("web.history_compacted", {}, "History compacted"),
   run_completed: CLATI18n.msg("web.run_completed", {}, "Run completed"),
@@ -1291,6 +1292,9 @@ function handleReplay(event) {
     case 'retry_scheduled':
       node = addNoticeLine(CLATI18n.msg("web.line_value_in_valuems",{value1:(event.retry),value2:(event.delay_ms)},"#{value1} in {value2}ms"), event.type);
       break;
+    case 'model_failover':
+      node = addNoticeLine(formatModelFailover(event), event.type);
+      break;
     case 'turn_ended':
       // R2-F1：保持生产的 reason 原形状（字符串或 {error}/{aborted} 对象
       // ——serve shapes.rs 两种都发），终态恢复层负责解释；入口不再丢弃。
@@ -1359,6 +1363,9 @@ function handleLive(event) {
       // 加到同一气泡。
       addModelRequestTrace(event);
       state.run = state.run || {};
+      break;
+    case 'model_failover':
+      addNoticeLine(formatModelFailover(event), event.type);
       break;
     case 'model_stream': {
       // ORDER-LIVE-1/O1：气泡懒开仅由带内容的增量触发——tool_call_completed
@@ -2902,9 +2909,27 @@ function addNoticeLine(text, eventId, ordinary = ['model_requested', 'model_resp
   }
   line.appendChild(copy);
   if (eventId) line.dataset.event=eventId;
-  if (['permission_denied', 'retry_scheduled'].includes(eventId)) line.classList.add('is-warning');
+  if (['permission_denied', 'retry_scheduled', 'model_failover'].includes(eventId)) line.classList.add('is-warning');
   if (ordinary) appendWorkRecord(line);
   else appendTranscript(line);
+  return line;
+}
+
+function formatModelFailover(event) {
+  const reasonKey = 'web.failover_reason_' + String(event.reason_kind || 'transport');
+  const reason = CLATI18n.msg(reasonKey, {}, event.reason_kind || 'transport');
+  let line = CLATI18n.msg(
+    'web.model_failover_detail',
+    { from: event.from_model || '', to: event.to_model || '', reason },
+    `${event.from_model || ''} -> ${event.to_model || ''} (${reason})`,
+  );
+  const skipped = Array.isArray(event.skipped) ? event.skipped : [];
+  if (skipped.length) {
+    const items = skipped
+      .map(entry => Array.isArray(entry) ? `${entry[0]} (${entry[1]})` : `${entry.model} (${entry.reason})`)
+      .join(', ');
+    line += ' · ' + CLATI18n.msg('web.model_failover_skipped', { items }, `skipped: ${items}`);
+  }
   return line;
 }
 

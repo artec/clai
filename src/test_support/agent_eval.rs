@@ -882,6 +882,7 @@ fn event_kind(event: &RunEvent) -> &'static str {
     match event {
         RunEvent::RunStarted { .. } => "run_started",
         RunEvent::ModelRequested { .. } => "model_requested",
+        RunEvent::ModelFailover { .. } => "model_failover",
         RunEvent::ModelStream { .. } => "model_stream",
         RunEvent::ModelResponded { .. } => "model_responded",
         RunEvent::ToolRequested { .. } => "tool_requested",

@@ -137,7 +137,7 @@ impl Run<'_> {
             &options,
         )?;
         // Reject projected modality mismatches before reserving spend or contacting a provider.
-        crate::model::modality_preflight(&items, &self.capabilities, self.model.model_id())?;
+        crate::model::modality_preflight(&items, &self.capabilities, self.active_model_id())?;
         self.fit_request_output(&mut options, instructions.as_deref(), &items, &definitions);
         Ok(RequestInputs {
             instructions,
@@ -162,6 +162,44 @@ impl Run<'_> {
         };
         options.output_limit =
             crate::model::fit_output_limit(options.output_limit, self.context_window, input);
+    }
+
+    /// 故障转移切换模型后按新路由元数据重建本次请求输入，不重复触发历史维护。
+    pub(super) fn rebuild_request_for_model(
+        &self,
+        instructions: Option<String>,
+        state: &StepState,
+    ) -> Result<RequestInputs, String> {
+        let snapshot = self
+            .dynamic_instructions
+            .as_ref()
+            .map(|source| source.snapshot())
+            .transpose()
+            .map_err(|error| format!("project instructions failed: {error}"))?
+            .flatten();
+        let snapshot = self.runtime_context.snapshot(snapshot);
+        let mut options = self.model_options.clone();
+        options.request_prefix = snapshot.request_prefix();
+        options.request_tail = snapshot.request_tail(self.base_request_tail.as_deref());
+        let definitions = self.tool_definitions.as_deref().map_or_else(
+            || self.tools.definitions_for(&self.tool_access),
+            |defs| defs.to_vec(),
+        );
+        let (items, _) = crate::model::project_items_for_image_budget(
+            &state.items,
+            instructions.as_deref(),
+            &definitions,
+            &options,
+        )?;
+        crate::model::modality_preflight(&items, &self.capabilities, self.active_model_id())?;
+        self.fit_request_output(&mut options, instructions.as_deref(), &items, &definitions);
+        Ok(RequestInputs {
+            instructions,
+            snapshot,
+            options,
+            definitions,
+            items,
+        })
     }
 
     pub(super) fn reserve_request(&self, request: &RequestInputs) -> Result<(), String> {

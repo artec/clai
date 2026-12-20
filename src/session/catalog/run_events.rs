@@ -70,6 +70,81 @@ parse { Ok(RunEvent::ModelRequested {
             model: string_field($object, "model_requested", "model")?,
         }) }
 
+ModelFailover {
+            turn,
+            from_model,
+            to_model,
+            reason_kind,
+            attempt,
+            skipped,
+        } {
+            turn,
+            from_model,
+            to_model,
+            reason_kind,
+            attempt,
+            skipped,
+        } => "model_failover";
+record {
+                let skipped_json: Vec<Value> = skipped
+                    .iter()
+                    .map(|(model, reason)| serde_json::json!({"model": model, "reason": reason}))
+                    .collect();
+                $this.append_quietly(
+                    NewSessionEvent::new(
+                        "clat/model-failover",
+                        serde_json::json!({
+                            "version": 1,
+                            "turn": turn,
+                            "fromModel": from_model,
+                            "toModel": to_model,
+                            "reasonKind": reason_kind,
+                            "attempt": attempt,
+                            "skipped": skipped_json,
+                        }),
+                    )
+                    .log_only(),
+                );
+                $this.flush_quietly();
+            }
+wire { {
+            let skipped_json: Vec<Value> = skipped
+                .iter()
+                .map(|(model, reason)| json!({"model": model, "reason": reason}))
+                .collect();
+            event_object(
+                "model_failover",
+                vec![
+                    ("turn", json!(turn)),
+                    ("from_model", Value::String(from_model.clone())),
+                    ("to_model", Value::String(to_model.clone())),
+                    ("reason_kind", Value::String(reason_kind.clone())),
+                    ("attempt", json!(attempt)),
+                    ("skipped", Value::Array(skipped_json)),
+                ],
+            )
+        } }
+parse { {
+            let mut skipped_out = Vec::new();
+            if let Some(items) = $object.get("skipped").and_then(Value::as_array) {
+                for item in items {
+                    let obj = object_of(item, "`skipped` entry is not an object")?;
+                    skipped_out.push((
+                        string_field(obj, "model_failover.skipped", "model")?,
+                        string_field(obj, "model_failover.skipped", "reason")?,
+                    ));
+                }
+            }
+            Ok(RunEvent::ModelFailover {
+                turn: usize_field($object, "model_failover", "turn")?,
+                from_model: string_field($object, "model_failover", "from_model")?,
+                to_model: string_field($object, "model_failover", "to_model")?,
+                reason_kind: string_field($object, "model_failover", "reason_kind")?,
+                attempt: usize_field($object, "model_failover", "attempt")?,
+                skipped: skipped_out,
+            })
+        } }
+
 ModelStream { turn, event } { event: stream, .. } => "model_stream";
 record {
                 match stream {

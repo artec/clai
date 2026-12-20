@@ -630,6 +630,7 @@ pub(crate) struct RuntimeBindings {
 pub(crate) struct AgentRequest {
     pub runtime: Option<RuntimeBindings>,
     pub context_manager: Option<Box<dyn crate::run::RequestContextManager>>,
+    pub failover: Option<Box<dyn crate::run::ModelFailover>>,
     pub request_notice: Option<crate::run::RequestNotice>,
     pub config: ModelConfig,
     /// B1/F-1：花费护栏共享账本（None = 无护栏——demo/测试）。

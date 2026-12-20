@@ -482,7 +482,7 @@ impl super::App {
             .title
             .as_deref()
             .unwrap_or_else(|| self.locale.text("tui.block_viewer_title"));
-        popup::paint_dialog(frame, layout.outer, title, false);
+        popup::paint_panel(frame, layout.outer, title);
         fill_viewer_surface(frame, layout.body);
         viewer.note_viewport(width, layout.body.height);
         let text = Rect::new(layout.body.x, layout.body.y, width, layout.body.height);

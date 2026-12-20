@@ -3,7 +3,6 @@ use crate::tui::keymap::{Action, Bindings};
 use crate::tui::popup::{DialogSize, paint_dialog, truncate_display_width, wrap_text};
 use crate::tui::{App, Frame, KeyCode, KeyEvent, KeyModifiers, Line, Paragraph, Rect, Span, theme};
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
-use ratatui::widgets::Block;
 use unicode_width::UnicodeWidthStr;
 
 pub(in crate::tui) struct Help {
@@ -158,12 +157,6 @@ impl App {
         help.last_offset = rows.len().saturating_sub(help.page);
         help.offset = help.offset.min(help.last_offset);
 
-        frame.render_widget(
-            Block::default().style(
-                ratatui::style::Style::default().add_modifier(ratatui::style::Modifier::DIM),
-            ),
-            area,
-        );
         self.layout.modal(layout.outer);
         paint_dialog(
             frame,

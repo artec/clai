@@ -414,8 +414,9 @@ impl App {
             super::layout_v2::effective_compact(self.appearance.compact, area.height);
         popup::COMPACT.set(frame_compact);
         let _restore_compact = RestoreCompact(self.appearance.compact);
+        let _dialogs = popup::begin_dialog_frame();
         self.prepare_frame(frame);
-        if self.language_picker.is_some() || self.trust_prompt {
+        if self.trust_prompt {
             self.draw_startup_dialog(frame, area);
         } else {
             self.paint_main(frame, area);
@@ -662,13 +663,11 @@ impl App {
     }
 
     fn draw_modal_layer(&mut self, frame: &mut Frame, area: Rect) {
-        // 统一模态压暗层（弹窗规范 2026-08-19）：所有弹窗——异步的
-        // 权限/ask 与同步的选择器/编辑器——绘制前全屏叠加 DIM，只降
-        // 亮度、不清内容；弹窗保持全亮。起因是真实事故：权限框与背景
-        // 同亮度被当成背景忽略。不支持 faint 的终端优雅退化为仅剩
-        // 边框色对比。压暗必须先于下方弹窗链绘制。
-        // 仅居中模态弹窗铺全屏压暗层；底部 Inline Dock 保持上方对话清晰可读可滚动（TUI-OC-07）。
-        self.dim_modal_background(frame);
+        // Match handle_key: the global language shortcut precedes other dialogs.
+        if self.language_picker.is_some() {
+            self.draw_language(frame, area);
+            return;
+        }
 
         if let Some(picker) = &self.session_picker {
             let layout = picker.dialog_layout(area);
@@ -724,43 +723,6 @@ impl App {
         self.draw_runtime_dialogs(frame, area);
     }
 
-    fn dim_modal_background(&self, frame: &mut Frame) {
-        let has_centered_ask = self
-            .pending_ask_user
-            .as_ref()
-            .is_some_and(|pending| pending.plan_review.is_some() || pending.fullscreen);
-        let has_centered_perm = self
-            .pending_permission
-            .as_ref()
-            .is_some_and(|pending| pending.fullscreen);
-        if has_centered_ask
-            || has_centered_perm
-            || self.session_picker.is_some()
-            || self.picker.is_some()
-            || self.editor.is_some()
-            || self.info_dialog.is_some()
-            || self.permission_picker.is_some()
-            || self.rename_dialog.is_some()
-            || self.plugins.dialog.is_some()
-            || self.workbench_is_modal()
-            || self.theme_picker.is_some()
-            || self.command_palette_active()
-            || self.worktree_panel.is_some()
-            || ((self.settings.is_some()
-                || self.dsh_settings_open()
-                || self.dsh_mcp_open()
-                || self.dsh_jobs_open()
-                || self.dsh_schedule_open()
-                || self.dsh_plugin_manager_open())
-                && self.pending_permission.is_none()
-                && self.pending_ask_user.is_none())
-        {
-            frame.render_widget(
-                Block::default().style(Style::default().add_modifier(Modifier::DIM)),
-                frame.area(),
-            );
-        }
-    }
     fn draw_runtime_dialogs(&mut self, frame: &mut Frame, area: Rect) {
         self.draw_info_dialog(frame);
         self.draw_theme_picker(frame, area);
@@ -809,6 +771,7 @@ impl App {
             || self.dsh_schedule_open()
             || self.dsh_plugin_manager_open()
             || self.theme_picker.is_some()
+            || (self.language_picker.is_some() && !self.trust_prompt)
             || self.session_picker.is_some()
             || self.picker.is_some()
             || self.editor.is_some()
@@ -1101,7 +1064,7 @@ impl App {
         };
         self.layout.modal(dialog);
         if !docked {
-            clear_popup_with_guards(frame, dialog);
+            popup::prepare_dialog(frame, dialog);
         } else {
             frame.render_widget(Clear, dialog);
         }
@@ -2332,7 +2295,7 @@ fn render_compact_permission_warning(
         DialogSize::Review.rect(area, modal_outer_height(compact.len() as u16, max_h))
     };
     if !docked {
-        clear_popup_with_guards(frame, dialog);
+        popup::prepare_dialog(frame, dialog);
     } else {
         frame.render_widget(Clear, dialog);
     }

@@ -116,7 +116,10 @@ requests are presented.
 CLAT follows the system or browser by default and includes English, Simplified
 Chinese and Traditional Chinese. Use `clat --lang zh-Hans --help` for one
 invocation, `clat language zh-Hant` to save the terminal choice, or
-`/language` (`Ctrl+Shift+L`) inside the TUI. Web/PWA and desktop offer a
+`/language` (`Ctrl+Shift+L`) inside the TUI. During a conversation the language
+picker opens over the dimmed conversation, like the theme picker. During
+the initial project trust prompt, the conversation stays hidden.
+Web/PWA and desktop offer a
 chooser in settings and on the connection/welcome page. Each client chooses
 independently; switching does not restart a Host or interrupt work.
 See [Interface languages](localization.md) for precedence, storage and contracts.
@@ -1272,9 +1275,35 @@ prevent continuation. Goal execution also bypasses a model profile's aggregate
 run-token cap. Token, elapsed-time, round and failure counters remain visible
 for accounting. A manual stop records usage without counting a failed round.
 In Web/Desktop, save an ordered backup-model queue under **Settings →
-Capabilities → Smart assistance → Model handoff**. The list includes configured built-in models
-and saved profiles with an allowance source. Set the percentage threshold
-(default 10%) and optionally add a note. In **Plans and goals**, use the handoff
+Capabilities → Smart assistance → Model handoff**. Two independent switches
+control when CLAT uses that queue: **Use for Goal quota handoff** (enabled by
+default for existing configurations) and **Use for automatic failover** (opt-in,
+disabled by default). When automatic failover is enabled, the picker includes
+all configured constructible models—including routes without a quota source—and
+marks those routes accordingly. Goal quota handoff continues to require a
+connected allowance source for each candidate. Set the percentage threshold
+(default 10%) and optionally add a note.
+
+When **Use for automatic failover** is enabled and at least one compatible
+backup exists, CLAT uses a fast-failover retry policy (initial attempt plus one
+quick retry, skipping waits on `QuotaExhausted` or `RateLimited` hints of 15s or
+longer). On `Transport`, `Server` (5xx), `RateLimited` (429), or
+`QuotaExhausted` failures occurring **before any stream output is emitted** and
+while not cancelled, CLAT switches to the next compatible, non-open candidate
+without duplicating the user message or changing your saved primary model.
+Candidates that cannot accept image history or fit the request inside their
+configured context budget are skipped, and a switch to a text-only tool-result
+model strips `view_image` from that request. Each failover emits an ignorable
+`clat/model-failover` audit event and writes a `request/header` (`reason:
+"change"`) so replay and route-level telemetry attribute usage to the active
+model. A process-local three-state circuit breaker (`Closed` / `Open` /
+`HalfOpen`, keyed only by normalized route metadata and credential hash) skips
+routes after consecutive failover errors (60s base cooldown with exponential
+backoff up to 300s) and probes again via a single half-open attempt once cooled
+down; if every compatible route is open, CLAT tries the one with the shortest
+remaining cooldown.
+
+In **Plans and goals**, use the handoff
 button beside the Goal to apply a copy of the saved configuration. Each authorized
 candidate can receive the existing conversation context. Pause the Goal to apply
 an updated configuration or turn off handoff for that Goal. The handoff button
@@ -3453,7 +3482,7 @@ In the DSH settings, MCP, scheduled tasks, and plugin dialogs, Ctrl+R refreshes 
 
 CLAT reconnects after a transport or temporary host-service failure. If a prompt receipt is lost, CLAT checks the pending queue and recent history for that request. If the host still cannot confirm it, CLAT keeps the draft and leaves any resend to the user.
 
-Approval and question dialogs belong to the session you are viewing. DSH approval shows the requested tool and host reason. Press Enter or y to allow that call once, or Esc or n to reject it. If another client answers a pending approval first, the DSH host closes that request in CLAT. An answer sent after the host settles the request has no effect. CLAT returns requests for other sessions to the DSH host so another eligible client can answer or the host can finish without an answer. In a multiple-choice question that allows several selections, use Space to toggle an option, Enter to submit, or c to add a custom answer alongside the checked options. Press Esc to close an identified question and open it again with `/questions`. Closing an unnamed blocking request sends the host a cancellation. DSH controls when a timed question expires and becomes answerable as a late reply.
+Approval and question dialogs belong to the session you are viewing. The DSH approval dialog shows the requested tool and host reason over the dimmed conversation. Press Enter or y to allow that call once, or Esc or n to reject it. If another client answers a pending approval first, the DSH host closes that request in CLAT. An answer sent after the host settles the request has no effect. CLAT returns requests for other sessions to the DSH host so another eligible client can answer or the host can finish without an answer. In a multiple-choice question that allows several selections, use Space to toggle an option, Enter to submit, or c to add a custom answer alongside the checked options. Press Esc to close an identified question and open it again with `/questions`. Closing an unnamed blocking request sends the host a cancellation. DSH controls when a timed question expires and becomes answerable as a late reply.
 
 When a DSH plan review opens, choose **Approve** to leave plan mode, **Keep planning** to request another revision, or the custom-answer row to send specific feedback.
 

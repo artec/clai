@@ -30,6 +30,15 @@ pub enum RunEvent {
         provider: String,
         model: String,
     },
+    /// 单步模型故障转移或启动前熔断跳过，落盘为可忽略的 `clat/model-failover` 审计事件。
+    ModelFailover {
+        turn: usize,
+        from_model: String,
+        to_model: String,
+        reason_kind: String,
+        attempt: usize,
+        skipped: Vec<(String, String)>,
+    },
     ModelStream {
         turn: usize,
         event: ModelEvent,

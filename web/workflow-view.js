@@ -124,7 +124,27 @@ function handoffModelProvider(model) {
   return model.entry === 'zai' ? 'Z.ai' : model.entry === 'bigmodel' ? 'BigModel' : goalAllowanceVendor[model.provider];
 }
 function handoffModelLabel(model) {
-  return [model.name, handoffModelProvider(model)].filter(Boolean).join(' · ');
+  const base = [model.name, handoffModelProvider(model)].filter(Boolean).join(' · ');
+  return model.allowanceSupported === false
+    ? `${base} (${workflowText('handoff_no_allowance_badge')})`
+    : base;
+}
+
+function handoffSettingsSummaryText(settings) {
+  const profiles = settings?.profiles || [];
+  if (!profiles.length) return workflowText('handoff_settings_empty');
+  const useGoal = settings?.useForGoal !== false;
+  const useFailover = Boolean(settings?.useForFailover);
+  if (useGoal && useFailover) {
+    return CLATI18n.msg('workflow.handoff_settings_summary_both', {count:profiles.length, percent:settings.threshold});
+  }
+  if (useGoal) {
+    return CLATI18n.msg('workflow.handoff_settings_summary', {count:profiles.length, percent:settings.threshold});
+  }
+  if (useFailover) {
+    return CLATI18n.msg('workflow.handoff_settings_summary_failover', {count:profiles.length});
+  }
+  return CLATI18n.msg('workflow.handoff_settings_summary_paused', {count:profiles.length});
 }
 
 let handoffSettingsGeneration = 0;
@@ -136,9 +156,7 @@ function renderGoalHandoffSettings({models, settings}) {
     return model ? handoffModelLabel(model) : id.replace(/^(profile|preset):/, '');
   };
   const profiles = settings?.profiles || [];
-  CLATI18n.bind(summary, 'textContent', () => profiles.length
-    ? CLATI18n.msg('workflow.handoff_settings_summary', {count:profiles.length, percent:settings.threshold})
-    : workflowText('handoff_settings_empty'));
+  CLATI18n.bind(summary, 'textContent', () => handoffSettingsSummaryText(settings));
   order.replaceChildren(...profiles.map(id => el('li', '', label(id))));
   order.hidden = profiles.length === 0;
   const button = document.getElementById('goal-handoff-settings');
@@ -191,6 +209,22 @@ function configureGoalHandoff({models, settings}) {
     label.append(control);
     return label;
   };
+  const makeCheck = (titleKey, helpKey, checked) => {
+    const box = el('input');
+    box.type = 'checkbox';
+    box.checked = checked;
+    const text = el('span');
+    text.append(el('strong', '', () => workflowText(titleKey)), el('small', '', () => workflowText(helpKey)));
+    const row = el('label', 'handoff-purpose-option');
+    row.append(box, text);
+    return {row, box};
+  };
+  const useGoal = makeCheck('handoff_use_goal', 'handoff_use_goal_help', settings?.useForGoal !== false);
+  const useFailover = makeCheck('handoff_use_failover', 'handoff_use_failover_help', Boolean(settings?.useForFailover));
+  const purposes = el('fieldset', 'handoff-purpose-options');
+  purposes.append(el('legend', '', () => workflowText('handoff_purposes')), useGoal.row, useFailover.row);
+  const validationError = el('p', 'error');
+  validationError.hidden = true;
   const threshold = el('input');
   threshold.type = 'number';
   threshold.min = 1;
@@ -201,6 +235,10 @@ function configureGoalHandoff({models, settings}) {
   note.rows = 2;
   note.maxLength = 4000;
   note.value = settings?.note || '';
+  const syncGoalFields = () => {
+    threshold.disabled = note.disabled = !useGoal.box.checked;
+  };
+  syncGoalFields();
   const list = el('ol', 'workflow-handoff-queue');
   const picker = el('select');
   const add = el('button', 'secondary handoff-add');
@@ -246,23 +284,45 @@ function configureGoalHandoff({models, settings}) {
       list.append(row);
     });
     picker.replaceChildren();
-    for (const model of models.filter(model => !profiles.includes(model.id))) {
+    const candidates = models.filter(model =>
+      !profiles.includes(model.id) && (useFailover.box.checked || model.allowanceSupported !== false));
+    for (const model of candidates) {
       const option = el('option', '', () => handoffModelLabel(model));
       option.value = model.id;
       picker.append(option);
     }
     picker.disabled = add.disabled = picker.options.length === 0;
   }
+  useGoal.box.onchange = () => {
+    syncGoalFields();
+    validationError.hidden = true;
+  };
+  useFailover.box.onchange = () => {
+    validationError.hidden = true;
+    renderQueue();
+  };
   renderQueue();
   const controls = el('div', 'handoff-picker-row');
   controls.append(makeLabel('handoff_candidates', picker), add);
   const queue = el('div', 'handoff-queue');
   queue.append(el('h3', '', () => workflowText('handoff_order')), list, empty);
   form.append(el('p', 'picker-hint', () => workflowText(models.length ? 'handoff_settings_help' : 'handoff_no_models')),
-    controls, queue, makeLabel('handoff_threshold', threshold), makeLabel('handoff_note', note));
+    purposes, controls, queue, makeLabel('handoff_threshold', threshold), makeLabel('handoff_note', note), validationError);
   return CLATDialog.edit(() => workflowText('handoff_models'), form, () => {
-    if (!threshold.reportValidity()) return undefined;
-    return profiles.length ? {profiles:[...profiles], threshold:threshold.valueAsNumber, note:note.value} : null;
+    if (useGoal.box.checked && !threshold.reportValidity()) return undefined;
+    if (profiles.length && useGoal.box.checked && !useFailover.box.checked && profiles.some(id => available.get(id)?.allowanceSupported === false)) {
+      validationError.hidden = false;
+      CLATI18n.bind(validationError, 'textContent', () => workflowText('handoff_requires_allowance'));
+      return undefined;
+    }
+    validationError.hidden = true;
+    return profiles.length ? {
+      profiles:[...profiles],
+      threshold:threshold.valueAsNumber || 10,
+      note:note.value,
+      useForGoal:useGoal.box.checked,
+      useForFailover:useFailover.box.checked,
+    } : null;
   });
 }
 
@@ -517,10 +577,10 @@ function workflowGoalRow(view, value) {
   return row;
 }
 
-function goalHandoffActions({locked, canPause, settings, handoff, busy, switching}) {
+function goalHandoffActions({locked, canPause, settings, handoff, busy, switching, goalEnabled = true}) {
   const actions = [];
   if (locked && canPause) actions.push('pause');
-  if (!locked && settings && !handoff) actions.push('apply');
+  if (!locked && settings && goalEnabled && !handoff) actions.push('apply');
   if (handoff && !busy && !switching) actions.push('remove');
   actions.push('settings');
   return actions;
@@ -531,10 +591,11 @@ function goalHandoffAcceptLabel(action) {
   if (action === 'remove') return workflowText('handoff_stop');
   return workflowText('handoff_start');
 }
-function goalHandoffHint(action, locked, canPause) {
+function goalHandoffHint(action, locked, canPause, goalEnabled = true) {
   if (action === 'apply') return workflowText('handoff_consent');
   if (action === 'remove') return workflowText('handoff_disable_help');
   if (action === 'pause' || locked) return workflowText(canPause ? 'handoff_pause_required' : 'handoff_wait_required');
+  if (!goalEnabled) return workflowText('handoff_goal_disabled_hint');
   return workflowText('handoff_settings_help');
 }
 async function chooseGoalHandoff(goalId, {visible, report}) {
@@ -554,9 +615,10 @@ async function chooseGoalHandoff(goalId, {visible, report}) {
     const order = settings?.profiles.map(id => labels.get(id) || id.replace(/^(profile|preset):/, '')) || [];
     const select = el('select');
     const choiceKey = {pause:'pause_goal', apply:'handoff_use_settings', remove:'handoff_disable_goal', settings:'handoff_open_settings'};
+    const goalEnabled = !settings || settings.useForGoal !== false;
     for (const id of goalHandoffActions({
       locked, canPause, settings: Boolean(settings), handoff: Boolean(goal.handoff),
-      busy: value.busy, switching: Boolean(value.handoff),
+      busy: value.busy, switching: Boolean(value.handoff), goalEnabled,
     })) {
       const option = el('option', '', () => workflowText(choiceKey[id]));
       option.value = id;
@@ -565,7 +627,7 @@ async function chooseGoalHandoff(goalId, {visible, report}) {
     const label = el('label', '', () => workflowText('handoff_action'));
     label.append(select);
     const hint = el('p', 'picker-hint');
-    const renderHint = () => CLATI18n.bind(hint, 'textContent', () => goalHandoffHint(select.value, locked, canPause));
+    const renderHint = () => CLATI18n.bind(hint, 'textContent', () => goalHandoffHint(select.value, locked, canPause, goalEnabled));
     select.onchange = renderHint;
     renderHint();
     dialog.append(label, hint);

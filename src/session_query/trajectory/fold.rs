@@ -69,6 +69,16 @@ impl Projection {
                 let i = self.add(event, turn, "retry", &failure.message);
                 self.entries[i].row.status = Some("failed".into());
             }
+            ReplayEvent::ModelFailover {
+                from_model,
+                to_model,
+                reason_kind,
+                ..
+            } => {
+                let summary = format!("{from_model} -> {to_model} ({reason_kind})");
+                let i = self.add(event, turn, "model_failover", &summary);
+                self.entries[i].row.status = Some("ok".into());
+            }
             ReplayEvent::TurnEnded { reason, .. } => self.end(event, turn, reason),
             ReplayEvent::Compaction {
                 summary_text,

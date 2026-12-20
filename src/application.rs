@@ -262,6 +262,8 @@ pub struct TrustedProjectApplication {
     draft_images: crate::application::DraftImages,
     config: Arc<dyn ConfigStore>,
     providers: Arc<ProviderRegistry>,
+    /// 进程内跨 Run 共享的模型故障熔断器（仅在启用故障自动转移时使用）。
+    circuit_breaker: run_execution::failover::ModelCircuitBreaker,
     /// Frozen tool registry: `request/header.tools` reads what the model
     /// actually sees (audit P1-14).
     tools: Arc<crate::tool::ToolRegistry>,

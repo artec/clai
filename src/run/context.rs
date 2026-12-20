@@ -61,4 +61,67 @@ pub(crate) trait RequestContextManager: Send {
         definitions: &[ToolDefinition],
         options: &ModelOptions,
     ) -> Result<(), String>;
+    /// 故障转移切换模型后同步更新上下文管理器的路由配置与凭证，并按新模型硬容量门控首请求。
+    fn switch_model(
+        &mut self,
+        _config: &crate::model::ModelConfig,
+        _credentials: &crate::model::ProviderCredentials,
+    ) {
+    }
+}
+
+/// 单步内故障转移事件载荷，供 live `RunEvent::ModelFailover` 与持久化审计事件复用。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ModelFailoverNotice {
+    pub from_model: String,
+    pub to_model: String,
+    pub reason_kind: String,
+    pub attempt: usize,
+    pub skipped: Vec<(String, String)>,
+}
+
+/// 故障转移切换后的目标模型与关联运行态快照。
+pub(crate) struct FailoverTarget {
+    pub model: Box<dyn crate::model::Model>,
+    pub model_options: ModelOptions,
+    pub capabilities: crate::model::ModelCapabilities,
+    pub context_window: Option<u32>,
+    pub serving_model: crate::plugins::services::ServingModel,
+    pub tool_access: Option<crate::tool::ToolAccessPolicy>,
+    pub tool_definitions: Option<std::sync::Arc<[ToolDefinition]>>,
+    pub config: crate::model::ModelConfig,
+    pub credentials: crate::model::ProviderCredentials,
+    pub notice: ModelFailoverNotice,
+}
+
+/// 可选的运行时故障转移端口：由核心 `Run` 在 `!delivered && !cancelled` 边界调用。
+pub(crate) trait ModelFailover: Send {
+    /// 启动前预检：若当前路由在进程内熔断器中处于 `Open` 且存在健康兼容备选，直接切走。
+    fn select_initial(
+        &mut self,
+        instructions: Option<&str>,
+        items: &[ModelItem],
+        definitions: &[ToolDefinition],
+        options: &ModelOptions,
+        tool_access: &crate::tool::ToolAccessPolicy,
+    ) -> Option<FailoverTarget>;
+
+    /// 单步请求失败后的故障转移判定（仅当未交付输出且未取消时调用）。
+    #[allow(clippy::too_many_arguments)]
+    fn failover_on_error(
+        &mut self,
+        error: &crate::model::ModelError,
+        delivered: bool,
+        instructions: Option<&str>,
+        items: &[ModelItem],
+        definitions: &[ToolDefinition],
+        options: &ModelOptions,
+        tool_access: &crate::tool::ToolAccessPolicy,
+    ) -> Option<FailoverTarget>;
+
+    /// 请求成功（非 Cancelled/Error）时通知熔断器记 Success 并释放半开探测权。
+    fn record_success(&mut self);
+
+    /// 请求被取消时释放可能持有的半开探测权，绝不计为失败。
+    fn record_cancelled(&mut self);
 }

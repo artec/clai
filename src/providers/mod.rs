@@ -686,6 +686,9 @@ pub(crate) struct RetryPolicy {
     /// None 时每次 stream 仅受 max_attempts 约束；compaction 用它跨
     /// map/reduce 调用共享“最多 8 次”的硬上限。
     pub total_attempt_cap: Option<usize>,
+    /// 当存在可用故障转移备选时，遇 `RateLimited` 且 `Retry-After >= cutoff`
+    /// 立即返回错误以触发快速切换，而非原地等待。
+    pub failover_retry_after_cutoff: Option<Duration>,
 }
 
 impl Default for RetryPolicy {
@@ -700,6 +703,21 @@ impl Default for RetryPolicy {
             retry_after_cap: Duration::from_secs(30),
             total_deadline: None,
             total_attempt_cap: None,
+            failover_retry_after_cutoff: None,
+        }
+    }
+}
+
+impl RetryPolicy {
+    /// 启用故障自动转移且存在可用备选路由时使用的快切策略：首发 + 1 次快重试。
+    pub(crate) fn for_failover() -> Self {
+        Self {
+            max_attempts: 2,
+            backoff: vec![Duration::from_secs(1)],
+            retry_after_cap: Duration::from_secs(30),
+            total_deadline: None,
+            total_attempt_cap: None,
+            failover_retry_after_cutoff: Some(Duration::from_secs(15)),
         }
     }
 }
@@ -772,6 +790,16 @@ impl RetryModel {
             kind,
             ModelErrorKind::Transport | ModelErrorKind::RateLimited | ModelErrorKind::Server
         )
+    }
+
+    fn should_fast_failover(&self, error: &ModelError) -> bool {
+        let Some(cutoff) = self.policy.failover_retry_after_cutoff else {
+            return false;
+        };
+        error.kind() == ModelErrorKind::RateLimited
+            && error
+                .retry_hint()
+                .is_some_and(|hint| hint.retry_after >= cutoff)
     }
 
     fn delay_for(&self, error: &ModelError, attempt: usize) -> Duration {
@@ -886,6 +914,9 @@ impl Model for RetryModel {
                     if !Self::retryable(error.kind()) {
                         return Err(error);
                     }
+                    if self.should_fast_failover(&error) {
+                        return Err(Self::exhausted(error, attempt, " (build failover)"));
+                    }
                     if attempt >= self.policy.max_attempts {
                         return Err(Self::exhausted(error, attempt, " (build)"));
                     }
@@ -914,6 +945,9 @@ impl Model for RetryModel {
                     }
                     if !Self::retryable(error.kind()) {
                         return Err(error);
+                    }
+                    if self.should_fast_failover(&error) {
+                        return Err(Self::exhausted(error, attempt, " (failover)"));
                     }
                     if attempt >= self.policy.max_attempts {
                         return Err(Self::exhausted(error, attempt, ""));
@@ -2747,5 +2781,84 @@ mod tests {
             "cancel must interrupt the slow error body read promptly: {after_cancel:?}"
         );
         endpoint.stop.store(true, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn failover_retry_policy_skips_long_retry_after_and_limits_attempts() {
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let slept = Arc::new(AtomicUsize::new(0));
+        let counter = attempts.clone();
+        let sleep_calls = slept.clone();
+        let mut model = RetryModel::new(
+            "openai",
+            "primary",
+            Box::new(move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+                Ok(Box::new(ErrorOnceModel {
+                    error: ModelError::with_kind(ModelErrorKind::RateLimited, "429")
+                        .with_retry_hint(crate::model::RetryHint {
+                            retry_after: Duration::from_secs(20),
+                        }),
+                }))
+            }),
+            RetryPolicy::for_failover(),
+            Box::new(move |_| {
+                sleep_calls.fetch_add(1, Ordering::SeqCst);
+            }),
+            Box::new(Instant::now),
+        );
+        let mut sink = NoopSink;
+        let scope = RequestScope::new(CancelToken::new());
+        let err = model.stream(scope.request(), &mut sink).unwrap_err();
+        assert_eq!(err.kind(), ModelErrorKind::RateLimited);
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        assert_eq!(slept.load(Ordering::SeqCst), 0);
+
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let slept = Arc::new(AtomicUsize::new(0));
+        let counter = attempts.clone();
+        let sleep_calls = slept.clone();
+        let mut model = RetryModel::new(
+            "openai",
+            "primary",
+            Box::new(move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+                Ok(Box::new(ErrorOnceModel {
+                    error: ModelError::with_kind(ModelErrorKind::RateLimited, "429")
+                        .with_retry_hint(crate::model::RetryHint {
+                            retry_after: Duration::from_secs(2),
+                        }),
+                }))
+            }),
+            RetryPolicy::for_failover(),
+            Box::new(move |_| {
+                sleep_calls.fetch_add(1, Ordering::SeqCst);
+            }),
+            Box::new(Instant::now),
+        );
+        let mut sink = NoopSink;
+        let err = model.stream(scope.request(), &mut sink).unwrap_err();
+        assert_eq!(err.kind(), ModelErrorKind::RateLimited);
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert!(slept.load(Ordering::SeqCst) > 0);
+    }
+
+    struct ErrorOnceModel {
+        error: ModelError,
+    }
+    impl Model for ErrorOnceModel {
+        fn provider(&self) -> &str {
+            "openai"
+        }
+        fn model_id(&self) -> &str {
+            "primary"
+        }
+        fn stream(
+            &mut self,
+            _: ModelRequest<'_>,
+            _: &mut dyn ModelEventSink,
+        ) -> Result<ModelResponse, ModelError> {
+            Err(self.error.clone())
+        }
     }
 }

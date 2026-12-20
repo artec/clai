@@ -16,7 +16,7 @@ impl Run<'_> {
                 tool_calls: response.tool_calls.len(),
             },
             finish_reason: response.finish_reason.clone(),
-            provider_replay: provider_replay(&response, self.model.provider()),
+            provider_replay: provider_replay(&response, self.active_provider()),
         });
         for item in std::mem::take(&mut response.provider_state) {
             state.items.push(ModelItem::ProviderState(item));

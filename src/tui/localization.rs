@@ -215,12 +215,12 @@ impl App {
             .collect();
         popup::hover_selectable(&mut rows, layout.body, &self.layout);
         self.layout.modal(layout.outer);
-        paint_dialog(
-            frame,
-            layout.outer,
-            self.locale.text("common.language"),
-            false,
-        );
+        let title = self.locale.text("common.language");
+        if self.trust_prompt {
+            popup::paint_panel(frame, layout.outer, title);
+        } else {
+            paint_dialog(frame, layout.outer, title, false);
+        }
         frame.render_widget(Paragraph::new(rows), layout.body);
     }
 }
@@ -228,6 +228,32 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn language_picker_preserves_the_conversation_only_after_trust() {
+        let (root, _) = clat_core::test_support::roots("tui-language-overlay");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut app =
+            App::open_minimal(Project::new(root.clone()), Some(root.join("storage"))).unwrap();
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 32)).unwrap();
+        app.input.insert_str("draft-witness");
+        app.open_language_picker();
+        for trust in [true, false] {
+            app.trust_prompt = trust;
+            let frame = terminal.draw(|frame| app.draw(frame)).unwrap();
+            let text: String = frame
+                .buffer
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect();
+            assert!(text.contains("English"));
+            assert_eq!(text.contains("draft-witness"), !trust);
+        }
+        drop(app);
+        clat_core::test_support::cleanup_tree(&root);
+    }
+
     #[test]
     fn language_switch_keeps_input_and_runtime_state_and_rerenders_status() {
         let (root, _) = clat_core::test_support::roots("tui-language");

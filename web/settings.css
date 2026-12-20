@@ -478,6 +478,12 @@ html[data-theme="light"] #settings-dialog .remote-channel-tab[data-channel=atlin
 .model-activation-settings-vendors small { color: var(--text-muted); font-size: 12px; }
 #goal-handoff-settings,
 #model-activation-settings { flex: none; align-self: flex-start; }
+.handoff-purpose-options { margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; display: grid; gap: 10px; background: var(--surface-input); }
+.handoff-purpose-options legend { padding: 0 4px; font-size: 12.5px; font-weight: 550; color: var(--text); }
+.handoff-purpose-option { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
+.handoff-purpose-option input { margin-top: 2px; flex: none; }
+.handoff-purpose-option span { display: grid; gap: 2px; }
+.handoff-purpose-option small { color: var(--text-muted); font-size: 12px; }
 .activation-editor { display: grid; gap: 14px; }
 .activation-editor fieldset { margin: 0; padding: 0; border: 0; display: grid; gap: 6px; }
 .activation-editor legend { font-size: 13px; font-weight: 550; margin-bottom: 4px; color: var(--text); }

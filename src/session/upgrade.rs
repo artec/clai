@@ -248,6 +248,7 @@ mod tests {
                 | super::super::replay::ReplayEvent::ToolRequested { seq, .. }
                 | super::super::replay::ReplayEvent::ToolFinished { seq, .. }
                 | super::super::replay::ReplayEvent::RetryScheduled { seq, .. }
+                | super::super::replay::ReplayEvent::ModelFailover { seq, .. }
                 | super::super::replay::ReplayEvent::TurnEnded { seq, .. }
                 | super::super::replay::ReplayEvent::Compaction { seq, .. } => seq,
             };

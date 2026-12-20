@@ -40,6 +40,16 @@ impl RequestContextManager for ActiveContext {
         std::mem::take(&mut self.history_changed)
     }
 
+    fn switch_model(
+        &mut self,
+        config: &ModelConfig,
+        credentials: &ProviderCredentials,
+    ) {
+        self.config = config.clone();
+        self.credentials = credentials.clone();
+        self.switched_first_request = true;
+    }
+
     fn stage_request(&mut self, snapshot: &crate::plugins::services::RuntimeSnapshot) {
         self.recorder
             .lock()

@@ -240,6 +240,25 @@ pub(crate) fn replay_event_json(event: &ReplayEvent) -> Value {
                 ("failure", replay_retry_failure_json(failure)),
             ],
         ),
+        ReplayEvent::ModelFailover {
+            seq,
+            turn,
+            time_ms,
+            from_model,
+            to_model,
+            reason_kind,
+            attempt,
+            skipped,
+        } => replay_model_failover_json(
+            *seq,
+            *turn,
+            *time_ms,
+            from_model,
+            to_model,
+            reason_kind,
+            *attempt,
+            skipped,
+        ),
         ReplayEvent::TurnEnded {
             seq,
             turn,
@@ -292,6 +311,36 @@ fn replay_retry_failure_json(failure: &ReplayRetryFailure) -> Value {
         fields.push(("provider_retry_after_ms", json!(retry_after)));
     }
     object(fields)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn replay_model_failover_json(
+    seq: u64,
+    turn: u64,
+    time_ms: i64,
+    from_model: &str,
+    to_model: &str,
+    reason_kind: &str,
+    attempt: usize,
+    skipped: &[(String, String)],
+) -> Value {
+    let skipped_json: Vec<Value> = skipped
+        .iter()
+        .map(|(model, reason)| json!({"model": model, "reason": reason}))
+        .collect();
+    event_object(
+        "model_failover",
+        vec![
+            ("seq", json!(seq)),
+            ("turn", json!(turn)),
+            ("time_ms", json!(time_ms)),
+            ("from_model", Value::String(from_model.to_owned())),
+            ("to_model", Value::String(to_model.to_owned())),
+            ("reason_kind", Value::String(reason_kind.to_owned())),
+            ("attempt", json!(attempt)),
+            ("skipped", Value::Array(skipped_json)),
+        ],
+    )
 }
 
 fn replay_turn_end_json(reason: &ReplayTurnEnd) -> Value {
