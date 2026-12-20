@@ -167,6 +167,9 @@ impl TargetServices {
         replacements.extend(self.view_image.tool(self.sessions.clone()));
         replacements.extend(crate::native_tools::native_write_tools(scope.clone()));
         replacements.push(crate::plugins::target_todo_tool(self.todo.clone()));
+        replacements.push(crate::plugins::target_output_shield_tool(
+            self.sessions.clone(),
+        ));
         if let Some(goal) = &self.goal {
             replacements.push(crate::plugins::target_goal_tool(goal.clone()));
         }

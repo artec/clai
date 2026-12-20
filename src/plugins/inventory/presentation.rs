@@ -227,6 +227,11 @@ const DISPLAY: &[(&str, &str, &str)] = &[
         "extension.builtin.tool_result_pruner.summary",
     ),
     (
+        "builtin.output_shield",
+        "extension.builtin.output_shield.name",
+        "extension.builtin.output_shield.summary",
+    ),
+    (
         "builtin.utility_model",
         "extension.builtin.utility_model.name",
         "extension.builtin.utility_model.summary",

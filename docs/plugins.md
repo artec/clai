@@ -31,7 +31,7 @@ not UI special cases. Configurability follows the explicit Application service
 contract below. The current workflow/intelligence set is
 `builtin.plan_mode`, `builtin.skills`, `builtin.language_intelligence`,
 `builtin.context_inspector`, `builtin.memory`, `builtin.goal`,
-`builtin.subagent`, and `builtin.task`. Omitting one removes its commands/tools/service; closing the
+`builtin.subagent`, `builtin.task`, and `builtin.output_shield`. Omitting one removes its commands/tools/service; closing the
 Trusted Project scope revokes its leases and joins owned workers.
 
 This internal packaging does not make a capability a downloadable marketplace

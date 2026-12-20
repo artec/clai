@@ -2532,3 +2532,27 @@ A bounded (64-entry) process-local `ModelCircuitBreaker` shared across runs on
 `TrustedProjectApplication` tracks `Closed / Open / HalfOpen` state using only
 `(protocol, normalized_endpoint, model, sha256(key))`, with single-flight
 half-open probes released on success, failure, cancellation, or drop.
+
+### Pluggable tool output shield
+
+`builtin.output_shield` is an optional static built-in plugin mounted behind the
+abstract `TOOL_OUTPUT_SHIELD_SERVICE` (`dyn ToolOutputShield`) port. On each
+request boundary before high-watermark compaction, `ActiveContext` inspects only
+newly committed `tool/result` events past its per-round `shielded_watermark`
+(never rewriting earlier prompt-cached history, and preserving any prior
+`RequestCalibration` anchor whose measured history precedes the newly shielded
+result). For unexempted, non-cursor plain-text outputs exceeding the plugin's
+`min_trigger_bytes()` (8 KB by default), the plugin unpacks structured JSON
+strings into true lines, ranks line-aligned chunks via in-memory BM25 (or an
+O(1) head/tail fast path above 2 MB) using bounded tool intent, the latest user
+prompt, and error priors when `is_error` is true, and commits a strictly smaller
+replacement within exact byte caps via the existing `compaction/prune` +
+`tool/result` (`replace`) event pair while keeping the full original result in
+the journal and transcript. A single read-only companion tool
+(`tool_output_search`, ~135 tokens schema) atomically verifies the active
+session, restricts access to results still reachable from the live surface
+(blocking compaction-hidden spans), recursively redacts embedded JSON
+credentials, and returns serialized JSON pages strictly within 4096 bytes by
+BM25/linear keyword search or sequential `offset` paging. Disabling
+`builtin.output_shield` removes both the service and `tool_output_search` with
+zero core fallback behavior change.

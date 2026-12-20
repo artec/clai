@@ -139,7 +139,7 @@ fn exercise_pruner(overflow: bool) {
     let (storage, root) = crate::test_support::roots("phase8-prune-evidence");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::create_dir_all(&storage).unwrap();
-    std::fs::write(storage.join("builtin-plugins.json"),serde_json::to_vec(&json!({"unit":{"name":"builtin-plugins","version":1},"disabled":["builtin.utility_model"]})).unwrap()).unwrap();
+    std::fs::write(storage.join("builtin-plugins.json"),serde_json::to_vec(&json!({"unit":{"name":"builtin-plugins","version":1},"disabled":["builtin.utility_model","builtin.output_shield"]})).unwrap()).unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
     let script = Arc::new(Script {
         calls: AtomicUsize::new(0),
@@ -420,7 +420,7 @@ fn exercise_historical_pressure(switched: bool) {
     let (storage, root) = crate::test_support::roots("phase8-startup-pressure-order");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::create_dir_all(&storage).unwrap();
-    std::fs::write(storage.join("builtin-plugins.json"),serde_json::to_vec(&json!({"unit":{"name":"builtin-plugins","version":1},"disabled":["builtin.utility_model"]})).unwrap()).unwrap();
+    std::fs::write(storage.join("builtin-plugins.json"),serde_json::to_vec(&json!({"unit":{"name":"builtin-plugins","version":1},"disabled":["builtin.utility_model","builtin.output_shield"]})).unwrap()).unwrap();
     let script = Arc::new(HistoricalPressure {
         calls: AtomicUsize::new(0),
         summaries: AtomicUsize::new(0),

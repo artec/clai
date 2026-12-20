@@ -31,6 +31,7 @@ pub fn tool_action(tool: &str) -> UiMessage {
         "ui_wait" => "web.tool_action.ui_wait",
         "ui_act" => "web.tool_action.ui_act",
         "search" => "web.tool_action.search_files",
+        "tool_output_search" => "web.tool_action.search_tool_output",
         // apply_patch 已于 2026-11-08 退役;该 arm 保留用于历史会话回放
         // 的展示映射(旧 journal 中的 tool/call 仍按名渲染)。
         "edit_file" | "apply_patch" => "web.tool_action.edit_file",

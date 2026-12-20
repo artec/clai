@@ -37,6 +37,131 @@ impl ActiveContext {
     pub(super) fn sweep_tool_groups(&self, items: &mut [ModelItem]) -> Result<usize, String> {
         self.maintenance().sweep_tool_groups(items)
     }
+
+    /// 对本轮新产出且尚未送入模型的大文本 `tool/result` 执行一次性无损护盾替换（绝不回改旧历史）。
+    pub(super) fn shield_new_tool_results(
+        &mut self,
+        items: &mut [ModelItem],
+    ) -> Result<usize, String> {
+        let Some(shield) = self.output_shield.clone() else {
+            return Ok(0);
+        };
+        if self.journal.committed_seq() <= self.shielded_watermark
+            || !has_large_candidate_result(items, shield.min_trigger_bytes())
+        {
+            return Ok(0);
+        }
+        self.boundary()?;
+        self.sessions.sync_active().map_err(|e| e.to_string())?;
+        let recent_user = latest_user_text(items);
+        let mut events: Vec<_> = self
+            .sessions
+            .maintenance_events()
+            .into_iter()
+            .filter(|e| {
+                e.event_type == "tool/result"
+                    && self.shielded_watermark.is_none_or(|mark| e.seq > mark)
+            })
+            .collect();
+        events.sort_by_key(|e| e.seq);
+        let mut count = 0usize;
+        for event in events {
+            if self.cancel.is_cancelled() {
+                break;
+            }
+            let event_seq = event.seq;
+            if let Some(replaced_seq) =
+                self.try_shield_one(shield.as_ref(), items, event, &recent_user)?
+            {
+                self.advance_shield_watermark(replaced_seq);
+                count += 1;
+            } else {
+                self.advance_shield_watermark(event_seq);
+            }
+        }
+        Ok(count)
+    }
+
+    fn advance_shield_watermark(&mut self, seq: u64) {
+        self.shielded_watermark = Some(self.shielded_watermark.map_or(seq, |mark| mark.max(seq)));
+    }
+
+    fn try_shield_one(
+        &self,
+        shield: &dyn crate::plugins::services::ToolOutputShield,
+        items: &mut [ModelItem],
+        event: crate::session::event::SessionEvent,
+        recent_user: &str,
+    ) -> Result<Option<u64>, String> {
+        let pointer = sweep_pointer(&event.data);
+        let Some(blocks) = event.data.pointer(pointer).and_then(Value::as_array) else {
+            return Ok(None);
+        };
+        let before = self.sessions.surface_nodes().map_err(|e| e.to_string())?;
+        let Ok(index) = live_index(items, &before, event.seq) else {
+            return Ok(None);
+        };
+        if is_file_page(items, index) {
+            return Ok(None);
+        }
+        let (tool_name, call_args, is_error) = result_call_context(items, index, &event.data);
+        let (orig_seq, recorded_facts) = match self.sessions.original_tool_result(event.seq) {
+            Some((seq, orig)) if !orig.is_error => (seq, crate::tool::evidence::tool_facts(&orig.output)),
+            Some((seq, _)) => (seq, serde_json::Map::new()),
+            None => return Ok(None),
+        };
+        let already_replaced = matches!(
+            event.surface_op,
+            Some(crate::session::event::SurfaceOp::Replace { .. })
+        ) || orig_seq != event.seq;
+        let input = crate::plugins::services::ShieldInput {
+            event_seq: orig_seq,
+            session_id: self.session_id.as_str(),
+            tool_name: &tool_name,
+            call_arguments: call_args.as_ref(),
+            recent_user_text: recent_user,
+            blocks,
+            is_error,
+            already_replaced,
+            recorded_facts: &recorded_facts,
+            cancel: &self.cancel,
+        };
+        let Some(replaced_blocks) = shield.shield(&input) else {
+            return Ok(None);
+        };
+        let tokens = before
+            .iter()
+            .filter(|(seq, _)| *seq == event.seq)
+            .map(|(_, item)| crate::model::estimate_model_item_tokens(item))
+            .sum::<u64>();
+        let mut data = event.data;
+        *data
+            .pointer_mut(pointer)
+            .ok_or("missing tool result content")? = replaced_blocks.into();
+        let projected = crate::session::adapter::model_tool_result(&data)?;
+        if crate::model::estimate_model_item_tokens(&projected) >= tokens {
+            return Ok(None);
+        }
+        let revision = self.journal.committed_seq();
+        let range = self.journal.append_atomic_durable_at(
+            revision,
+            &[
+                NewSessionEvent::new(
+                    "compaction/prune",
+                    json!({
+                        "shadowedRange": {"start": event.seq, "end": event.seq},
+                        "shadowedSeqs": [event.seq],
+                        "shadowedTokenCount": tokens,
+                    }),
+                )
+                .log_only(),
+                NewSessionEvent::new("tool/result", data)
+                    .replace(event.seq, event.seq, vec![event.seq]),
+            ],
+        )?;
+        self.maintenance().refresh_item(items, index, range.start + 1)?;
+        Ok(Some(range.start + 1))
+    }
     pub(super) fn maintain_images(
         &self,
         items: &mut [ModelItem],
@@ -398,6 +523,88 @@ fn sweep_pointer(data: &Value) -> &'static str {
     }
 }
 
+fn has_large_candidate_result(items: &[ModelItem], min_bytes: usize) -> bool {
+    items.iter().any(|item| {
+        let ModelItem::ToolResult(result) = item else {
+            return false;
+        };
+        if !result.blocks.is_empty() {
+            return false;
+        }
+        match &result.output {
+            Value::String(s) => s.len() > min_bytes,
+            other => serde_json::to_string(other).is_ok_and(|s| s.len() > min_bytes),
+        }
+    })
+}
+
+fn latest_user_text(items: &[ModelItem]) -> String {
+    items
+        .iter()
+        .rev()
+        .find_map(|item| match item {
+            ModelItem::User { content } => {
+                let text: String = content
+                    .iter()
+                    .filter_map(|part| match part {
+                        crate::model::ContentPart::Text(t) => Some(t.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                (!text.trim().is_empty()).then_some(text)
+            }
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+fn result_call_context(
+    items: &[ModelItem],
+    index: usize,
+    event_data: &Value,
+) -> (String, Option<Value>, bool) {
+    let ModelItem::ToolResult(result) = &items[index] else {
+        return (String::new(), None, false);
+    };
+    // 与 `live_index` 同口径按 `call_id` 出现序号对齐，避免复用 `call_id` 时串用旧调用的参数。
+    let occurrence = items[..index]
+        .iter()
+        .filter(|item| matches!(item, ModelItem::ToolResult(other) if other.call_id == result.call_id))
+        .count();
+    let matching_calls: Vec<_> = items[..index]
+        .iter()
+        .filter_map(|item| match item {
+            ModelItem::ToolCall(call) if call.id == result.call_id => Some(call),
+            _ => None,
+        })
+        .collect();
+    let matching_call = matching_calls
+        .get(occurrence)
+        .or_else(|| matching_calls.last())
+        .copied();
+    let tool_name = if !result.tool_name.is_empty() {
+        result.tool_name.clone()
+    } else {
+        matching_call
+            .map(|c| c.name.clone())
+            .unwrap_or_default()
+    };
+    let args = matching_call.map(|c| c.arguments.clone());
+    let durable_is_error = durable_result_is_error(event_data).unwrap_or(result.is_error);
+    (tool_name, args, durable_is_error)
+}
+
+fn durable_result_is_error(data: &Value) -> Option<bool> {
+    let message = &data["message"];
+    let target = if message["role"] == "tool" {
+        message
+    } else {
+        &message["content"][0]
+    };
+    target.get("isError").and_then(Value::as_bool)
+}
+
 fn is_file_page(items: &[ModelItem], index: usize) -> bool {
     let ModelItem::ToolResult(result) = &items[index] else {
         return false;
@@ -467,6 +674,78 @@ mod tests {
         let nodes = vec![(10, items[0].clone()), (20, items[1].clone())];
         assert_eq!(live_index(&items, &nodes, 20).unwrap(), 1);
         assert_eq!(live_index(&items, &nodes, 10).unwrap(), 0);
+    }
+
+    #[test]
+    fn result_call_context_matches_reused_call_id_by_occurrence_and_uses_durable_error() {
+        let items = vec![
+            ModelItem::ToolCall(crate::ToolCall {
+                id: "dup-1".into(),
+                name: "run_command".into(),
+                arguments: json!({"command": "cargo test first"}),
+            }),
+            ModelItem::ToolResult(crate::ToolResult {
+                call_id: "dup-1".into(),
+                tool_name: String::new(),
+                output: "first".into(),
+                is_error: false,
+                blocks: vec![],
+                image_parts: vec![],
+            }),
+            ModelItem::ToolCall(crate::ToolCall {
+                id: "dup-1".into(),
+                name: "web_fetch".into(),
+                arguments: json!({"url": "https://example.com/second"}),
+            }),
+            ModelItem::ToolResult(crate::ToolResult {
+                call_id: "dup-1".into(),
+                tool_name: String::new(),
+                output: "second".into(),
+                is_error: false,
+                blocks: vec![],
+                image_parts: vec![],
+            }),
+        ];
+        let durable_err = json!({
+            "message": {"role": "tool", "toolCallId": "dup-1", "content": [], "isError": true}
+        });
+        let (name0, args0, err0) = result_call_context(&items, 1, &durable_err);
+        assert_eq!(name0, "run_command");
+        assert_eq!(args0.unwrap()["command"], "cargo test first");
+        assert!(err0, "must prefer durable isError over stale item flag");
+
+        let durable_ok = json!({
+            "message": {"role": "tool", "toolCallId": "dup-1", "content": [], "isError": false}
+        });
+        let (name1, args1, err1) = result_call_context(&items, 3, &durable_ok);
+        assert_eq!(name1, "web_fetch");
+        assert_eq!(args1.unwrap()["url"], "https://example.com/second");
+        assert!(!err1);
+    }
+
+    #[test]
+    fn has_large_candidate_result_scans_beyond_16_parallel_results_with_custom_threshold() {
+        let mut items = Vec::new();
+        items.push(ModelItem::ToolResult(crate::ToolResult {
+            call_id: "c-0".into(),
+            tool_name: "run_command".into(),
+            output: "x".repeat(2048).into(),
+            is_error: false,
+            blocks: vec![],
+            image_parts: vec![],
+        }));
+        for i in 1..20 {
+            items.push(ModelItem::ToolResult(crate::ToolResult {
+                call_id: format!("c-{i}"),
+                tool_name: "run_command".into(),
+                output: "ok".into(),
+                is_error: false,
+                blocks: vec![],
+                image_parts: vec![],
+            }));
+        }
+        assert!(has_large_candidate_result(&items, 1024));
+        assert!(!has_large_candidate_result(&items, 4096));
     }
 }
 

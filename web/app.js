@@ -2027,7 +2027,7 @@ function appendTranscript(node) {
 // Presentation only: journal identifiers, model text and tool payloads stay intact.
 const TOOL_PRESENTATION_KEYS = {
   web_search: 'search_web', web_fetch: 'read_web', web_search_prime: 'search_web',
-  read_file: 'read_file', list_files: 'list_files', search: 'search_files',
+  read_file: 'read_file', list_files: 'list_files', search: 'search_files', tool_output_search: 'search_tool_output',
   edit_file: 'edit_file', write_file: 'write_file', apply_patch: 'edit_file',
   run_command: 'run_command', skill: 'use_skill', view_image: 'view_image', ask_user: 'ask_user',
   ui_apps: 'ui_apps', ui_tree: 'ui_tree', ui_wait: 'ui_wait', ui_act: 'ui_act',

@@ -5348,6 +5348,7 @@ fn failed_run_spawn_does_not_mark_the_request_header_emitted() {
         "terminal_snapshot",
         "test_discrimination",
         "todo_write",
+        "tool_output_search",
         "verify_observation",
         "view_image",
         "web_fetch",

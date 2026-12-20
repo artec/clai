@@ -31,6 +31,9 @@ pub(crate) trait ProjectionUnit: Send {
     fn original_tool_result(&self, _seq: u64) -> Option<(u64, crate::tool::ToolResult)> {
         None
     }
+    fn archived_tool_result(&self, _seq: u64) -> Option<(u64, crate::tool::ToolResult)> {
+        None
+    }
     fn last_system_head(&self) -> Option<(u64, String)> {
         None
     }
@@ -90,6 +93,13 @@ impl ProjectionRegistry {
         self.units
             .iter()
             .find_map(|unit| unit.original_tool_result(seq))
+    }
+
+    /// 仅返回当前 surface 仍可见（未被 `compaction/summary` 或 `/rewind` 隐藏）的原始工具结果。
+    pub(crate) fn archived_tool_result(&self, seq: u64) -> Option<(u64, crate::tool::ToolResult)> {
+        self.units
+            .iter()
+            .find_map(|unit| unit.archived_tool_result(seq))
     }
 
     /// Serialized state of one unit by key (checkpoint row value shape).
@@ -830,19 +840,21 @@ impl ProjectionUnit for SurfaceUnit {
         ))
     }
     fn request_calibration(&self) -> Option<crate::model::RequestCalibration> {
-        let last_replace = self.surface.replacements.last().map(|event| event.seq);
-        let event = self
-            .events
-            .iter()
-            .rev()
-            .take_while(|event| last_replace.is_none_or(|seq| event.seq > seq))
-            // Image offload mutates the model-visible content without replacing its seq.
-            .find(|event| {
-                matches!(
-                    event.event_type.as_str(),
-                    "assistant/message" | "image/offload"
-                )
-            })?;
+        let event = self.events.iter().rev().find(|event| {
+            matches!(
+                event.event_type.as_str(),
+                "assistant/message" | "image/offload"
+            )
+        })?;
+        // 仅当校准锚点之后发生过触及 `seq <= event.seq` 历史的替换时，才令校准失效；
+        // 对校准之后才产出的单条 `tool/result` 执行输出护盾替换，并未改变已测前缀。
+        let invalidated = self.surface.replacements.iter().any(|r| {
+            r.seq > event.seq
+                && (r.start <= event.seq || r.shadowed.iter().any(|&seq| seq <= event.seq))
+        });
+        if invalidated {
+            return None;
+        }
         crate::model::RequestCalibration::from_payload(&event.data)
     }
     fn validate_maintenance(&self, batch: &[SessionEvent]) -> Result<(), String> {
@@ -874,6 +886,17 @@ impl ProjectionUnit for SurfaceUnit {
     }
     fn original_tool_result(&self, seq: u64) -> Option<(u64, crate::tool::ToolResult)> {
         crate::session::adapter::original_tool_result(&self.events, seq)
+    }
+    fn archived_tool_result(&self, seq: u64) -> Option<(u64, crate::tool::ToolResult)> {
+        let (orig_seq, result) = crate::session::adapter::original_tool_result(&self.events, seq)?;
+        // 仅允许访问当前 surface 中仍直接存在或经单条 `tool/result` 替换链指向该原文的事件；
+        // 被 `compaction/summary` 隐藏或被回退移除的历史不可经回查工具绕过。
+        let visible = self.surface.nodes.iter().any(|&node_seq| {
+            node_seq == orig_seq
+                || crate::session::adapter::original_tool_result_seq(&self.events, node_seq)
+                    == Some(orig_seq)
+        });
+        visible.then_some((orig_seq, result))
     }
     fn last_system_head(&self) -> Option<(u64, String)> {
         system_head_state(&self.events)
@@ -2181,6 +2204,163 @@ mod tests {
             ))
             .unwrap();
         assert!(registry.request_calibration().is_none());
+    }
+
+    #[test]
+    fn request_calibration_survives_post_calibration_single_tool_result_replace() {
+        let mut events = vec![
+            SessionEvent::new("turn/start", 0, 1, json!({"turn": 1})),
+            SessionEvent::new(
+                "user/message",
+                1,
+                2,
+                json!({
+                    "content": [{"type": "text", "text": "run"}],
+                    "source": {"kind": "user"},
+                }),
+            )
+            .append(Vec::new()),
+            assistant_event(2, "", vec![("c1", "run_command")]),
+            SessionEvent::new(
+                "tool/result",
+                3,
+                4,
+                json!({
+                    "turn": 1, "step": 0,
+                    "message": {
+                        "role": "tool", "toolCallId": "c1",
+                        "content": [{"type": "text", "text": "raw large output"}],
+                        "isError": false,
+                    }
+                }),
+            )
+            .append(Vec::new()),
+        ];
+        events[2].data[crate::model::RequestCalibration::FIELD] =
+            json!({"key": "test", "estimate": 12_000, "actual": 15_000});
+
+        let mut live = ProjectionRegistry::clat();
+        live.fold_all(&events).unwrap();
+        assert!(live.request_calibration().is_some());
+
+        // 校准锚点 seq=2 之后产出的 seq=3 被 output_shield 单条替换，不应清空 seq=2 的校准。
+        let mut shielded = SessionEvent::new(
+            "tool/result",
+            4,
+            5,
+            json!({
+                "turn": 1, "step": 0,
+                "message": {
+                    "role": "tool", "toolCallId": "c1",
+                    "content": [{"type": "text", "text": "[output-shield] short"}],
+                    "isError": false,
+                }
+            }),
+        );
+        shielded.surface_op = Some(crate::session::event::SurfaceOp::Replace { start: 3, end: 3 });
+        shielded.source_event_seqs = Some(vec![3]);
+        live.fold_one(&shielded).unwrap();
+        assert!(
+            live.request_calibration().is_some(),
+            "post-calibration single tool/result replace must preserve calibration"
+        );
+        let checkpoint = live.checkpoint(dummy_identity(), 1);
+        let mut restored = ProjectionRegistry::clat();
+        restored.restore(&checkpoint, &[], 5).unwrap();
+        assert!(restored.request_calibration().is_some());
+
+        // 若后续替换触及 seq <= 2 的历史区间（如摘要替换），校准必须立即失效。
+        let mut summary = SessionEvent::new(
+            "user/message",
+            5,
+            6,
+            json!({
+                "content": [{"type": "text", "text": "[summary]"}],
+                "source": {"kind": "compaction"},
+            }),
+        );
+        summary.surface_op = Some(crate::session::event::SurfaceOp::Replace { start: 1, end: 4 });
+        summary.source_event_seqs = Some(vec![1, 2, 4]);
+        live.fold_one(&summary).unwrap();
+        assert!(
+            live.request_calibration().is_none(),
+            "replacement covering pre-calibration history must invalidate calibration"
+        );
+    }
+
+    #[test]
+    fn archived_tool_result_blocks_compaction_hidden_spans_and_resolves_tool_name() {
+        let mut shielded = SessionEvent::new(
+            "tool/result",
+            4,
+            5,
+            json!({
+                "turn": 1, "step": 0,
+                "message": {
+                    "role": "tool", "toolCallId": "call-x",
+                    "content": [{"type": "text", "text": "[output-shield] short"}],
+                    "isError": false,
+                }
+            }),
+        );
+        shielded.surface_op = Some(crate::session::event::SurfaceOp::Replace { start: 3, end: 3 });
+        shielded.source_event_seqs = Some(vec![3]);
+        let events = vec![
+            SessionEvent::new("turn/start", 0, 1, json!({"turn": 1})),
+            SessionEvent::new(
+                "user/message",
+                1,
+                2,
+                json!({
+                    "content": [{"type": "text", "text": "check"}],
+                    "source": {"kind": "user"},
+                }),
+            )
+            .append(Vec::new()),
+            assistant_event(2, "", vec![("call-x", "run_command")]),
+            SessionEvent::new(
+                "tool/result",
+                3,
+                4,
+                json!({
+                    "turn": 1, "step": 0,
+                    "message": {
+                        "role": "tool", "toolCallId": "call-x",
+                        "content": [{"type": "text", "text": "full archived output"}],
+                        "isError": false,
+                    }
+                }),
+            )
+            .append(Vec::new()),
+            shielded,
+        ];
+        let mut reg = ProjectionRegistry::clat();
+        reg.fold_all(&events).unwrap();
+
+        // 当前 surface 仍通过 seq=4 指向原始 seq=3，可读取原文并解析真实 tool_name。
+        let (orig_seq, orig) = reg.archived_tool_result(3).expect("visible archived result");
+        assert_eq!(orig_seq, 3);
+        assert_eq!(orig.tool_name, "run_command");
+        assert_eq!(orig.output.as_str(), Some("full archived output"));
+        let (orig_seq2, orig2) = reg.archived_tool_result(4).expect("visible via replace seq");
+        assert_eq!(orig_seq2, 3);
+        assert_eq!(orig2.tool_name, "run_command");
+
+        // 一旦 compaction 摘要遮蔽掉 [1..=4]，归档查询必须拒绝越过隐藏区间。
+        let mut summary = SessionEvent::new(
+            "user/message",
+            5,
+            6,
+            json!({
+                "content": [{"type": "text", "text": "[compacted summary]"}],
+                "source": {"kind": "compaction"},
+            }),
+        );
+        summary.surface_op = Some(crate::session::event::SurfaceOp::Replace { start: 1, end: 4 });
+        summary.source_event_seqs = Some(vec![1, 2, 4]);
+        reg.fold_one(&summary).unwrap();
+        assert!(reg.archived_tool_result(3).is_none());
+        assert!(reg.archived_tool_result(4).is_none());
     }
 
     #[test]

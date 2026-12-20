@@ -100,6 +100,29 @@ impl SessionService {
         projections.original_tool_result(seq)
     }
 
+    /// 原子校验活动会话 ID 并读取当前 surface 仍可见的归档原始工具结果（消除跨锁 TOCTOU）。
+    pub(crate) fn archived_tool_result_for_session(
+        &self,
+        expected_session_id: Option<&str>,
+        seq: u64,
+    ) -> Result<Option<(SessionId, u64, crate::tool::ToolResult)>, String> {
+        let active = self.active.lock().expect("active");
+        let Some(active) = active.as_ref() else {
+            return Err("no active session is open".into());
+        };
+        if let Some(requested) = expected_session_id
+            && requested != active.key.id.as_str()
+        {
+            return Err(
+                "tool_output_search is limited to the active session of this project".into(),
+            );
+        }
+        let projections = active.projections.lock().expect("projections");
+        Ok(projections
+            .archived_tool_result(seq)
+            .map(|(orig_seq, result)| (active.key.id.clone(), orig_seq, result)))
+    }
+
     pub(crate) fn maintenance_events(&self) -> Vec<SessionEvent> {
         let active = self.active.lock().expect("active");
         active

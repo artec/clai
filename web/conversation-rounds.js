@@ -44,7 +44,7 @@ function addModelRequestTrace(event){
 function toolPresentationIcon(name){
   const icons={
     run_command:'terminal',exec_command:'terminal',write_stdin:'terminal',
-    read_file:'book-open',list_files:'folder',search:'search',view_image:'file',
+    read_file:'book-open',list_files:'folder',search:'search',tool_output_search:'search',view_image:'file',
     web_search:'globe',web_search_prime:'globe',web_fetch:'globe',
     edit_file:'edit',write_file:'edit',apply_patch:'edit',
     ask_user:'help',ask_user_question:'help',update_plan:'plan',exit_plan_mode:'plan',

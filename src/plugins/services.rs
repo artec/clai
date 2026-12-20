@@ -26,6 +26,10 @@ pub(crate) const MCP_STATUS_SERVICE_ID: ServiceId = ServiceId::new("core.mcp_sta
 pub(crate) const TOOL_PRUNER_SERVICE_ID: ServiceId = ServiceId::new("core.tool_result_pruner");
 pub(crate) const TOOL_PRUNER_SERVICE: ServiceKey<crate::plugins::ResultPruner> =
     ServiceKey::new(TOOL_PRUNER_SERVICE_ID);
+pub(crate) const TOOL_OUTPUT_SHIELD_SERVICE_ID: ServiceId =
+    ServiceId::new("core.tool_output_shield");
+pub(crate) const TOOL_OUTPUT_SHIELD_SERVICE: ServiceKey<dyn ToolOutputShield> =
+    ServiceKey::new(TOOL_OUTPUT_SHIELD_SERVICE_ID);
 pub(crate) const IMAGE_OFFLOAD_SERVICE_ID: ServiceId =
     ServiceId::new("core.compaction_image_offload");
 pub(crate) const IMAGE_OFFLOAD_SERVICE: ServiceKey<crate::plugins::ImageOffloadPolicy> =
@@ -802,6 +806,30 @@ pub(crate) struct CompactionOutcome {
 pub(crate) trait HistoryCompactor: Send + Sync {
     /// 根据触发方式和上下文压力选取历史并生成摘要。
     fn compact(&self, request: CompactionRequest<'_>) -> CompactionOutcome;
+}
+
+pub(crate) struct ShieldInput<'a> {
+    pub event_seq: u64,
+    pub session_id: &'a str,
+    pub tool_name: &'a str,
+    pub call_arguments: Option<&'a serde_json::Value>,
+    pub recent_user_text: &'a str,
+    pub blocks: &'a [serde_json::Value],
+    pub is_error: bool,
+    pub already_replaced: bool,
+    pub recorded_facts: &'a serde_json::Map<String, serde_json::Value>,
+    pub cancel: &'a CancelToken,
+}
+
+/// 可插拔工具输出护盾端口：核心不依赖具体分块/检索实现，插件未挂载时原样透传。
+pub(crate) trait ToolOutputShield: Send + Sync {
+    /// 触发输出护盾的最小文本字节数，供核心预筛复用而避免硬编码阈值。
+    fn min_trigger_bytes(&self) -> usize {
+        8192
+    }
+
+    /// 评估一条新产出的大文本工具结果；返回 `Some(blocks)` 表示用精选整块与回查指针替换模型视图。
+    fn shield(&self, input: &ShieldInput<'_>) -> Option<Vec<serde_json::Value>>;
 }
 
 #[cfg(test)]

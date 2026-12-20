@@ -10,6 +10,9 @@ use std::sync::atomic::Ordering;
 pub(in crate::application) struct ActiveContext {
     pub(in crate::application) compactor: Option<Arc<dyn HistoryCompactor>>,
     pub(in crate::application) pruner: Option<Arc<crate::plugins::ResultPruner>>,
+    pub(in crate::application) output_shield: Option<Arc<dyn crate::plugins::services::ToolOutputShield>>,
+    /// 输出护盾单次写入水位线：仅处理大于该 seq 的新产出工具结果，绝不回改既有历史前缀。
+    pub(in crate::application) shielded_watermark: Option<u64>,
     pub(in crate::application) image_offload: Option<Arc<crate::plugins::ImageOffloadPolicy>>,
     pub(in crate::application) protected_floor: u64,
     pub(in crate::application) sessions: Arc<SessionService>,
@@ -155,20 +158,17 @@ impl RequestContextManager for ActiveContext {
         });
         let sessions = self.sessions.clone();
         let config = self.config.clone();
+        let tail = options.request_overhead_tokens();
         let cost = |items: &[ModelItem]| {
             sessions
-                .measure_request(
-                    &config,
-                    instructions,
-                    items,
-                    definitions,
-                    options.request_overhead_tokens(),
-                )
+                .measure_request(&config, instructions, items, definitions, tail)
                 .input
         };
         if self.cancel.is_cancelled() {
             return Ok(());
         }
+        // 实时无损输出护盾：仅在工具结果首次进入模型前一次性精选整块，避免灌入大输出或事后击穿前缀缓存。
+        let _ = self.shield_new_tool_results(items)?;
         let pruned = if cost(items) > trigger {
             self.boundary()?;
             // INV-CP5：trim（单条超限剪枝）之后、付钱摘要之前，先做

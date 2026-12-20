@@ -121,10 +121,11 @@ pub(crate) fn is_foreign_context(data: &Value) -> bool {
     )
 }
 
-pub(crate) fn original_tool_result(
+/// 沿单条 `tool/result` 替换链回溯至最初的 `Append` 事件序号。
+pub(crate) fn original_tool_result_seq(
     events: &[SessionEvent],
     replacement_seq: u64,
-) -> Option<(u64, crate::tool::ToolResult)> {
+) -> Option<u64> {
     let mut seq = replacement_seq;
     loop {
         let event = events.get(usize::try_from(seq).ok()?)?;
@@ -140,14 +141,79 @@ pub(crate) fn original_tool_result(
             {
                 seq = *start
             }
-            Some(super::event::SurfaceOp::Append) => {
-                return match model_tool_result(&event.data).ok()? {
-                    ModelItem::ToolResult(result) => Some((seq, result)),
-                    _ => None,
-                };
-            }
+            Some(super::event::SurfaceOp::Append) => return Some(seq),
             _ => return None,
         }
+    }
+}
+
+/// 在 `result_seq` 及之前事件中定位对应 `call_id` 的工具名（按同 `call_id` 出现序号对齐）。
+pub(crate) fn resolve_tool_name(
+    events: &[SessionEvent],
+    result_seq: u64,
+    call_id: &str,
+) -> String {
+    if call_id.is_empty() {
+        return String::new();
+    }
+    let Ok(limit) = usize::try_from(result_seq) else {
+        return String::new();
+    };
+    let end = (limit + 1).min(events.len());
+    let mut matching_calls = Vec::new();
+    let mut prior_results = 0usize;
+    for event in &events[..end] {
+        if event.event_type == "assistant/message"
+            && let Some(blocks) = event.data["message"]["content"].as_array()
+        {
+            for block in blocks {
+                if block.get("type").and_then(Value::as_str) == Some("tool-call")
+                    && block.get("id").and_then(Value::as_str) == Some(call_id)
+                    && let Some(name) = block.get("name").and_then(Value::as_str)
+                {
+                    matching_calls.push(name);
+                }
+            }
+        } else if event.seq < result_seq
+            && event.event_type == "tool/result"
+            && matches!(event.surface_op, Some(super::event::SurfaceOp::Append))
+            && tool_result_call_id(&event.data) == Some(call_id)
+        {
+            prior_results += 1;
+        }
+    }
+    matching_calls
+        .get(prior_results)
+        .or_else(|| matching_calls.last())
+        .copied()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn tool_result_call_id(data: &Value) -> Option<&str> {
+    let message = &data["message"];
+    let result = if message["role"] == "tool" {
+        message
+    } else {
+        &message["content"][0]
+    };
+    result.get("toolCallId").and_then(Value::as_str)
+}
+
+pub(crate) fn original_tool_result(
+    events: &[SessionEvent],
+    replacement_seq: u64,
+) -> Option<(u64, crate::tool::ToolResult)> {
+    let seq = original_tool_result_seq(events, replacement_seq)?;
+    let event = events.get(usize::try_from(seq).ok()?)?;
+    match model_tool_result(&event.data).ok()? {
+        ModelItem::ToolResult(mut result) => {
+            if result.tool_name.is_empty() {
+                result.tool_name = resolve_tool_name(events, seq, &result.call_id);
+            }
+            Some((seq, result))
+        }
+        _ => None,
     }
 }
 

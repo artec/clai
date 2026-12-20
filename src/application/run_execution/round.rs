@@ -227,6 +227,8 @@ impl RoundExecution {
         Some(Box::new(super::super::compaction::ActiveContext {
             compactor: worker.deps.compactor.clone(),
             pruner: worker.deps.pruner.clone(),
+            output_shield: worker.deps.output_shield.clone(),
+            shielded_watermark: worker.input.journal.committed_seq(),
             image_offload: worker.deps.image_offload.clone(),
             protected_floor: self.maintenance_floor,
             sessions: Arc::clone(&worker.deps.sessions),

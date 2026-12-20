@@ -312,6 +312,7 @@ pub struct TrustedProjectApplication {
     /// 可选服务：最小 Catalog（无 CompactionPlugin）下为 None。
     compactor: Option<Arc<dyn HistoryCompactor>>,
     pruner: Option<Arc<crate::plugins::ResultPruner>>,
+    output_shield: Option<Arc<dyn crate::plugins::services::ToolOutputShield>>,
     image_offload: Option<Arc<crate::plugins::ImageOffloadPolicy>>,
     /// 可选服务：最小 Catalog（无 TodoPlugin）下为 None。
     todo: Option<Arc<TodoService>>,
