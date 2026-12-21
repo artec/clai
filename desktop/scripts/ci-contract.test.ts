@@ -131,6 +131,10 @@ test('Windows release artifacts are Authenticode-signed inside CI before checksu
   expect(verifyRun).toContain('Artec Inc');
   expect(verifyRun).toContain('TimeStamperCertificate');
   expect(verifyRun).toContain('clat-desktop.exe');
+  // Tauri 打包后会把 target 下的 clat-desktop.exe 恢复成未签名原件（bundler restore），
+  // 禁止回退成检查那个路径；必须解开 setup.exe 验安装包内的真实内嵌 PE。
+  expect(verifyRun).not.toContain('target/${{ matrix.target }}/release/clat-desktop.exe');
+  expect(verifyRun).toContain('7z');
   expect(verifyRun).toContain('desktop/resources/clat-backend.exe');
   expect(verifyRun).toContain('desktop/resources/backend.json');
 });

@@ -217,6 +217,9 @@ jobs:
       # 打包后用 Windows 自带信任库复核：链到微软受信根（Certum 在根计划
       # 内）、签名者是 Artec Inc.、携带 RFC3161 时间戳，且内嵌 backend 与
       # backend.json 摘要一致。这里过不去就不许把资产交给草稿。
+      # 注意：Tauri 打包后会把 target/.../release/clat-desktop.exe 恢复成
+      # 未签名原件（bundler 的 restore），交付物在安装包内——用 7z 解开
+      # setup.exe，直接验安装包里的 clat-desktop.exe 与 clat-backend.exe。
       - name: Verify Windows Authenticode signatures
         if: contains(matrix.target, 'windows')
         shell: pwsh
@@ -229,9 +232,27 @@ jobs:
           }
           $files = @($setups)
           $files += "target/${{ matrix.target }}/release/clat.exe"
-          $files += "target/${{ matrix.target }}/release/clat-desktop.exe"
           $files += "desktop/resources/clat-backend.exe"
           $failed = $false
+          $7z = (Get-Command 7z.exe -ErrorAction SilentlyContinue)?.Source ?? 'C:\Program Files\7-Zip\7z.exe'
+          foreach ($setup in $setups) {
+            $extractDir = Join-Path $env:RUNNER_TEMP ("nsis-inner-" + [IO.Path]::GetFileNameWithoutExtension($setup))
+            & $7z x $setup "-o$extractDir" -y | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "::error::7z failed to extract $setup (exit $LASTEXITCODE)"
+              $failed = $true
+              continue
+            }
+            foreach ($innerName in @('clat-desktop.exe', 'clat-backend.exe')) {
+              $found = @(Get-ChildItem -LiteralPath $extractDir -Recurse -File -Filter $innerName | ForEach-Object FullName)
+              if ($found.Count -ne 1) {
+                Write-Host "::error::$setup : expected exactly one inner $innerName, found $($found.Count)"
+                $failed = $true
+              } else {
+                $files += $found
+              }
+            }
+          }
           foreach ($path in $files) {
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
               Write-Host "::error::$path : expected signed PE file not found"

@@ -169,10 +169,13 @@ Windows PE files are signed **inside the Release workflow**, not by `./publish`:
   re-signing `desktop/resources/clat-backend.exe` because the CLI step already
   signed it; if it is ever re-signed, the wrapper updates `backend.json` in
   place so the runtime digest check stays aligned;
-- a verification step re-checks every produced PE (`*-setup.exe`, `clat.exe`,
-  `clat-desktop.exe`, and `desktop/resources/clat-backend.exe`), its publisher
+- a verification step re-checks every shipped PE (`*-setup.exe`, `clat.exe`,
+  `desktop/resources/clat-backend.exe`, plus `clat-desktop.exe` and
+  `clat-backend.exe` extracted from the installer with 7-Zip), its publisher
   subject, its RFC3161 timestamp, and the `backend.json` digest with the
-  runner's own Windows trust store before anything reaches the draft.
+  runner's own Windows trust store before anything reaches the draft. Tauri
+  restores the unsigned `target/.../release/clat-desktop.exe` after bundling,
+  so the check inspects the signed binaries inside the installer instead.
 
 Credentials live in the `certum-signing` GitHub environment (one-time owner
 setup): variable `CERTUM_EMAIL` and secret `CERTUM_OTP`. `CERTUM_OTP` must be
