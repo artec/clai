@@ -15,7 +15,7 @@ use atlink_client::{
 use atlink_core::SessionMetadata;
 use atlink_core::wire::ext::{
     CAP_ACTIVITY_PUBLISH, CAP_ATTACHMENTS, CAP_AWAY, CAP_BRIEFINGS_FOLLOWUP, CAP_CONNECTORS,
-    CAP_MEMORY, CAP_SCHEDULES_DRAFT, CAP_SKILLS,
+    CAP_MEMORY, CAP_SCHEDULES_DRAFT, CAP_SESSION_HISTORY, CAP_SKILLS,
 };
 use atlink_core::wire::{
     CAP_DELIVERY_FINALIZED, CAP_FRAME_CHUNK, CAP_PROJECTS_LIST, CAP_SESSION_RESUME,
@@ -128,10 +128,13 @@ impl PromptTarget {
     }
 }
 
-struct SessionAlias {
-    shared: Arc<ServeShared>,
-    materialized_id: Option<String>,
-    generation: u64,
+pub(super) type HistoryAliases = Arc<std::sync::Mutex<HashMap<String, SessionAlias>>>;
+
+#[derive(Clone)]
+pub(super) struct SessionAlias {
+    pub(super) shared: Arc<ServeShared>,
+    pub(super) materialized_id: Option<String>,
+    pub(super) generation: u64,
 }
 
 /// 面向 `atlink-client` 的 CLAT 原生后端实现。
@@ -141,7 +144,7 @@ pub(crate) struct ClatAtlinkBackend {
     local_perm_tx: mpsc::Sender<LocalPermissionCommand>,
     pub(super) cancel_handle: Arc<ClatCancelHandle>,
     session_routes: HashMap<String, Option<Arc<ServeShared>>>,
-    session_aliases: HashMap<String, SessionAlias>,
+    pub(super) session_aliases: HistoryAliases,
     #[cfg(test)]
     pub(super) before_start: Option<Box<dyn FnOnce() + Send>>,
 }
@@ -158,7 +161,7 @@ impl ClatAtlinkBackend {
             local_perm_tx,
             cancel_handle: Arc::new(ClatCancelHandle::default()),
             session_routes: HashMap::new(),
-            session_aliases: HashMap::new(),
+            session_aliases: Default::default(),
             #[cfg(test)]
             before_start: None,
         }
@@ -197,7 +200,7 @@ impl ClatAtlinkBackend {
 
     fn resolve_prompt(&self, id: &str) -> Option<(Arc<ServeShared>, PromptTarget)> {
         let shared = self.session_routes.get(id)?.as_ref()?.clone();
-        let target = match self.session_aliases.get(id) {
+        let target = match self.session_aliases.lock().expect("aliases").get(id) {
             Some(alias) if !Arc::ptr_eq(&alias.shared, &shared) => return None,
             Some(alias) => match &alias.materialized_id {
                 Some(real) => PromptTarget::Existing(real.clone()),
@@ -245,7 +248,7 @@ impl ClatAtlinkBackend {
 
     fn record_session(&mut self, id: &str, real_id: String, shared: &Arc<ServeShared>) {
         self.track_session_route(real_id.clone(), Arc::clone(shared));
-        if let Some(alias) = self.session_aliases.get_mut(id)
+        if let Some(alias) = self.session_aliases.lock().expect("aliases").get_mut(id)
             && Arc::ptr_eq(&alias.shared, shared)
         {
             alias.materialized_id = Some(real_id);
@@ -299,7 +302,8 @@ impl ClatAtlinkBackend {
                 }
             }
         };
-        self.session_aliases.retain(|id, alias| {
+        let mut aliases = self.session_aliases.lock().expect("aliases");
+        aliases.retain(|id, alias| {
             if alias.materialized_id.is_none() && Arc::ptr_eq(&alias.shared, shared) {
                 self.session_routes.remove(id);
                 return false;
@@ -307,7 +311,7 @@ impl ClatAtlinkBackend {
             true
         });
         if let Some(generation) = fresh_alias {
-            self.session_aliases.insert(
+            aliases.insert(
                 session_id.clone(),
                 SessionAlias {
                     shared: Arc::clone(shared),
@@ -316,6 +320,7 @@ impl ClatAtlinkBackend {
                 },
             );
         }
+        drop(aliases);
         self.track_session_route(session_id.clone(), Arc::clone(shared));
         Ok(session_id)
     }
@@ -325,6 +330,7 @@ impl AgentBackend for ClatAtlinkBackend {
     fn control_handle(&self) -> Option<Arc<dyn atlink_client::backend::ControlHandle>> {
         Some(Arc::new(super::briefing::Control(
             self.default_shared.clone(),
+            self.session_aliases.clone(),
         )))
     }
     fn cancel_handle(&self) -> Arc<dyn CancelHandle> {
@@ -354,6 +360,8 @@ impl AgentBackend for ClatAtlinkBackend {
                     CAP_AWAY: away,
                     CAP_ATTACHMENTS: library,
                     CAP_BRIEFINGS_FOLLOWUP:true,
+                    CAP_SESSION_HISTORY: policy.is_some_and(|p| p.remote_history_enabled && !p.strict_zero_hub_tcb)
+                        && app.builtin_available("builtin.history"),
                     CAP_MEMORY: memory,
                     CAP_SKILLS: skills,
                     CAP_CONNECTORS: connectors,
@@ -694,6 +702,6 @@ pub(super) fn same_canonical_path(left: &Path, right: &Path) -> bool {
     left_canon == right_canon
 }
 
-fn private_session(id: &str) -> bool {
+pub(super) fn private_session(id: &str) -> bool {
     id.starts_with("briefing-") || id.starts_with("schedule-")
 }

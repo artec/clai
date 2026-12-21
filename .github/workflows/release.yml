@@ -35,6 +35,9 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
     runs-on: ${{ matrix.os }}
+    # Windows 腿从 certum-signing 环境取 Certum 云端签名凭据（required
+    # reviewer 批准后才注入 vars/secrets）；其余腿表达式取空串 = 不挂环境。
+    environment: ${{ contains(matrix.target, 'windows') && 'certum-signing' || '' }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.cli) }}
@@ -116,9 +119,44 @@ jobs:
       - name: Verify and restore previous CLI
         if: steps.reuse.outcome == 'success'
         run: bun desktop/scripts/backend.ts restore --target ${{ matrix.target }} --output dist-backend
+      # 钉版安装 ssign（社区工具，README 审阅于 2026-12-19）：摘要校验
+      # 防供应链漂移；升级 = 同批改版本号和 sha256。Windows 腿都是 x86_64
+      # runner（arm64 为交叉编译），一个资产覆盖两腿。
+      - name: Install pinned ssign (Certum cloud signing)
+        if: contains(matrix.target, 'windows')
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          curl.exe -fsSL -o ssign.zip https://github.com/Le-Syl21/ssign/releases/download/v0.1.13/ssign-windows-x86_64.zip
+          $expected = '0a24ab7c4f569c04f04434619606bcaee3aa48b4967828067bf9ff1fedaed69f'
+          if ((Get-FileHash ssign.zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'ssign archive digest mismatch' }
+          Expand-Archive ssign.zip -DestinationPath "$HOME\.ssign-bin" -Force
+          Remove-Item ssign.zip
+          $match = Get-ChildItem "$HOME\.ssign-bin" -Recurse -Filter 'ssign.exe' | Select-Object -First 1
+          if (-not $match) { throw 'ssign.exe not found in archive' }
+          $exe = $match.FullName
+          Add-Content $env:GITHUB_PATH (Split-Path $exe)
+          & $exe --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "ssign --help failed with exit code $LASTEXITCODE" }
+
       - name: Build
         if: steps.reuse.outcome != 'success'
         run: cargo build --release --locked --target ${{ matrix.target }}
+
+      # CLI exe 在 zip 打包与 backend 记录之前签名：zip 内是签名字节，
+      # 桌面安装器内嵌的 clat-backend.exe 也来自这份已签名产物。
+      - name: Sign Windows CLI executable
+        if: contains(matrix.target, 'windows') && steps.reuse.outcome != 'success'
+        env:
+          CERTUM_EMAIL: ${{ vars.CERTUM_EMAIL }}
+          CERTUM_OTP: ${{ secrets.CERTUM_OTP }}
+        shell: bash
+        run: |
+          if [ -z "${CERTUM_EMAIL:-}" ] || [ -z "${CERTUM_OTP:-}" ]; then
+            echo "::error::CERTUM_EMAIL and CERTUM_OTP must be configured in the certum-signing environment" >&2
+            exit 1
+          fi
+          ssign --email "$CERTUM_EMAIL" "target/${{ matrix.target }}/release/clat.exe"
 
       - name: Record reusable backend
         if: steps.reuse.outcome != 'success' && (contains(matrix.target, 'windows') || contains(matrix.target, 'apple-darwin'))
@@ -145,8 +183,10 @@ jobs:
           tar -czf clat-${{ github.ref_name }}-${{ matrix.target }}.tar.gz \
             -C target/${{ matrix.target }}/release clat
 
-      # 每个平台只产出单项清单。CI 无权签名；离线维护者验收 draft
-      # 后才运行 ./publish 完成签名和发布。
+      # 每个平台只产出单项清单。Windows PE（CLI exe、内嵌 backend、GUI 主
+      # 程序、卸载器、安装器）已在本任务内完成 Certum Authenticode 签名并
+      # 复核；发布索引（minisign/latest.json）仍由离线维护者验收 draft 后
+      # 运行 ./publish 完成签名和发布。
       - name: Checksums
         shell: bash
         run: |
@@ -168,10 +208,58 @@ jobs:
         if: contains(matrix.target, 'windows')
         env:
           CARGO_BUILD_JOBS: 2
+          CERTUM_EMAIL: ${{ vars.CERTUM_EMAIL }}
+          CERTUM_OTP: ${{ secrets.CERTUM_OTP }}
         run: bun desktop/scripts/release.ts build --target ${{ matrix.target }} --release --official --backend dist-backend
       - name: Collect Windows desktop assets
         if: contains(matrix.target, 'windows')
         run: bun desktop/scripts/release.ts package --target ${{ matrix.target }} --output dist-desktop
+      # 打包后用 Windows 自带信任库复核：链到微软受信根（Certum 在根计划
+      # 内）、签名者是 Artec Inc.、携带 RFC3161 时间戳，且内嵌 backend 与
+      # backend.json 摘要一致。这里过不去就不许把资产交给草稿。
+      - name: Verify Windows Authenticode signatures
+        if: contains(matrix.target, 'windows')
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setups = @(Get-ChildItem dist-desktop -Filter '*-setup.exe' | ForEach-Object FullName)
+          if ($setups.Count -lt 1) {
+            Write-Host '::error::no Windows setup installer found in dist-desktop'
+            exit 1
+          }
+          $files = @($setups)
+          $files += "target/${{ matrix.target }}/release/clat.exe"
+          $files += "target/${{ matrix.target }}/release/clat-desktop.exe"
+          $files += "desktop/resources/clat-backend.exe"
+          $failed = $false
+          foreach ($path in $files) {
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+              Write-Host "::error::$path : expected signed PE file not found"
+              $failed = $true
+              continue
+            }
+            $sig = Get-AuthenticodeSignature -LiteralPath $path
+            $subject = if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { '<none>' }
+            $tsSubject = if ($sig.TimeStamperCertificate) { $sig.TimeStamperCertificate.Subject } else { '<none>' }
+            $publisherOk = $subject -match '^CN="?Artec Inc\.?"?(,|$)'
+            $timestampOk = $null -ne $sig.TimeStamperCertificate
+            if ($sig.Status -ne 'Valid' -or -not $publisherOk -or -not $timestampOk) {
+              Write-Host "::error::$path : status=$($sig.Status) subject=[$subject] timestamp=[$tsSubject] message=$($sig.StatusMessage)"
+              $failed = $true
+            } else {
+              Write-Host "$path : subject=[$subject] timestamp=[$tsSubject]"
+            }
+          }
+          # 复核内嵌 clat-backend.exe 与 backend.json 摘要/大小一致，防止二次签名导致启动拒启。
+          $manifest = Get-Content -LiteralPath 'desktop/resources/backend.json' -Raw | ConvertFrom-Json
+          $backendPath = 'desktop/resources/clat-backend.exe'
+          $backendSha = (Get-FileHash -LiteralPath $backendPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $backendSize = (Get-Item -LiteralPath $backendPath).Length
+          if ($manifest.sha256 -ne $backendSha -or [int64]$manifest.size -ne [int64]$backendSize) {
+            Write-Host "::error::desktop/resources/backend.json drift: manifest=($($manifest.sha256), $($manifest.size)) actual=($backendSha, $backendSize)"
+            $failed = $true
+          }
+          if ($failed) { exit 1 }
       - uses: actions/upload-artifact@v6
         if: contains(matrix.target, 'windows')
         with:

@@ -1008,3 +1008,68 @@ fn history_query_reads_cited_original_tool_result_with_bounded_redacted_facts() 
     assert_eq!(observed["fields"], json!({"exit_code":7}));
     assert!(!response.json.contains("fixture-secret"));
 }
+
+#[test]
+fn remote_history_pages_completed_answers_without_changing_session() {
+    use crate::session::event::TurnEndReason;
+    use atlink_core::wire::ext::HistoryRequest;
+    let fixture = Fixture::new();
+    let p = fixture.write("/tmp/query-one", "source", "orphan");
+    let mut events = vec![];
+    for i in 0..3 {
+        let n = 1 + i * 6;
+        let assistant = |seq, text| {
+            SessionEvent::new(
+                "assistant/message",
+                seq,
+                43000 + seq as i64,
+                payloads::assistant_message(
+                    i + 1,
+                    1,
+                    vec![payloads::text_block(text)],
+                    "test",
+                    "test",
+                    None,
+                ),
+            )
+            .append(vec![])
+        };
+        events.extend([
+            SessionEvent::new("turn/start", n, 43000, payloads::turn_start(i + 1)),
+            user(n + 1, "same question"),
+            assistant(n + 2, "intermediate"),
+            SessionEvent::new(
+                "tool/call",
+                n + 3,
+                43003,
+                payloads::tool_call(i + 1, 1, "call", "read_file", &json!({})),
+            )
+            .append(vec![]),
+            assistant(n + 4, "**answer**"),
+        ]);
+        if i < 2 {
+            events.push(SessionEvent::new(
+                "turn/end",
+                n + 5,
+                43005,
+                payloads::turn_end(i + 1, &TurnEndReason::Completed),
+            ));
+        }
+    }
+    fixture.backend.append_batch(p, 1, &events).unwrap();
+    let mut query = HistoryRequest {
+        project_id: "default".into(),
+        session_id: "source".into(),
+        before_seq: None,
+        limit: 1,
+    };
+    let page = fixture.service.remote_history(&query, "source").unwrap();
+    assert_eq!(page.next_before_seq, Some(8));
+    assert_eq!(page.turns[0].answer, "**answer**");
+    query.before_seq = page.next_before_seq;
+    let older = fixture.service.remote_history(&query, "source").unwrap();
+    assert_eq!(older.next_before_seq, None);
+    assert_eq!(older.turns[0].seq, 2);
+    assert_eq!(older.turns[0].question, "same question");
+    assert!(fixture.service.reader.current().is_none());
+}

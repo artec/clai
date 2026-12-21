@@ -106,6 +106,9 @@ struct AtlinkState {
     detail_level: String,
     #[serde(default, skip_serializing_if = "is_false")]
     strict_zero_hub_tcb: bool,
+    // 未设置沿用绑定默认值，手动关闭必须显式保存，避免重启后再开启。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    remote_history_enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "is_false")]
     remote_memory_enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -119,6 +122,7 @@ impl AtlinkState {
         !self.receiving
             && self.detail_level.is_empty()
             && !self.strict_zero_hub_tcb
+            && self.remote_history_enabled.is_none()
             && !self.remote_memory_enabled
             && self.machine_label.is_none()
             && self.bound_at.is_none()
@@ -833,6 +837,7 @@ pub(crate) fn atlink_policy(file: &ImFile) -> crate::im::atlink::AtlinkPolicy {
     crate::im::atlink::AtlinkPolicy {
         detail_level,
         strict_zero_hub_tcb: file.atlink.strict_zero_hub_tcb,
+        remote_history_enabled: file.atlink.remote_history_enabled.unwrap_or(true),
         remote_memory_enabled: file.atlink.remote_memory_enabled,
     }
 }
@@ -840,6 +845,7 @@ pub(crate) fn atlink_policy(file: &ImFile) -> crate::im::atlink::AtlinkPolicy {
 pub(crate) fn set_atlink_policy(file: &mut ImFile, policy: crate::im::atlink::AtlinkPolicy) {
     file.atlink.detail_level = crate::im::atlink::detail_level_as_str(policy.detail_level).into();
     file.atlink.strict_zero_hub_tcb = policy.strict_zero_hub_tcb;
+    file.atlink.remote_history_enabled = Some(policy.remote_history_enabled);
     file.atlink.remote_memory_enabled = policy.remote_memory_enabled;
 }
 
@@ -851,6 +857,7 @@ pub(crate) fn atlink_metadata(file: &ImFile) -> (Option<String>, Option<String>)
 }
 
 pub(crate) fn record_atlink_bound(file: &mut ImFile, machine_label: &str) {
+    file.atlink.remote_history_enabled = None;
     file.atlink.machine_label = Some(machine_label.to_owned());
     file.atlink.bound_at = Some(super::timestamp::now_iso8601());
 }
@@ -1560,4 +1567,24 @@ mod remote_state_tests {
         let state: WechatState = serde_json::from_value(legacy.clone()).unwrap();
         assert_eq!(serde_json::to_value(state).unwrap(), legacy);
     }
+}
+
+#[test]
+fn history_binding_defaults_and_persisted_opt_out() {
+    let mut file = ImFile::empty();
+    assert!(crate::im::atlink::AtlinkPolicy::default().remote_history_enabled);
+    assert!(atlink_policy(&file).remote_history_enabled);
+    file.atlink = serde_json::from_value(serde_json::json!({
+        "machine_label":"existing", "receiving":true
+    }))
+    .unwrap();
+    assert!(atlink_policy(&file).remote_history_enabled);
+    let mut policy = atlink_policy(&file);
+    policy.remote_history_enabled = false;
+    set_atlink_policy(&mut file, policy);
+    let mut reopened: ImFile = serde_json::from_slice(&serde_json::to_vec(&file).unwrap()).unwrap();
+    assert!(!atlink_policy(&reopened).remote_history_enabled);
+    record_atlink_bound(&mut reopened, "new");
+    assert!(atlink_policy(&reopened).remote_history_enabled);
+    assert!(!atlink_policy(&reopened).remote_memory_enabled);
 }

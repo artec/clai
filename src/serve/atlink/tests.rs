@@ -156,6 +156,17 @@ fn shared_session_streams_live_to_local_sse_and_continues_existing_session() {
         .current_session_id()
         .map(|id| id.as_str().to_owned())
         .expect("回合落盘后必须有持久化 session_id");
+    let query = atlink_core::wire::ext::HistoryRequest {
+        project_id: "default".into(),
+        session_id: session_id.clone(),
+        before_seq: None,
+        limit: 20,
+    };
+    let reader = shared.app.lock().unwrap().history_reader();
+    let page = reader.remote_history(&query, &current_sid).unwrap();
+    assert_eq!(page.turns.len(), 1);
+    assert_eq!(page.turns[0].delivery_id.as_deref(), Some("del-sync-1"));
+    assert_eq!(page.turns[0].question, "hello from phone");
     let reused = backend
         .create_session(json!({ "cwd": project_root.to_string_lossy() }))
         .unwrap();
@@ -905,6 +916,48 @@ fn memory_is_off_by_default_and_disabled_under_strict_tcb() {
     )
     .unwrap();
     assert!(!offered(), "开启仅独立审批钥匙后必须关闭远程记忆能力");
+    drop(backend);
+    drop(shared);
+    cleanup_tree(&storage);
+    cleanup_tree(&root);
+}
+
+#[test]
+fn history_is_on_by_default_but_respects_opt_out_and_strict_tcb() {
+    let (storage, root, shared) = build_test_shared("history-default", TestBehavior::Success);
+    let (tx, _rx) = mpsc::channel();
+    let mut backend = ClatAtlinkBackend::new(
+        shared.clone(),
+        RemoteLocale::fixed(LocaleContext::new(Locale::Simplified)),
+        tx,
+    );
+    let mut offered = || {
+        backend.initialize(json!({})).unwrap()["agentCapabilities"]["_meta"]
+            [atlink_core::wire::ext::CAP_SESSION_HISTORY]
+            == true
+    };
+    assert!(offered(), "默认协商远程问答");
+    call_rpc(
+        &shared,
+        "atlink.policy.set",
+        json!({"remoteHistoryEnabled": false}),
+    )
+    .unwrap();
+    assert!(!offered(), "关闭后不再协商问答读取");
+    call_rpc(
+        &shared,
+        "atlink.policy.set",
+        json!({"remoteHistoryEnabled": true}),
+    )
+    .unwrap();
+    assert!(offered(), "本机显式开启后应协商 cn.at/sessions.history");
+    call_rpc(
+        &shared,
+        "atlink.policy.set",
+        json!({"strictZeroHubTcb": true}),
+    )
+    .unwrap();
+    assert!(!offered(), "开启仅独立审批钥匙后必须关闭远程问答能力");
     drop(backend);
     drop(shared);
     cleanup_tree(&storage);

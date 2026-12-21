@@ -15,6 +15,7 @@ pub use trajectory::{
     TrajectoryDetail, TrajectoryDetailRequest, TrajectoryPage, TrajectoryRequest,
 };
 mod query;
+mod remote_history;
 mod share;
 mod source;
 pub use inspect::{

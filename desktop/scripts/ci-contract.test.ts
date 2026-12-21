@@ -3,8 +3,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { json, ROOT } from './common';
 
-type Step = { uses?: string; run?: string; name?: string; id?: string; if?: string; with?: Record<string, string | number | boolean> };
-type Workflow = { jobs: Record<string, { if?: string; needs?: string | string[]; env?: Record<string, string>; outputs?: Record<string, string>; steps?: Step[]; strategy?: { matrix: { include: { os: string; target: string }[] } } }> };
+type Step = { uses?: string; run?: string; name?: string; id?: string; if?: string; env?: Record<string, string>; with?: Record<string, string | number | boolean> };
+type Workflow = { jobs: Record<string, { if?: string; needs?: string | string[]; env?: Record<string, string>; environment?: string; outputs?: Record<string, string>; steps?: Step[]; strategy?: { matrix: { include: { os: string; target: string }[] } } }> };
 function source(path: string): string { return readFileSync(join(ROOT, path), 'utf8').replaceAll('\r\n', '\n'); }
 function workflow(path: string): Workflow { return Bun.YAML.parse(source(path)) as Workflow; }
 function pinnedBefore(steps: Step[], command: string): void {
@@ -95,6 +95,53 @@ test('Windows installer consumes the CLI built in its own platform job', () => {
   expect(receipt).toBeGreaterThan(cli); expect(installer).toBeGreaterThan(receipt);
   expect(steps[installer]!.run).toContain('--backend dist-backend');
   expect(steps[installer]!.if).toContain("contains(matrix.target, 'windows')");
+});
+test('Windows release artifacts are Authenticode-signed inside CI before checksums and upload', () => {
+  const release = workflow('.github/workflows/release.yml');
+  const job = release.jobs.build!;
+  const steps = job.steps!;
+  // 只有 Windows 腿挂 certum-signing 环境：凭据经 required reviewer 批准注入。
+  expect(job.environment).toContain("contains(matrix.target, 'windows') && 'certum-signing'");
+  const install = steps.findIndex(s => s.name === 'Install pinned ssign (Certum cloud signing)');
+  const build = steps.findIndex(s => s.name === 'Build');
+  const sign = steps.findIndex(s => s.name === 'Sign Windows CLI executable');
+  const receipt = steps.findIndex(s => s.run?.includes('backend.ts record'));
+  const pack = steps.findIndex(s => s.name === 'Package (windows)');
+  expect(install).toBeGreaterThanOrEqual(0); expect(install).toBeLessThan(build);
+  // CLI exe 必须在 backend 记录与 zip 打包之前签名：zip 与内嵌 backend 同源。
+  expect(sign).toBeGreaterThan(build); expect(receipt).toBeGreaterThan(sign); expect(pack).toBeGreaterThan(sign);
+  expect(steps[sign]!.if).toContain("contains(matrix.target, 'windows')");
+  expect(steps[sign]!.if).toContain("steps.reuse.outcome != 'success'");
+  expect(steps[sign]!.env?.CERTUM_OTP).toBe('${{ secrets.CERTUM_OTP }}');
+  // 供应链钉版：ssign 版本、精确文件名与摘要同时出现，升级必须同批改。
+  expect(steps[install]!.run).toContain('/v0.1.13/');
+  expect(steps[install]!.run).toContain('0a24ab7c4f569c04f04434619606bcaee3aa48b4967828067bf9ff1fedaed69f');
+  expect(steps[install]!.run).toContain("-Filter 'ssign.exe'");
+  // 桌面打包进程必须携带凭据（Tauri signCommand 钩子经 env 继承）。
+  const desktop = steps.find(s => s.run?.includes('release.ts build'))!;
+  expect(desktop.env?.CERTUM_OTP).toBe('${{ secrets.CERTUM_OTP }}');
+  expect(desktop.env?.CERTUM_EMAIL).toBe('${{ vars.CERTUM_EMAIL }}');
+  // 验签在资产收集之后、上传草稿之前拦住坏签名、缺时间戳、漏签 GUI 或 backend.json 漂移。
+  const verify = steps.findIndex(s => s.name === 'Verify Windows Authenticode signatures');
+  const collect = steps.findIndex(s => s.run?.includes('release.ts package'));
+  const upload = steps.findIndex(s => s.with?.name === 'release-desktop-${{ matrix.target }}');
+  expect(verify).toBeGreaterThan(collect); expect(verify).toBeLessThan(upload);
+  const verifyRun = steps[verify]!.run!;
+  expect(verifyRun).toContain('Get-AuthenticodeSignature');
+  expect(verifyRun).toContain('Artec Inc');
+  expect(verifyRun).toContain('TimeStamperCertificate');
+  expect(verifyRun).toContain('clat-desktop.exe');
+  expect(verifyRun).toContain('desktop/resources/clat-backend.exe');
+  expect(verifyRun).toContain('desktop/resources/backend.json');
+});
+test('Windows bundling routes PE signing through the credential-aware wrapper', () => {
+  const conf = json<any>(join(ROOT, 'desktop/tauri.conf.json'));
+  expect(conf.bundle.windows.signCommand).toEqual({ cmd: 'bun', args: ['scripts/sign-pe.ts', '%1'] });
+  const wrapper = source('desktop/scripts/sign-pe.ts');
+  // 无凭据必须跳过：desktop.yml 的手跑测试安装包与本地构建保持无签名。
+  expect(wrapper).toContain('CERTUM_OTP');
+  expect(wrapper).toContain('CERTUM_EMAIL');
+  expect(wrapper).toContain('syncBackendManifest');
 });
 test('main CI and Release share native runners and dependency cache identities', () => {
   const ci = workflow('.github/workflows/ci.yml').jobs['plugin-performance']!;

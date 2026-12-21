@@ -281,12 +281,14 @@ workflow are still pending. Do not use the GitHub updater for a future Store
 installation; that channel must use Store-managed updates when implemented.
 
 The currently available GitHub edition is intended for developers and advanced
-users who can verify the release source and handle their device's security
-prompts and policies. It uses the built-in desktop updater or manual
-installation. Its Windows installers do not currently have an Authenticode
-publisher signature. SmartScreen may warn, and endpoint security or managed-device
-policies may block installation entirely. CLAT update signatures verify update
-integrity; they do not establish Windows publisher trust or antivirus reputation.
+users who can verify the release source. It uses the built-in desktop updater or
+manual installation. Its Windows installers are Authenticode-signed in CI with
+a Certum cloud certificate (publisher `CN=Artec Inc.`, RFC3161 timestamp): the
+installer, the embedded backend and the packaged CLI executable all carry the
+signature. SmartScreen may still show an initial reputation note until the
+certificate accumulates history, and endpoint security or managed-device
+policies remain the device owner's decision. CLAT update signatures verify
+update integrity independently of this publisher signature.
 
 If security software blocks a download, keep the exact detection details and
 request vendor review or an administrator's assessment of that specific file.
@@ -587,10 +589,9 @@ any later installation failure; reopen CLAT or use the installer to retry.
 Neither failure recovery nor cancellation stops the shared Host or clears its data.
 
 macOS release artifacts use Developer ID signing, Apple notarization and stapled
-tickets. The GitHub Windows edition currently has no Authenticode publisher
-signature and may be warned about or blocked as described above; desktop update
-signatures remain mandatory. See [release signing](releasing.md) for the
-owner-side procedure.
+tickets. Windows installers carry the CI Certum Authenticode signature described
+above; desktop update signatures remain mandatory and independent. See
+[release signing](releasing.md) for the owner-side procedure.
 
 External MCP programs still need their configured executables. Finder's PATH can
 differ from a terminal's PATH; configure absolute executable paths when necessary.

@@ -10,7 +10,7 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-pub(super) struct Control(pub Arc<ServeShared>);
+pub(super) struct Control(pub Arc<ServeShared>, pub HistoryAliases);
 type Error = (i64, &'static str);
 const DENIED: Error = (403, "followup_not_authorized");
 impl Control {
@@ -153,6 +153,79 @@ impl ControlHandle for Control {
         shared.atlink_away.control(auth, &id, change)
     }
 
+    fn history(
+        &self,
+        auth: &atlink_client::backend::ScheduleAuthority,
+        query: HistoryRequest,
+    ) -> Result<HistoryPage, Error> {
+        let denied = (403, "history_denied");
+        if !auth.live() || !query.valid() || private_session(&query.session_id) {
+            return Err(denied);
+        }
+        let allowed = |shared: &ServeShared| {
+            let app = shared.app.lock().expect("app");
+            app.atlink_control_is_current(auth)
+                && app.atlink_policy().is_ok_and(|p| p.remote_history_enabled)
+                && app.builtin_available("builtin.history")
+        };
+        if !allowed(&self.0) {
+            return Err(denied);
+        }
+        let (shared, _) = self.project(&query.project_id, self.scrubber()?)?;
+        // 与发消息共用别名表。释放表锁后再访问应用，避免与首次写入互锁。
+        let alias = self
+            .1
+            .lock()
+            .expect("aliases")
+            .get(&query.session_id)
+            .cloned();
+        let id = match alias {
+            None => query.session_id.clone(),
+            Some(a) if !Arc::ptr_eq(&shared, &a.shared) => return Err(denied),
+            Some(a) => match a.materialized_id {
+                Some(real) => real,
+                None if allowed(&shared)
+                    && a.generation == shared.selection_generation()
+                    && shared
+                        .app
+                        .lock()
+                        .expect("app")
+                        .current_session_id()
+                        .is_none() =>
+                {
+                    return Ok(HistoryPage {
+                        project_id: query.project_id,
+                        session_id: query.session_id,
+                        turns: vec![],
+                        next_before_seq: None,
+                    });
+                }
+                None => return Err(denied),
+            },
+        };
+        let visible = || {
+            allowed(&shared)
+                && !private_session(&id)
+                && shared
+                    .app
+                    .lock()
+                    .expect("app")
+                    .list_sessions()
+                    .is_ok_and(|rows| rows.iter().any(|s| !s.archived && s.id.as_str() == id))
+        };
+        if !visible() {
+            return Err(denied);
+        }
+        let reader = shared.app.lock().expect("app").history_reader();
+        let page = reader
+            .remote_history(&query, &id)
+            .map_err(|_| (409, "history_unavailable"))?;
+        if !visible() || !allowed(&self.0) {
+            return Err(denied);
+        }
+        Ok(page)
+    }
+
     fn memory(
         &self,
         auth: &atlink_client::backend::ScheduleAuthority,
@@ -259,7 +332,7 @@ impl ClatAtlinkBackend {
             .filter(|s| valid_activity_id(s))
             .ok_or_else(denied)?;
         let text = extract_prompt_text(params)?;
-        let (shared, scrub) = Control(self.default_shared.clone())
+        let (shared, scrub) = Control(self.default_shared.clone(), self.session_aliases.clone())
             .route(&t)
             .map_err(|_| denied())?;
         let rpc = format!("atlink-{delivery}");

@@ -69,8 +69,9 @@ URL。使用 `--no-open` 可关闭自动打开浏览器。
 Windows 安装包复用同平台 CLI；macOS 桌面包复用 CI 后端，在本机编译、签名和公证，
 中断后可复用已完成阶段。
 桌面与 CLI/PWA 共用 Host 数据，各自独立更新；无需预装 CLI、Node.js 或 Python。
-Windows 当前通过 GitHub 面向开发者和进阶用户分发；安装包尚无 Windows 发布者签名，
-可能出现安全提示或被设备策略阻止。面向普通用户、由商店管理更新的 Microsoft Store
+Windows 当前通过 GitHub 面向开发者和进阶用户分发；安装包已带 Certum 云端
+Authenticode 签名（发布者 Artec Inc.），SmartScreen 信誉会随分发逐步建立，
+受管设备策略仍由设备所有者决定。面向普通用户、由商店管理更新的 Microsoft Store
 版仍在规划中，尚未上线。详见[桌面分发渠道](docs/desktop.md#windows-distribution-channels)。
 可选的微信前端只走官方 iLink；必须显式扫码绑定、配对用户，并以
 带 `--im wechat` 的 `serve` 启动，否则保持关闭。

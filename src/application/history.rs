@@ -196,6 +196,16 @@ impl HistoryReader {
             .map_err(error)
     }
 
+    pub(crate) fn remote_history(
+        &self,
+        query: &atlink_core::wire::ext::HistoryRequest,
+        session: &str,
+    ) -> Result<atlink_core::wire::ext::HistoryPage, ApplicationError> {
+        self.service()?
+            .remote_history(query, session)
+            .map_err(error)
+    }
+
     pub fn share_at_version(
         &self,
         reference: &HistoryReference,

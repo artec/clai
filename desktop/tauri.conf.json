@@ -36,6 +36,10 @@
       "infoPlist": "Info.plist"
     },
     "windows": {
+      "signCommand": {
+        "cmd": "bun",
+        "args": ["scripts/sign-pe.ts", "%1"]
+      },
       "nsis": {
         "installMode": "currentUser",
         "installerIcon": "icons/icon.ico",

@@ -251,3 +251,52 @@ mod away;
 
 #[path = "memory_live.rs"]
 mod memory;
+
+#[test]
+#[ignore = "paired with ailiao-hub isolated loopback fixture"]
+fn history_live_hub() {
+    let marker = PathBuf::from(std::env::var_os("CLAT_TEST_FINISH").unwrap());
+    let (storage, root, shared) = build_test_shared("history-live", TestBehavior::Success);
+    let dir = shared.app.lock().unwrap().atlink_state_dir();
+    bind_fixture(&dir, &loopback_url());
+    // 不手动开通，验证普通绑定即可按需读取。
+    assert!(
+        shared
+            .app
+            .lock()
+            .unwrap()
+            .atlink_policy()
+            .unwrap()
+            .remote_history_enabled
+    );
+    for q in ["first desktop question", "second desktop question"] {
+        protocol::dispatch("prompt.send", &json!({"text":q}), &shared).unwrap();
+        eventually(
+            || (!shared.has_running_work()).then_some(()),
+            "desktop run completion",
+        );
+    }
+    let locale = RemoteLocale::fixed(LocaleContext::new(Locale::Simplified));
+    link::start_with_options(&shared, locale, true).unwrap();
+    eventually(
+        || marker.with_extension("revoke").exists().then_some(()),
+        "history read",
+    );
+    {
+        let app = shared.app.lock().unwrap();
+        let mut policy = app.atlink_policy().unwrap();
+        policy.remote_history_enabled = false;
+        app.set_atlink_policy(policy).unwrap();
+    }
+    std::fs::write(marker.with_extension("revoked"), b"ok").unwrap();
+    eventually(
+        || marker.with_extension("done").exists().then_some(()),
+        "history denial",
+    );
+    link::stop(&shared);
+    shared.shutdown_flag().store(true, Ordering::Release);
+    shared.drain_workers();
+    drop(shared);
+    cleanup_tree(&storage);
+    cleanup_tree(&root);
+}

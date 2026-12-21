@@ -108,7 +108,9 @@ Publishing requires:
 - `gh`, authenticated as an account allowed to edit releases in `artec/clat`;
 - `minisign`, supporting `-S`, `-R`, and `-V`;
 - the encrypted private key at `.release-secrets/clat-minisign.key`;
-- a reviewed version tag whose CI workflow has created an unsigned draft.
+- a reviewed version tag whose CI workflow has created the release draft
+  (Windows assets reach the draft already Authenticode-signed; the release
+  index does not).
 
 The repository does not pin minimum `gh` or Minisign versions. Use maintained
 releases and verify the installed commands before starting:
@@ -151,6 +153,44 @@ Before every release:
 An environment approval gate inside GitHub Actions is not an offline signing
 boundary. Do not upload the key there.
 
+## Windows Authenticode signing (CI)
+
+Windows PE files are signed **inside the Release workflow**, not by `./publish`:
+
+- the CLI `clat.exe` is signed right after compilation, so the CLI zip and the
+  `clat-backend.exe` embedded in the desktop installer carry the same signed
+  bytes;
+- Tauri's `bundle.windows.signCommand` hook (`bun scripts/sign-pe.ts %1`,
+  implemented in `desktop/scripts/sign-pe.ts`) signs the desktop main
+  executable, NSIS plugins/uninstaller and the final installer — inner
+  binaries before packaging, the installer after — through the community
+  `ssign` CLI against the Certum SimplySign cloud certificate (publisher
+  `CN=Artec Inc.`, timestamped via `time.certum.pl`). On Windows, Tauri skips
+  re-signing `desktop/resources/clat-backend.exe` because the CLI step already
+  signed it; if it is ever re-signed, the wrapper updates `backend.json` in
+  place so the runtime digest check stays aligned;
+- a verification step re-checks every produced PE (`*-setup.exe`, `clat.exe`,
+  `clat-desktop.exe`, and `desktop/resources/clat-backend.exe`), its publisher
+  subject, its RFC3161 timestamp, and the `backend.json` digest with the
+  runner's own Windows trust store before anything reaches the draft.
+
+Credentials live in the `certum-signing` GitHub environment (one-time owner
+setup): variable `CERTUM_EMAIL` and secret `CERTUM_OTP`. `CERTUM_OTP` must be
+the **complete `otpauth://` URI** from the SimplySign enrollment QR — Certum
+computes TOTP with SHA-256, and a bare base32 secret makes ssign fall back to
+SHA-1 and fail login. The environment requires reviewer approval, so pushing a
+release tag pauses the two Windows legs until the owner approves the pending
+deployments; other legs proceed immediately. Treat the seed like the signing
+password: password manager plus the GitHub secret, never in logs, chats or the
+repository. Rotating it means re-enrolling SimplySign and updating the secret.
+
+Without credentials the wrapper skips signing and exits successfully, so
+manual test installers from the Desktop workflow stay unsigned by design.
+`ssign` is pinned (version plus SHA-256) in the workflow; upgrading it is a
+same-batch version and digest change. This layer is independent of the
+Minisign release index: `./publish` still signs and verifies `latest.json`
+offline, now over the already-signed Windows bytes.
+
 ## Publish procedure
 
 ### 1. Prepare the tree
@@ -170,7 +210,9 @@ The repository owner performs all commits, tag pushes, and release publication.
 ### 2. Create the draft
 
 Push the version tag. [The release workflow](../.github/workflows/release.yml)
-builds the platform matrix and creates an unsigned **draft** release. Drafts do
+builds the platform matrix (with Windows PEs Authenticode-signed inside the
+approved `certum-signing` environment) and creates a **draft** release whose
+release index is not yet signed offline. Drafts do
 not appear in the latest-release endpoint used by installers or `clat upgrade`.
 
 Confirm:
@@ -312,7 +354,7 @@ cannot mistake installers for CLI executables. There is no preview update channe
 
 The root workspace Cargo.toml remains the only manually maintained version.
 CI marks release builds with CLAT_OFFICIAL_RELEASE=1, builds six CLI targets and
-two unsigned Windows desktop installers, and waits for those jobs before creating
+two Certum-signed Windows desktop installers, and waits for those jobs before creating
 the draft Release. The owner's Mac builds both macOS desktop architectures locally
 with the same official build identity. Versioned cache runtimes keep running independently of the
 installation directory. Build tools do not become CLI runtime dependencies.
@@ -532,12 +574,14 @@ python3 scripts/third-party-notices.py --check
 Editor and terminal notices stay in `web/vendor/` and are embedded beside it.
 
 The Windows setup executable and language picker use the CLAT product icon.
-GitHub Windows releases currently use per-user NSIS installers without
-Authenticode publisher signatures. SmartScreen warnings and endpoint-security
-blocks can prevent installation. Self-signed test certificates and CLAT's update
-signatures do not provide public Windows publisher trust. Report suspected false
-positives for vendor review; managed-device exceptions require administrator
-assessment, rather than instructions to disable system-wide protection.
+GitHub Windows releases use per-user NSIS installers Authenticode-signed in CI
+with the Certum cloud certificate (publisher `CN=Artec Inc.`, RFC3161
+timestamp). SmartScreen may still show an initial reputation warning until the
+signature accumulates trust, and managed-device exceptions remain an
+administrator assessment rather than instructions to disable system-wide
+protection. Self-signed test certificates and CLAT's independent Minisign update
+signatures do not substitute for public Windows publisher trust. Report
+suspected false positives for vendor review.
 
 All GitHub desktop
 updates still require signatures. The updater validates a signed, version-fixed
