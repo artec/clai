@@ -254,6 +254,10 @@ body > .project-reorder-ghost { position: fixed; z-index: 60; margin: 0; opacity
 .inspector-resize { position:absolute;top:var(--toolbar-height);bottom:var(--canvas-gutter);right:calc(var(--current-inspector) + var(--canvas-gutter) / 2 - 3px);width:6px;z-index:20;cursor:col-resize;touch-action:none;border-radius:3px; }
 .app:is([data-inspector="closed"],[data-tool],[data-page]) > .inspector-resize { display:none; }
 .inspector-resize:hover, .inspector-resize:focus-visible { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+/* 对话页左列表拖动热区：不显示中间竖线，仅改变鼠标指针。 */
+.sidebar-resize { position:absolute;top:var(--toolbar-height);bottom:var(--canvas-gutter);left:calc(var(--global-rail-width) + var(--current-sidebar) - 3px);width:6px;z-index:20;cursor:col-resize;touch-action:none;background:transparent;border:0;outline:none; }
+.app:is([data-view-sidebar="collapsed"],[data-tool],[data-page]) > .sidebar-resize { display:none; }
+.app[data-sidebar-resizing="true"] { cursor:col-resize;user-select:none; }
 .inspector-head { width: auto; min-height: 54px; flex: none; border: 0; }
 .inspector-scroll { width: auto; min-height: 0; height: auto; flex: 1; }
 .session-technical .conversation-meta { flex-wrap: wrap; white-space: normal; margin: 12px 0; }
@@ -315,6 +319,7 @@ article.plan-artifact > h3 { font-size: 16px; margin: 0 0 12px; }
   .application-navigation { gap: 0; }
   .application-location { gap: 6px; }
   .application-separator { padding-inline:4px; }
+  .sidebar-resize { display: none; }
   .conversation-page { grid-template-columns: minmax(0, 1fr); grid-template-areas: "conversation"; }
   .global-rail { padding-inline: 3px; }
   .global-rail .shell-button { width: 38px; }
@@ -1008,6 +1013,7 @@ html[data-scrollbars="custom"] .inspector-scroll::-webkit-scrollbar-track { marg
 .shell-content > .conversation-page { flex: 1; height: auto; min-height: 0; }
 .shell-content > .shell-pages { flex: 1; min-height: 0; }
 .workspace-tool-host { flex:1;min-width:0;min-height:0;overflow:hidden;border-radius:inherit;isolation:isolate; }
+.workspace-tool-host > .dev-editor { --editor-sidebar: var(--current-sidebar); }
 .app:is([data-tool],[data-page]) { --current-inspector:0px; }
 .app:is([data-tool],[data-page]) > .inspector { visibility:hidden;pointer-events:none; }
 .workspace-tool[hidden] { display: none !important; }

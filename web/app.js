@@ -13,6 +13,9 @@ const PRESENTATION_KEY = 'clat.presentation.v1';
 const AUTH_KEY = 'clat.auth.v1';
 const MOBILE_BREAKPOINT = 760;
 const INSPECTOR_DRAWER_BREAKPOINT = 1180;
+const DEFAULT_SIDEBAR_WIDTH = 280;
+const MIN_SIDEBAR_WIDTH = 260;
+const MAX_SIDEBAR_WIDTH = 360;
 const DEFAULT_INSPECTOR_WIDTH = 320;
 const MAP_ITEM_HEIGHT = 9;
 const MAP_FULL_RENDER_LIMIT = 120;
@@ -776,6 +779,7 @@ function savePresentationPreference() {
     language: CLATI18n.preference,
     theme: state.theme,
     sidebar: state.sidebar,
+    sidebarWidth: state.sidebarWidth,
     inspector: state.inspector,
     inspectorWidth: state.inspectorWidth,
     messageLayout: state.messageLayout,
@@ -810,6 +814,9 @@ const state = {
   run: null,
   theme: ['system', 'light', 'dark'].includes(presentation.theme) ? presentation.theme : 'system',
   sidebar: presentation.sidebar === 'collapsed' ? 'collapsed' : 'expanded',
+  sidebarWidth: Number.isFinite(presentation.sidebarWidth)
+    ? Math.round(Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, presentation.sidebarWidth)))
+    : DEFAULT_SIDEBAR_WIDTH,
   inspector: window.innerWidth <= INSPECTOR_DRAWER_BREAKPOINT
     ? 'closed'
     : (presentation.inspector === 'open' ? 'open' : 'closed'),
@@ -920,6 +927,7 @@ window.addEventListener('clat-desktop-install-unlock',()=>{
 function applyPresentation() {
   if (context.isActive()) document.documentElement.dataset.theme = state.theme;
   dom.app.dataset.sidebar = state.sidebar;
+  dom.app.style.setProperty('--sidebar-width', state.sidebarWidth + 'px');
   dom.app.dataset.inspector = state.inspector;
   dom.app.style.setProperty('--inspector-width', state.inspectorWidth + 'px');
   dom.app.dataset.messageLayout = state.messageLayout;

@@ -190,6 +190,10 @@ journal, compression algorithm or model context.
 
 In the wide conversation layout, the session list defaults to 280 px and the right
 panel to 320 px. The Resources sidebar also defaults to 280 px.
+Drag the right edge of the conversation project list (no visible divider line; the
+pointer changes to a horizontal resize cursor) to resize it between 260 px and
+360 px; other pages follow the same saved sidebar width. Double-click the edge or
+press Home while it has focus to restore and save the 280 px default.
 Drag the right panel divider to resize it. Double-click
 the divider or press Home while it has focus to restore and save the default width.
 

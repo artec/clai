@@ -371,7 +371,7 @@ function installWorkbenchShell() {
   shell.tools = installWorkspaceTools(shell);
   createShellInspector(shell); createShellComposer(shell);
   registerGlobalViewContexts(shell);createApplicationToolbar(shell);
-  installShellDesktopSettings(); installInteractionDock(); installInspectorResize(); markShellNavigation('workbench');
+  installShellDesktopSettings(); installInteractionDock(); const inspectorResize = installInspectorResize(); installSidebarResize(inspectorResize?.refresh); markShellNavigation('workbench');
   const route = () => {
     const raw=location.hash.slice(2), path=raw.split('?')[0];
     const target = [...shell.surfaces].find(([, seat]) => seat.type === 'page' && seat.route === path);

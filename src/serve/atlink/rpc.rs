@@ -61,7 +61,6 @@ fn binding_status(shared: &Arc<ServeShared>) -> Result<Value, RpcError> {
         "mapped_chats": mapped_chats,
         "detail_level": detail_level_as_str(status.policy.detail_level),
         "strict_zero_hub_tcb": status.policy.strict_zero_hub_tcb,
-        "remote_history_enabled": status.policy.remote_history_enabled,
         "remote_memory_enabled": status.policy.remote_memory_enabled,
         "receiving": status.receiving,
         "online": link::online(shared),
@@ -260,12 +259,7 @@ fn policy_set(params: &Map<String, Value>, shared: &Arc<ServeShared>) -> Result<
         .get("remoteMemoryEnabled")
         .and_then(Value::as_bool)
         .unwrap_or(current.remote_memory_enabled);
-    let remote_history_enabled = params
-        .get("remoteHistoryEnabled")
-        .and_then(Value::as_bool)
-        .unwrap_or(current.remote_history_enabled);
     let next = AtlinkPolicy {
-        remote_history_enabled,
         detail_level,
         strict_zero_hub_tcb,
         remote_memory_enabled,
@@ -276,7 +270,6 @@ fn policy_set(params: &Map<String, Value>, shared: &Arc<ServeShared>) -> Result<
     Ok(json!({
         "detail_level": detail_level_as_str(next.detail_level),
         "strict_zero_hub_tcb": next.strict_zero_hub_tcb,
-        "remote_history_enabled": next.remote_history_enabled,
         "remote_memory_enabled": next.remote_memory_enabled,
     }))
 }

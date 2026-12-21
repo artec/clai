@@ -26,9 +26,6 @@ enum LinkAction {
         pub_key_hex: String,
         sig_b64: String,
     },
-    RemoteHistory {
-        enabled: bool,
-    },
     RemoteMemory {
         enabled: bool,
     },
@@ -96,14 +93,12 @@ where
         "unbind" if words.as_slice() == ["unbind", "--confirm"] => Ok(LinkAction::Unbind),
         "bind" => parse_bind_args(&words[1..], locale),
         "trust-key" => parse_trust_key_args(&words[1..], locale),
-        "memory" | "history" => match words
+        "memory" => match words
             .iter()
             .map(String::as_str)
             .collect::<Vec<_>>()
             .as_slice()
         {
-            ["history", "on"] => Ok(LinkAction::RemoteHistory { enabled: true }),
-            ["history", "off"] => Ok(LinkAction::RemoteHistory { enabled: false }),
             ["memory", "on"] => Ok(LinkAction::RemoteMemory { enabled: true }),
             ["memory", "off"] => Ok(LinkAction::RemoteMemory { enabled: false }),
             _ => {
@@ -251,20 +246,6 @@ fn execute_action(
             pub_key_hex,
             sig_b64,
         } => run_trust_key(application, &pub_key_hex, &sig_b64, locale),
-        LinkAction::RemoteHistory { enabled } => {
-            let mut policy = application.atlink_policy()?;
-            policy.remote_history_enabled = enabled;
-            application.set_atlink_policy(policy)?;
-            println!(
-                "{}",
-                locale.text(if enabled {
-                    "cli.link_history_on"
-                } else {
-                    "cli.link_history_off"
-                })
-            );
-            Ok(())
-        }
         LinkAction::RemoteMemory { enabled } => {
             let mut policy = application.atlink_policy()?;
             policy.remote_memory_enabled = enabled;
@@ -454,11 +435,11 @@ mod tests {
         assert!(matches!(parse_action(["bogus".to_owned()], locale), Err(2)));
         assert!(matches!(
             parse_action(["history".to_owned(), "on".to_owned()], locale),
-            Ok(LinkAction::RemoteHistory { enabled: true })
+            Err(2)
         ));
         assert!(matches!(
             parse_action(["history".to_owned(), "off".to_owned()], locale),
-            Ok(LinkAction::RemoteHistory { enabled: false })
+            Err(2)
         ));
         let parsed = parse_action(
             [

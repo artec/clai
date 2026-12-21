@@ -243,6 +243,7 @@ gated_tests() {
         gated_filters+=(
             --skip attachment_live_hub
             --skip away_live_hub
+            --skip history_live_hub
             --skip memory_live_hub
             --skip publication_periods_hub
             --skip publication_live_hub

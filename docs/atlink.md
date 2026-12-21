@@ -45,11 +45,11 @@ Open **Settings → Integrations → Remote → ATLink**:
 
 ## Read earlier questions and answers on your phone
 
-History sharing is enabled by default for new and existing bindings. Change it under **Settings → Integrations → Remote → ATLink → Conversation history**. A manual opt-out survives restarts and reconnects for the same binding. A new binding starts with sharing enabled. To re-enable via CLI, run `clat link history on` and reconnect. Keep the computer online. This requires a trusted project, the built-in history feature and a trusted Hub. Strict zero-Hub-trust mode disables this option.
+Binding a computer includes on-demand access to completed questions and answers in trusted projects. There is no separate history switch. Older history preferences are ignored. Keep the computer online. Both peers must negotiate `cn.at/sessions.history`, the built-in history feature must be available, and strict zero-Hub-trust mode must be off. Project memory sharing remains a separate permission.
 
 Select a project and conversation on the phone. The current view requests the latest completed exchange. Open history to read up to 20 at a time and scroll up for earlier pages. Refresh for new desktop answers. Reading does not activate the conversation on the desktop. CLAT omits intermediate tools, hidden reasoning, attachments and unfinished runs. Normal phone messages still use their usual delivery and retention rules.
 
-The Hub relays the text to the owner. The browser may keep recently read pages for offline viewing. Use `clat link history off` to deny new reads. Disconnecting alone does not erase previously viewed pages from an offline phone. Sign out on that browser to clear its local history cache.
+The Hub relays the text to the owner. The browser may keep recently read pages for offline viewing. Unbinding stops new reads. Revoke the computer on the phone to clear the corresponding browser cache. An offline device cannot be wiped remotely. Sign out on that browser to clear its local history cache.
 
 ## Away mode for a connected project
 

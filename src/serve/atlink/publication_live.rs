@@ -259,16 +259,6 @@ fn history_live_hub() {
     let (storage, root, shared) = build_test_shared("history-live", TestBehavior::Success);
     let dir = shared.app.lock().unwrap().atlink_state_dir();
     bind_fixture(&dir, &loopback_url());
-    // 不手动开通，验证普通绑定即可按需读取。
-    assert!(
-        shared
-            .app
-            .lock()
-            .unwrap()
-            .atlink_policy()
-            .unwrap()
-            .remote_history_enabled
-    );
     for q in ["first desktop question", "second desktop question"] {
         protocol::dispatch("prompt.send", &json!({"text":q}), &shared).unwrap();
         eventually(
@@ -282,12 +272,13 @@ fn history_live_hub() {
         || marker.with_extension("revoke").exists().then_some(()),
         "history read",
     );
-    {
-        let app = shared.app.lock().unwrap();
-        let mut policy = app.atlink_policy().unwrap();
-        policy.remote_history_enabled = false;
-        app.set_atlink_policy(policy).unwrap();
-    }
+    let unbound = call_rpc(
+        &shared,
+        "atlink.binding.unbind",
+        json!({"confirm":"unbind-atlink"}),
+    )
+    .unwrap();
+    assert_eq!(unbound["bound"], false);
     std::fs::write(marker.with_extension("revoked"), b"ok").unwrap();
     eventually(
         || marker.with_extension("done").exists().then_some(()),

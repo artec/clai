@@ -45,7 +45,6 @@ fn memory_live_hub() {
         app.set_atlink_policy(AtlinkPolicy {
             detail_level: DetailLevel::Summary,
             strict_zero_hub_tcb: false,
-            remote_history_enabled: false,
             remote_memory_enabled: true,
         })
         .unwrap();
@@ -75,7 +74,6 @@ fn memory_live_hub() {
         app.set_atlink_policy(AtlinkPolicy {
             detail_level: DetailLevel::Summary,
             strict_zero_hub_tcb: false,
-            remote_history_enabled: false,
             remote_memory_enabled: false,
         })
         .unwrap();

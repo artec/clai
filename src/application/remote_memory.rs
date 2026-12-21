@@ -463,7 +463,6 @@ mod tests {
             .set_atlink_policy(AtlinkPolicy {
                 detail_level: DetailLevel::Summary,
                 strict_zero_hub_tcb: false,
-                remote_history_enabled: false,
                 remote_memory_enabled: true,
             })
             .unwrap();
@@ -717,7 +716,6 @@ mod tests {
             .set_atlink_policy(AtlinkPolicy {
                 detail_level: DetailLevel::Summary,
                 strict_zero_hub_tcb: true,
-                remote_history_enabled: false,
                 remote_memory_enabled: true,
             })
             .unwrap();

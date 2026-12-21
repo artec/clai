@@ -2942,7 +2942,10 @@ The right work area starts closed and remembers its visibility. Its overview sho
 core Plan/Goal facts, todos, and attachments from currently loaded messages. Files,
 workspace changes, captured operations, and current run tasks open beside the
 conversation. The overview does not claim to be a complete session materials index.
-The work area can be resized on desktop; technical session/model/MCP details remain
+The work area can be resized on desktop; dragging the right edge of the
+conversation project list (cursor-only, no divider line) adjusts the shared left
+sidebar width across views between 260 px and 360 px (double-click to reset to
+280 px). Technical session/model/MCP details remain
 available under Session details. Context inspection adds a read-only breakdown to the conversation
 without sending the composer draft or making a model request.
 

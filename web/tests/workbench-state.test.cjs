@@ -86,3 +86,85 @@ test('Inspector separator takes focus on press and saves resets by keyboard and 
   listeners.dblclick();
   assert.equal(saved, 320);
 });
+
+test('对话页左项目列表拖动范围钳制在 260~360，松开保存，双击与 Home 复位到 280，并同步全局 CSS 变量与右栏刷新', () => {
+  const listeners = {}, attrs = {}, props = {};
+  const state = { sidebarWidth: 280, inspectorWidth: 320 };
+  let focused = false, savedCount = 0, savedWidth, inspectorRefreshes = 0;
+  const handle = {
+    setAttribute(key, value) { attrs[key] = value; },
+    setPointerCapture() {},
+    focus() { focused = true; },
+    addEventListener(key, listener) { listeners[key] = listener; },
+  };
+  const app = {
+    clientWidth: 1440,
+    dataset: {},
+    append() {},
+    style: { setProperty(key, value) { props[key] = value; } },
+    getBoundingClientRect: () => ({ left: 0, right: 1440 }),
+  };
+  vm.runInNewContext(fs.readFileSync('web/workbench-resize.js', 'utf8') + '\ninstallSidebarResize(onResize)', {
+    state, dom: { app }, el: () => handle, CLATI18n: { attribute() {} },
+    DEFAULT_SIDEBAR_WIDTH: 280, MIN_SIDEBAR_WIDTH: 260, MAX_SIDEBAR_WIDTH: 360,
+    savePresentationPreference() { savedCount++; savedWidth = state.sidebarWidth; },
+    onResize() { inspectorRefreshes++; },
+  });
+  assert.equal(props['--sidebar-width'], '280px');
+  assert.equal(attrs['aria-valuemin'], '260');
+  assert.equal(attrs['aria-valuemax'], '360');
+  assert.equal(attrs['aria-valuenow'], '280');
+
+  // 拖动超过上限会被钳制在 360，且拖动过程中不落盘、标记 resizing 状态
+  const beforeDrag = inspectorRefreshes;
+  listeners.pointerdown({ button: 0, clientX: 338, pointerId: 1, preventDefault() {} });
+  assert.equal(focused, true);
+  assert.equal(app.dataset.sidebarResizing, 'true');
+  listeners.pointermove({ clientX: 520 });
+  assert.equal(state.sidebarWidth, 360);
+  assert.equal(props['--sidebar-width'], '360px');
+  assert.equal(attrs['aria-valuenow'], '360');
+  assert.equal(savedCount, 0);
+  assert.ok(inspectorRefreshes > beforeDrag);
+  // 拖动低于下限会被钳制在 260
+  listeners.pointermove({ clientX: 120 });
+  assert.equal(state.sidebarWidth, 260);
+  assert.equal(props['--sidebar-width'], '260px');
+  // 松开后清除 resizing 标记并保存
+  listeners.pointermove({ clientX: 380 });
+  listeners.pointerup();
+  assert.equal(app.dataset.sidebarResizing, undefined);
+  assert.equal(savedCount, 1);
+  assert.equal(savedWidth, 322);
+
+  // 方向键 ±24，双击与 Home 回到默认 280
+  const press = key => listeners.keydown({ key, preventDefault() {} });
+  press('ArrowRight');
+  assert.equal(savedWidth, 346);
+  press('ArrowLeft');
+  assert.equal(savedWidth, 322);
+  press('Home');
+  assert.equal(savedWidth, 280);
+  press('ArrowRight');
+  assert.equal(savedWidth, 304);
+  listeners.dblclick();
+  assert.equal(savedWidth, 280);
+  assert.equal(props['--sidebar-width'], '280px');
+});
+
+test('左列表拖动手柄无可见竖线、仅改光标，且工作区项目文件页同步跟随 --current-sidebar', () => {
+  const css = fs.readFileSync('web/workbench.css', 'utf8');
+  const rule = css.match(/\.sidebar-resize\s*\{([^}]+)\}/);
+  assert.ok(rule, '缺少 .sidebar-resize 样式');
+  assert.match(rule[1], /cursor:\s*col-resize/);
+  assert.match(rule[1], /background:\s*transparent/);
+  assert.doesNotMatch(css, /\.sidebar-resize:(hover|focus-visible|active)\b/);
+  assert.match(css, /\.workspace-tool-host\s*>\s*\.dev-editor\s*\{\s*--editor-sidebar:\s*var\(--current-sidebar\);?\s*\}/);
+
+  const appSrc = fs.readFileSync('web/app.js', 'utf8');
+  assert.match(appSrc, /DEFAULT_SIDEBAR_WIDTH\s*=\s*280/);
+  assert.match(appSrc, /MIN_SIDEBAR_WIDTH\s*=\s*260/);
+  assert.match(appSrc, /MAX_SIDEBAR_WIDTH\s*=\s*360/);
+  assert.match(appSrc, /sidebarWidth:\s*state\.sidebarWidth/);
+  assert.match(appSrc, /dom\.app\.style\.setProperty\('--sidebar-width',\s*state\.sidebarWidth\s*\+\s*'px'\)/);
+});

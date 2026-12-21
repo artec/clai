@@ -164,9 +164,7 @@ impl ControlHandle for Control {
         }
         let allowed = |shared: &ServeShared| {
             let app = shared.app.lock().expect("app");
-            app.atlink_control_is_current(auth)
-                && app.atlink_policy().is_ok_and(|p| p.remote_history_enabled)
-                && app.builtin_available("builtin.history")
+            app.atlink_control_is_current(auth) && app.builtin_available("builtin.history")
         };
         if !allowed(&self.0) {
             return Err(denied);

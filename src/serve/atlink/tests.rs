@@ -923,7 +923,7 @@ fn memory_is_off_by_default_and_disabled_under_strict_tcb() {
 }
 
 #[test]
-fn history_is_on_by_default_but_respects_opt_out_and_strict_tcb() {
+fn history_is_part_of_binding_and_respects_strict_tcb() {
     let (storage, root, shared) = build_test_shared("history-default", TestBehavior::Success);
     let (tx, _rx) = mpsc::channel();
     let mut backend = ClatAtlinkBackend::new(
@@ -936,21 +936,18 @@ fn history_is_on_by_default_but_respects_opt_out_and_strict_tcb() {
             [atlink_core::wire::ext::CAP_SESSION_HISTORY]
             == true
     };
-    assert!(offered(), "默认协商远程问答");
-    call_rpc(
+    assert!(offered(), "问答能力随绑定提供");
+    let status = call_rpc(&shared, "atlink.binding.status", json!({})).unwrap();
+    assert!(status.get("remote_history_enabled").is_none());
+    // 旧客户端即使携带过期字段也不能改变问答能力。
+    let saved = call_rpc(
         &shared,
         "atlink.policy.set",
-        json!({"remoteHistoryEnabled": false}),
+        json!({"remoteHistoryEnabled":false}),
     )
     .unwrap();
-    assert!(!offered(), "关闭后不再协商问答读取");
-    call_rpc(
-        &shared,
-        "atlink.policy.set",
-        json!({"remoteHistoryEnabled": true}),
-    )
-    .unwrap();
-    assert!(offered(), "本机显式开启后应协商 cn.at/sessions.history");
+    assert!(saved.get("remote_history_enabled").is_none());
+    assert!(offered());
     call_rpc(
         &shared,
         "atlink.policy.set",

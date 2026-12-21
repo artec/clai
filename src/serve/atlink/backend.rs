@@ -360,8 +360,7 @@ impl AgentBackend for ClatAtlinkBackend {
                     CAP_AWAY: away,
                     CAP_ATTACHMENTS: library,
                     CAP_BRIEFINGS_FOLLOWUP:true,
-                    CAP_SESSION_HISTORY: policy.is_some_and(|p| p.remote_history_enabled && !p.strict_zero_hub_tcb)
-                        && app.builtin_available("builtin.history"),
+                    CAP_SESSION_HISTORY: library && app.builtin_available("builtin.history"),
                     CAP_MEMORY: memory,
                     CAP_SKILLS: skills,
                     CAP_CONNECTORS: connectors,

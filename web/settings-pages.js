@@ -670,7 +670,7 @@ function remoteSettingsView(get) {
     telegramForm: get('telegram-binding-form'), telegramSave: get('telegram-save'), telegramCancel: get('telegram-binding-cancel'),
     atlinkForm: get('atlink-binding-form'), atlinkStart: get('atlink-start'), atlinkCancel: get('atlink-binding-cancel'),
     accessSection: get('remote-access-section'), policySection: get('atlink-policy-section'),
-    detailSelect: get('atlink-detail-level'), strictTcb: get('atlink-strict-tcb'), remoteMemory: get('atlink-remote-memory'), remoteHistory: get('atlink-remote-history'),
+    detailSelect: get('atlink-detail-level'), strictTcb: get('atlink-strict-tcb'), remoteMemory: get('atlink-remote-memory'),
     users: get('remote-users'), accessDetail: get('remote-access-detail'), accessTitle: get('remote-access-title'),
     bindingDetail: get('remote-binding-detail'), pairing: get('remote-pairing'), refresh: get('remote-refresh'),
   };
@@ -767,10 +767,8 @@ function renderRemoteSettings(view, channel, tabs, snapshots, busy) {
     view.detailSelect.value = status.detail_level || 'summary';
     view.strictTcb.checked = Boolean(status.strict_zero_hub_tcb);
     view.remoteMemory.checked = Boolean(status.remote_memory_enabled);
-    view.remoteHistory.checked = Boolean(status.remote_history_enabled);
     view.detailSelect.disabled = view.strictTcb.disabled = busy;
     view.remoteMemory.disabled = busy || view.strictTcb.checked;
-    view.remoteHistory.disabled = busy || view.strictTcb.checked;
   }
   view.save.disabled = busy || !status || Boolean(status.error);
   view.telegramSave.disabled = view.atlinkStart.disabled = view.save.disabled;
@@ -1046,7 +1044,6 @@ function installRemoteAtlinkBinding(view, get, bindingIsBound, perform, message,
       detailLevel: view.detailSelect.value,
       strictZeroHubTcb: view.strictTcb.checked,
       remoteMemoryEnabled: view.remoteMemory.checked,
-      remoteHistoryEnabled: view.remoteHistory.checked,
     });
     if (!current()) return false;
     message(CLATI18n.msg('web.atlink_policy_saved'));
@@ -1055,7 +1052,6 @@ function installRemoteAtlinkBinding(view, get, bindingIsBound, perform, message,
   view.detailSelect.onchange = savePolicy;
   view.strictTcb.onchange = savePolicy;
   view.remoteMemory.onchange = savePolicy;
-  view.remoteHistory.onchange = savePolicy;
   return { clear, scanning: () => activeFlow };
 }
 
