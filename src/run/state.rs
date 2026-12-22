@@ -622,14 +622,21 @@ fn is_barren(output: &serde_json::Value) -> bool {
             .get("total_matches")
             .and_then(serde_json::Value::as_u64)
             == Some(0)
-        || ["matches", "entries", "results", "hits", "items", "candidates"]
-            .into_iter()
-            .any(|key| {
-                output
-                    .get(key)
-                    .and_then(serde_json::Value::as_array)
-                    .is_some_and(Vec::is_empty)
-            })
+        || [
+            "matches",
+            "entries",
+            "results",
+            "hits",
+            "items",
+            "candidates",
+        ]
+        .into_iter()
+        .any(|key| {
+            output
+                .get(key)
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(Vec::is_empty)
+        })
 }
 
 #[cfg(test)]
@@ -771,29 +778,59 @@ mod evidence_tests {
             })
         };
         assert_eq!(
-            tracker.observe("memory_search", &json!({"query":"q1"}), &make_hit("q1", "m1", 0.9), read),
+            tracker.observe(
+                "memory_search",
+                &json!({"query":"q1"}),
+                &make_hit("q1", "m1", 0.9),
+                read
+            ),
             EvidenceDecision::Fresh
         );
         assert_eq!(
-            tracker.observe("memory_search", &json!({"query":"q2"}), &make_hit("q2", "m1", 0.7), read),
+            tracker.observe(
+                "memory_search",
+                &json!({"query":"q2"}),
+                &make_hit("q2", "m1", 0.7),
+                read
+            ),
             EvidenceDecision::Correct
         );
         // 查到新记忆必须视为有效进展并重置计数。
         assert_eq!(
-            tracker.observe("memory_search", &json!({"query":"q3"}), &make_hit("q3", "m2", 0.8), read),
+            tracker.observe(
+                "memory_search",
+                &json!({"query":"q3"}),
+                &make_hit("q3", "m2", 0.8),
+                read
+            ),
             EvidenceDecision::Fresh
         );
         // 再次围着同一批结果微调 query 必须经过两次纠正后熔断。
         assert_eq!(
-            tracker.observe("memory_search", &json!({"query":"q4"}), &make_hit("q4", "m2", 0.6), read),
+            tracker.observe(
+                "memory_search",
+                &json!({"query":"q4"}),
+                &make_hit("q4", "m2", 0.6),
+                read
+            ),
             EvidenceDecision::Correct
         );
         assert_eq!(
-            tracker.observe("memory_search", &json!({"query":"q5"}), &make_hit("q5", "m2", 0.5), read),
+            tracker.observe(
+                "memory_search",
+                &json!({"query":"q5"}),
+                &make_hit("q5", "m2", 0.5),
+                read
+            ),
             EvidenceDecision::Correct
         );
         assert_eq!(
-            tracker.observe("memory_search", &json!({"query":"q6"}), &make_hit("q6", "m2", 0.4), read),
+            tracker.observe(
+                "memory_search",
+                &json!({"query":"q6"}),
+                &make_hit("q6", "m2", 0.4),
+                read
+            ),
             EvidenceDecision::Stalled
         );
     }
@@ -804,23 +841,48 @@ mod evidence_tests {
         let mut tracker = EvidenceTracker::default();
         let empty = json!({"hits": [], "truncated": false});
         assert_eq!(
-            tracker.observe("session_event_search", &json!({"session_id":"s1","query":"a"}), &empty, read),
+            tracker.observe(
+                "session_event_search",
+                &json!({"session_id":"s1","query":"a"}),
+                &empty,
+                read
+            ),
             EvidenceDecision::Fresh
         );
         assert_eq!(
-            tracker.observe("session_event_search", &json!({"session_id":"s2","query":"a"}), &empty, read),
+            tracker.observe(
+                "session_event_search",
+                &json!({"session_id":"s2","query":"a"}),
+                &empty,
+                read
+            ),
             EvidenceDecision::Fresh
         );
         assert_eq!(
-            tracker.observe("session_event_search", &json!({"session_id":"s1","query":"b"}), &empty, read),
+            tracker.observe(
+                "session_event_search",
+                &json!({"session_id":"s1","query":"b"}),
+                &empty,
+                read
+            ),
             EvidenceDecision::Correct
         );
         assert_eq!(
-            tracker.observe("session_event_search", &json!({"session_id":"s1","query":"c"}), &empty, read),
+            tracker.observe(
+                "session_event_search",
+                &json!({"session_id":"s1","query":"c"}),
+                &empty,
+                read
+            ),
             EvidenceDecision::Correct
         );
         assert_eq!(
-            tracker.observe("session_event_search", &json!({"session_id":"s1","query":"d"}), &empty, read),
+            tracker.observe(
+                "session_event_search",
+                &json!({"session_id":"s1","query":"d"}),
+                &empty,
+                read
+            ),
             EvidenceDecision::Stalled
         );
     }

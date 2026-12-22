@@ -61,7 +61,13 @@ if [ ! -f "$atlink_src/crates/atlink-client/Cargo.toml" ]; then
     exit 1
 fi
 face_label="${faces:-all (ci default)}"
-echo "== Linux CI 盒子：${image}（rust:${toolchain}-bookworm 基座），--cpus=${cpus}，faces=${face_label}"
+# 链接期内存护栏（ci.yml 桌面腿 CARGO_BUILD_JOBS 同款先例）：每个巨型
+# 测试二进制 rustc/ld 峰值约 2–3GB；--cpus>2 时 cargo 默认按核数并发
+# 构建，多个链同时进行会打爆本地 Docker VM 内存上限（7.75GB，SIGKILL
+# ld，2026-12-22 release-box-r3 实证）。构建并发钳到 2，测试执行并发
+# 仍随 --cpus。环境变量 CARGO_BUILD_JOBS 可显式覆盖。
+build_jobs="${CARGO_BUILD_JOBS:-2}"
+echo "== Linux CI 盒子：${image}（rust:${toolchain}-bookworm 基座），--cpus=${cpus}，build-jobs=${build_jobs}，faces=${face_label}"
 docker build -q -f scripts/ci-box/Dockerfile --build-arg CHANNEL="$toolchain" -t "$image" scripts/ci-box >/dev/null
 
 python3 scripts/ci-box/source-files.py | docker run --rm -i --cpus "$cpus" \
@@ -71,6 +77,7 @@ python3 scripts/ci-box/source-files.py | docker run --rm -i --cpus "$cpus" \
     -v clat-ci-box-npm:/npm-cache \
     -v clat-ci-box-target:/target \
     -e CARGO_HOME=/cargo-cache \
+    -e CARGO_BUILD_JOBS="$build_jobs" \
     -e CLAT_LANG=en \
     -e CARGO_TERM_COLOR=always \
     -e npm_config_cache=/npm-cache \
