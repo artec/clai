@@ -5,10 +5,12 @@ import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 export const PINNED_REVISION = 'd347e70390'
-// DSHU-1 (2026-12-16): session-jsonl is re-pinned to dsh-v0.3.0-rc.2
-// (origin value domain + V4 current writer). The other three faces stay on
+// DSHU-2 (2026-12-22): session-jsonl re-pinned to dsh-v0.3.0-rc.4. All four
+// contract faces (session-format src, known-event-types, gateway wire,
+// lease.ts) have zero source diff rc.2→rc.4, so the golden payload must stay
+// byte-identical; only the pin fields move. The other three faces stay on
 // PINNED_REVISION until the owner rules on their substantive diffs (W2.2).
-export const SESSION_JSONL_PINNED_REVISION = '3c8592f5417a5cb74e52832ac656260f3a3b58ee'
+export const SESSION_JSONL_PINNED_REVISION = '22a53e17f6b4c38096bfa655da76c46f2f9887b3'
 export const harnessRoot = resolve(
   process.env.DSH_ROOT ?? join(import.meta.dirname, '..', '..', '..', '..', '..', 'deepseek-harness'),
 )

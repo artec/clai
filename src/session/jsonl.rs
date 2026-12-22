@@ -580,6 +580,9 @@ mod tests {
     /// (`toHeaderLine` + `eventLines` + `scanLog`); `v4Origins` pins the new
     /// origin value domain (`side`/`rewind`); `legacyV2` preserves the
     /// rc.1-minted V2 bytes verbatim because rc.2 no longer writes V2.
+    /// DSHU-2: re-pinned to `dsh-v0.3.0-rc.4` (`22a53e17f6`); all four
+    /// contract faces are zero-diff rc.2→rc.4 and the regenerated payload
+    /// stayed byte-identical (only pin fields moved).
     #[test]
     fn matches_current_dsh_v4_session_oracle_and_legacy_v2() {
         use sha2::{Digest as _, Sha256};
@@ -588,12 +591,12 @@ mod tests {
             "../../tests/fixtures/dsh-oracle/session-jsonl.json"
         ))
         .expect("session oracle fixture");
-        assert_eq!(fixture["pinnedRevision"], "3c8592f541");
+        assert_eq!(fixture["pinnedRevision"], "22a53e17f6");
         assert!(
             fixture["pinnedCommit"]
                 .as_str()
                 .unwrap()
-                .starts_with("3c8592f5417a5cb74e52832ac656260f3a3b58ee")
+                .starts_with("22a53e17f6b4c38096bfa655da76c46f2f9887b3")
         );
         let sections = &fixture["sections"];
         assert_eq!(sections["header"]["stored"]["version"], 4);

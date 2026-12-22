@@ -9,6 +9,10 @@
 //! pre-fix 红:两金样在打开处即被旧值域整档拒载(header.rs 单变体时期
 //! `unknown origin \`side\`` / `\`rewind\`` 的 Malformed 拒绝,
 //! 证据已落巡查档案 §1)。
+//! DSHU-2(2026-12-22):钉靶推进 `dsh-v0.3.0-rc.4`(`22a53e17f6`)。
+//! rc.2→rc.4 四契约面(session-format src / known-event-types /
+//! gateway wire / lease.ts)零源码差异,金样文件名保留 rc.2 铸造标记,
+//! 字节继续有效。
 use super::tests::{key_for, load_golden, mount_fixture_generation};
 use crate::session::persistence::JsonlCompression;
 

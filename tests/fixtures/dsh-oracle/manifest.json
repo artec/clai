@@ -20,9 +20,9 @@
       "checkerSha256": "cec8ef1ff6b8ed909060fc8c332c6690dbf256df48ec4edf21ddc12766c4fd45"
     },
     "session-jsonl": {
-      "pinnedRevision": "3c8592f541",
+      "pinnedRevision": "22a53e17f6",
       "fixture": "session-jsonl.json",
-      "fixtureSha256": "014ac1dfa87bc8426112b42a9118eb4528a35f1554d5ca791ebd754447a7f89f",
+      "fixtureSha256": "28ba01694ed625185e93e0589db70c0bb2aa1539e66d2b90a13bd4160fc7e744",
       "generator": "gen-session-jsonl.mts",
       "generatorSha256": "3302d3f41c4955b94e213c3ee40a77b233c7f5bab3d5fd6794d45ab4b17779d1",
       "checker": "check-session-jsonl.mjs",
