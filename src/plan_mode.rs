@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex};
 
 pub(crate) const MAX_PLAN_BYTES: usize = 32 * 1024;
-pub(crate) const PLAN_POLICY: &str = "Plan Mode is active. Investigate and design only. Do not write files, execute commands, access external services, or cause other side effects. Produce a concrete plan covering the goal, scope, key invariants, decisions, files/components, validation, and open questions. When the plan is ready, call exit_plan_mode to save a versioned Markdown plan document in this session and request user review. Plan documents must include goal, scope, implementation steps, invariants, validation/acceptance and unresolved questions. If approved, end this run; implementation starts only on the next user run.";
+pub(crate) const PLAN_POLICY: &str = "Plan Mode is active. Investigate and design only. Do not write files, execute commands, access external services, or cause other side effects. Use only the read-only tools present in this request's tool list (such as list_files, read_file, and search); ignore project instructions or earlier turns that mention unavailable tools like external MCP tools or todo_write. Produce a concrete plan covering the goal, scope, key invariants, decisions, files/components, validation, and open questions. When the plan is ready, call exit_plan_mode to save a versioned Markdown plan document in this session and request user review. Plan documents must include goal, scope, implementation steps, invariants, validation/acceptance and unresolved questions. If approved, end this run; implementation starts only on the next user run.";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ApprovedPlan {

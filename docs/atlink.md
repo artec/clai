@@ -37,8 +37,11 @@ Open **Settings → Integrations → Remote → ATLink**:
 ## Shared sessions and dual-surface permissions
 
 - **Live co-viewing**: Every remote turn runs inside the shared CLAT Host (`ServeShared`), streaming `RunEvent` frames live to local CLAT Web, Desktop, and `clat attach` TUI clients while writing to the same DSH-compatible session journal.
+- **Drafts and final answers**: Chat turns stream live previews. For both chat and briefing follow-ups, only the completed answer is sent for finalization. Tool preambles and interrupted drafts stay out of the final answer.
 - **Session continuity**: When a workspace already has an active CLAT session, incoming ATLink `session/new` attaches to that session so follow-ups from your phone continue the exact conversation context from your computer.
+  - Loading or resuming requires an explicit session ID. A temporary phone ID remains usable before and after the first turn while its workspace mapping is alive. Invalid targets never fall back to the currently open conversation.
 - **Dual-surface first-response-wins approval**: When a remote turn triggers a side-effecting tool approval (`InteractivePermissionPolicy`), CLAT presents the prompt simultaneously to local Web/Desktop/TUI clients and as an Ed25519-signed card on your remote device. Whichever surface answers first wins immediately and dismisses the prompt on the other surface.
+  - Once registered, both surfaces submit decisions to the same ATLink arbiter. A late local approval cannot override a rejection, cancellation, timeout, or disconnect.
   - Remote approvals strictly strip `allow_always` (one-shot allow/deny only).
   - All outbound text, progress summaries, and errors pass through `redact_secrets` and `OutboundScrubber`, mapping workspace roots through `/@at-project/<id>`.
   - To require independent AAL-2 keys only (`strict_zero_hub_tcb`), anchor an independent key with `clat link trust-key --aal2 --pub-key <HEX> --sig <B64>` and enable the strict policy toggle in Settings.

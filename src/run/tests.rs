@@ -561,6 +561,82 @@ fn changed_queries_without_new_evidence_receive_correction_then_stop() {
 }
 
 #[test]
+fn plan_mode_empty_memory_search_query_churn_stops_after_corrections() {
+    struct EmptyMemorySearch;
+    impl Tool for EmptyMemorySearch {
+        fn definition(&self) -> ToolDefinition {
+            ToolDefinition {
+                name: "memory_search".into(),
+                description: "Read-only memory lookup".into(),
+                input_schema: json!({"type": "object", "properties": {"query": {"type": "string"}}}),
+                effect: ToolEffect::Read,
+                strict: false,
+            }
+        }
+        fn invoke(&self, args: &Value, _: &Project, _: &CancelToken) -> Result<Value, ToolError> {
+            Ok(json!({
+                "query": args.get("query").and_then(Value::as_str).unwrap_or(""),
+                "results": []
+            }))
+        }
+    }
+    struct ChurnModel {
+        calls: usize,
+    }
+    impl Model for ChurnModel {
+        fn provider(&self) -> &str {
+            "test"
+        }
+        fn model_id(&self) -> &str {
+            "churn-memory"
+        }
+        fn stream(
+            &mut self,
+            _request: ModelRequest<'_>,
+            _events: &mut dyn ModelEventSink,
+        ) -> Result<ModelResponse, ModelError> {
+            self.calls += 1;
+            Ok(ModelResponse {
+                text: String::new(),
+                tool_calls: vec![ToolCall {
+                    id: format!("mem-{}", self.calls),
+                    name: "memory_search".into(),
+                    arguments: json!({"query": format!("grok cli protocol variant {}", self.calls)}),
+                }],
+                finish_reason: FinishReason::ToolCalls,
+                usage: None,
+                provider_response_id: None,
+                provider_state: vec![],
+                reasoning: None,
+            })
+        }
+    }
+
+    let project = Project::new(".");
+    let tools = ToolRegistry::new();
+    register_test_tool(&tools, EmptyMemorySearch);
+    let mut model = ChurnModel { calls: 0 };
+    let error = Run::new(&mut model, &tools, &AllowAll, &project)
+        .with_tool_access(crate::tool::ToolAccessPolicy::plan_mode())
+        .execute("implement grok connection", &mut Vec::new())
+        .expect_err("repeated empty memory_search must stop after two corrections");
+    assert!(error.to_string().contains("no new evidence"), "{error}");
+    assert_eq!(model.calls, 4);
+    let feedback_count = error
+        .items()
+        .iter()
+        .filter(|item| {
+            matches!(
+                item,
+                ModelItem::ToolResult(r)
+                    if r.output["clat_runtime_feedback"]["code"] == "NO_NEW_EVIDENCE"
+            )
+        })
+        .count();
+    assert_eq!(feedback_count, 2);
+}
+
+#[test]
 fn a_new_search_result_resets_the_unproductive_stop() {
     let project = Project::new(".");
     let permissions = AllowAll;

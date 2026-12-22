@@ -372,14 +372,7 @@ impl ClatAtlinkBackend {
         let _ = handle.join();
         shared.release_run_claim();
         crate::serve::inputs::settled(&shared);
-        if let Some(Ok(done)) = &result
-            && !done.cancelled
-        {
-            emit(TurnStreamEvent::TextDelta(crate::redact::redact_secrets(
-                &done.output,
-            )));
-        }
-        classify_stop_reason(&result)
+        finish_remote(&turn, &result, emit)
     }
 }
 struct QuietSink;

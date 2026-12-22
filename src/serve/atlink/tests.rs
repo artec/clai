@@ -1095,7 +1095,7 @@ fn cancel_running_prompt_only_by_its_registered_id() {
         let result = backend.run_prompt(
             json!({"sessionId":session["sessionId"],"text":"wait"}),
             &mut |event| {
-                if matches!(event, TurnStreamEvent::TextDelta(_)) {
+                if matches!(event, TurnStreamEvent::SessionUpdate(_)) {
                     let _ = sent.send("delta");
                 }
             },
@@ -1117,4 +1117,186 @@ fn cancel_running_prompt_only_by_its_registered_id() {
     drop(shared);
     cleanup_tree(&storage);
     cleanup_tree(&root);
+}
+
+#[test]
+fn tool_preamble_is_live_only_and_never_part_of_the_final_answer() {
+    let (storage, root, shared) =
+        build_test_shared("atlink-draft-only", TestBehavior::DeltaThenWrite);
+    let (tx, _rx) = mpsc::channel();
+    let mut b = ClatAtlinkBackend::new(
+        shared,
+        RemoteLocale::fixed(LocaleContext::new(Locale::Simplified)),
+        tx,
+    );
+    let session = b.create_session(json!({})).unwrap();
+    let mut drafts = String::new();
+    let mut finals = vec![];
+    let result = b
+        .run_prompt(
+            json!({"sessionId":session["sessionId"],"text":"test"}),
+            &mut |event| match event {
+                TurnStreamEvent::SessionUpdate(v) => {
+                    if let Some(text) = v["update"]["content"]["text"].as_str() {
+                        drafts.push_str(text)
+                    }
+                }
+                TurnStreamEvent::TextDelta(s) => finals.push(s),
+                _ => {}
+            },
+            &mut |_| Ok("reject_once".into()),
+        )
+        .unwrap();
+    drop(b);
+    cleanup_tree(&storage);
+    cleanup_tree(&root);
+    assert_eq!(result, "end_turn");
+    assert!(drafts.contains("partial-before-tool"));
+    assert_eq!(finals, ["write attempted"]);
+}
+
+#[test]
+fn resume_requires_an_explicit_target_and_rejects_invalid_project() {
+    let (storage, root, shared) = build_test_shared("atlink-no-fallback", TestBehavior::Success);
+    let (tx, _rx) = mpsc::channel();
+    let mut b = ClatAtlinkBackend::new(
+        shared,
+        RemoteLocale::fixed(LocaleContext::new(Locale::Simplified)),
+        tx,
+    );
+    let session = b.create_session(json!({})).unwrap();
+    let missing = b.load_or_resume_session("session/load", json!({}));
+    let empty = b.load_or_resume_session("session/resume", json!({"sessionId":""}));
+    let invalid = b.create_session(json!({"cwd":123}));
+    drop(b);
+    cleanup_tree(&storage);
+    cleanup_tree(&root);
+    assert!(session["sessionId"].is_string());
+    assert!(missing.is_err() && empty.is_err() && invalid.is_err());
+}
+
+#[test]
+fn registered_local_vote_cannot_override_the_resolved_rejection() {
+    use crate::permission::{PermissionApprover, PermissionDecision, PermissionRequest};
+    let (storage, root, shared) = build_test_shared("atlink-approval-order", TestBehavior::Success);
+    let (tx, rx) = mpsc::channel();
+    let (local_tx, local_rx) = mpsc::channel();
+    let dual = super::approver::AtlinkDualApprover::new(
+        shared.clone(),
+        "mobile".into(),
+        RemoteLocale::fixed(LocaleContext::new(Locale::Simplified)),
+        tx,
+        local_tx,
+    );
+    let worker = thread::spawn(move || {
+        dual.decide(
+            PermissionRequest {
+                tool: "write_file".into(),
+                effect: crate::ToolEffect::Write,
+                reason: "test".into(),
+                arguments: json!({}),
+                call_id: "call".into(),
+            },
+            &crate::model::CancelToken::new(),
+        )
+    });
+    let timeout = Duration::from_secs(5);
+    let super::sink::BridgeEvent::Permission { request, reply_tx } =
+        rx.recv_timeout(timeout).unwrap()
+    else {
+        panic!()
+    };
+    let id = request.perm_request_id.unwrap();
+    let mut params = Map::new();
+    params.insert("rpcId".into(), json!(id));
+    params.insert("decision".into(), json!("allow"));
+    approver::respond(&shared, &params).unwrap();
+    let local = local_rx.recv_timeout(timeout).unwrap();
+    assert_eq!(local.perm_request_id, id);
+    assert_eq!(local.option_id, "allow_once");
+    // 本地票已送达，但统一裁决器先收到了手机拒绝。
+    reply_tx.send(Ok("reject_once".into())).unwrap();
+    let decision = worker.join().unwrap();
+    assert!(shared.pending.lock().unwrap().is_empty());
+    drop(shared);
+    cleanup_tree(&storage);
+    cleanup_tree(&root);
+    assert!(matches!(decision, PermissionDecision::Deny { .. }));
+}
+
+#[test]
+fn resume_keeps_phone_alias_before_and_after_first_prompt() {
+    let (storage, root, shared) = build_test_shared("atlink-alias-load", TestBehavior::Success);
+    let (tx, _rx) = mpsc::channel();
+    let mut b = ClatAtlinkBackend::new(
+        shared,
+        RemoteLocale::fixed(LocaleContext::new(Locale::Simplified)),
+        tx,
+    );
+    let first = b.create_session(json!({})).unwrap();
+    let id = first["sessionId"].as_str().unwrap();
+    assert_eq!(
+        b.load_or_resume_session("session/load", first.clone())
+            .unwrap(),
+        first
+    );
+    assert_eq!(run_prompt_to(&mut b, id, "seed", "first"), "end_turn");
+    b.create_session(json!({"_meta":{"cn.at/forceNewSession":true}}))
+        .unwrap();
+    assert_eq!(
+        b.load_or_resume_session("session/resume", first.clone())
+            .unwrap(),
+        first
+    );
+    assert_eq!(run_prompt_to(&mut b, id, "continue", "second"), "end_turn");
+    drop(b);
+    cleanup_tree(&storage);
+    cleanup_tree(&root);
+}
+
+#[test]
+fn invalid_blocks_do_not_execute_a_partial_or_fallback_prompt() {
+    use super::backend::extract_prompt_text;
+    for prompt in [
+        json!([{"type":"image","text":"not a caption"}]),
+        json!([{"type":"text","text":"run"},{"type":"resource"}]),
+        json!([]),
+    ] {
+        assert!(extract_prompt_text(&json!({"prompt":prompt,"text":"fallback"})).is_err());
+    }
+    assert_eq!(
+        extract_prompt_text(&json!({"text":"legacy"})).unwrap(),
+        "legacy"
+    );
+}
+
+#[test]
+fn cancellation_on_last_draft_wins_over_queued_completion() {
+    let (storage, root, shared) = build_test_shared("atlink-last-cancel", TestBehavior::Success);
+    let (tx, _rx) = mpsc::channel();
+    let mut b = ClatAtlinkBackend::new(
+        shared,
+        RemoteLocale::fixed(LocaleContext::new(Locale::Simplified)),
+        tx,
+    );
+    let first = b.create_session(json!({})).unwrap();
+    let id = first["sessionId"].as_str().unwrap();
+    let cancel = b.cancel_handle();
+    let mut finals = vec![];
+    let result = b
+        .run_prompt(
+            json!({"sessionId":id,"text":"test"}),
+            &mut |e| match e {
+                TurnStreamEvent::SessionUpdate(_) => cancel.cancel_session(id),
+                TurnStreamEvent::TextDelta(text) => finals.push(text),
+                _ => {}
+            },
+            &mut |_| panic!(),
+        )
+        .unwrap();
+    drop(b);
+    cleanup_tree(&storage);
+    cleanup_tree(&root);
+    assert_eq!(result, "cancelled");
+    assert!(finals.is_empty());
 }

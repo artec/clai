@@ -15,7 +15,7 @@ use crate::redact::redact_secrets;
 use atlink_client::{BackendPermissionRequest, LocalPermissionCommand};
 use atlink_core::{LocalDecisionSource, PermissionOption, PermissionOptionKind};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -155,17 +155,20 @@ impl PermissionApprover for AtlinkDualApprover {
         let local_rx = self.publish_local_pending(&perm_id, &request);
         if let Ok(local_decision) = local_rx.try_recv() {
             self.clear_local_pending(&perm_id);
+            if cancel.is_cancelled() {
+                return PermissionDecision::Deny {
+                    reason: "run cancelled".into(),
+                };
+            }
             return self.current_answer(local_decision);
         }
 
         let done = Arc::new(AtomicBool::new(false));
-        let local_winner: Arc<Mutex<Option<PermissionDecision>>> = Arc::new(Mutex::new(None));
         let watcher = spawn_local_winner_watcher(
             perm_id.clone(),
             local_rx,
             cancel.clone(),
             Arc::clone(&done),
-            Arc::clone(&local_winner),
             self.local_perm_tx.clone(),
         );
 
@@ -188,7 +191,7 @@ impl PermissionApprover for AtlinkDualApprover {
         self.clear_local_pending(&perm_id);
         let _ = watcher.join();
 
-        self.current_answer(resolve_final_decision(local_winner, remote_outcome, cancel))
+        self.current_answer(resolve_final_decision(remote_outcome, cancel))
     }
 }
 
@@ -197,7 +200,6 @@ fn spawn_local_winner_watcher(
     local_rx: mpsc::Receiver<PermissionDecision>,
     cancel: CancelToken,
     done: Arc<AtomicBool>,
-    local_winner: Arc<Mutex<Option<PermissionDecision>>>,
     local_perm_tx: mpsc::Sender<LocalPermissionCommand>,
 ) -> thread::JoinHandle<()> {
     thread::spawn(move || {
@@ -214,7 +216,6 @@ fn spawn_local_winner_watcher(
                         | PermissionDecision::Ask { .. }
                         | PermissionDecision::Unavailable { .. } => "reject_once",
                     };
-                    *local_winner.lock().expect("local winner lock") = Some(decision);
                     relay_local_command(&perm_id, option_id, &done, &local_perm_tx);
                     return;
                 }
@@ -246,7 +247,6 @@ fn relay_local_command(
 }
 
 fn resolve_final_decision(
-    local_winner: Arc<Mutex<Option<PermissionDecision>>>,
     remote_outcome: Option<Result<String, atlink_client::ClientError>>,
     cancel: &CancelToken,
 ) -> PermissionDecision {
@@ -255,9 +255,8 @@ fn resolve_final_decision(
             reason: "run cancelled".into(),
         };
     }
-    if let Some(decision) = local_winner.lock().expect("local winner lock").take() {
-        return decision;
-    }
+    // 注册后本机点击只是候选票。两端竞争的唯一结果由 ATLink 返回，
+    // 禁止本机迟到的允许覆盖已生效的拒绝、超时或断线。
     match remote_outcome {
         Some(Ok(option_id)) if option_id == "allow_once" => PermissionDecision::Allow,
         Some(Ok(_)) => PermissionDecision::Deny {

@@ -393,14 +393,15 @@ fn is_live_observation(name: &str) -> bool {
         || name.ends_with("_poll")
 }
 
-/// Different search roots and file paths are independent negative evidence.
-/// Within one search scope, changing only the query must not hide a zero-result loop.
+/// 不同检索根目录或目标会话视为独立负证据作用域；
+/// 在同一作用域内仅微调 query 词序不能掩盖连续零结果空转。
 fn evidence_scope(name: &str, arguments: &serde_json::Value) -> String {
-    let path = arguments
+    let scope = arguments
         .get("path")
+        .or_else(|| arguments.get("session_id"))
         .and_then(serde_json::Value::as_str)
         .unwrap_or(".");
-    format!("{name}:{path}")
+    format!("{name}:{scope}")
 }
 
 fn evidence_stamp(name: &str, arguments: &serde_json::Value, output: &serde_json::Value) -> u64 {
@@ -413,30 +414,7 @@ fn evidence_stamp(name: &str, arguments: &serde_json::Value, output: &serde_json
     }
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     name.hash(&mut hash);
-    let semantic = if !is_barren(&stable) && name == "search" {
-        stable
-            .get("matches")
-            .and_then(|v| v.as_array())
-            .filter(|v| !v.is_empty())
-            .map(|matches| {
-                serde_json::json!({
-                    "matches": matches, "total_matches": stable.get("total_matches")
-                })
-            })
-    } else if !is_barren(&stable) && name == "list_files" {
-        stable
-            .get("entries")
-            .and_then(|v| v.as_array())
-            .filter(|v| !v.is_empty())
-            .map(|entries| {
-                serde_json::json!({
-                    "entries": entries, "truncated": stable.get("truncated")
-                })
-            })
-    } else {
-        None
-    };
-    if let Some(semantic) = semantic {
+    if let Some(semantic) = semantic_collection_fingerprint(name, &stable) {
         evidence_scope(name, arguments).hash(&mut hash);
         semantic.to_string().hash(&mut hash);
     } else {
@@ -444,6 +422,70 @@ fn evidence_stamp(name: &str, arguments: &serde_json::Value, output: &serde_json
         stable.to_string().hash(&mut hash);
     }
     hash.finish()
+}
+
+/// 提取只读集合检索结果的语义指纹（忽略回显的 `query` 与排序波动字段 `score`/`reason`），
+/// 防止模型在非空结果下通过改写 query 词序反复得到同一批结果却绕过无进展检测。
+fn semantic_collection_fingerprint(
+    name: &str,
+    stable: &serde_json::Value,
+) -> Option<serde_json::Value> {
+    if is_barren(stable) {
+        return None;
+    }
+    if name == "search" {
+        return stable
+            .get("matches")
+            .and_then(serde_json::Value::as_array)
+            .filter(|v| !v.is_empty())
+            .map(|matches| {
+                serde_json::json!({
+                    "matches": matches,
+                    "total_matches": stable.get("total_matches"),
+                })
+            });
+    }
+    if name == "list_files" {
+        return stable
+            .get("entries")
+            .and_then(serde_json::Value::as_array)
+            .filter(|v| !v.is_empty())
+            .map(|entries| {
+                serde_json::json!({
+                    "entries": entries,
+                    "truncated": stable.get("truncated"),
+                })
+            });
+    }
+    for key in ["results", "hits", "items", "candidates"] {
+        let Some(rows) = stable
+            .get(key)
+            .and_then(serde_json::Value::as_array)
+            .filter(|v| !v.is_empty())
+        else {
+            continue;
+        };
+        let normalized: Vec<serde_json::Value> = rows
+            .iter()
+            .map(|row| match row.as_object() {
+                Some(obj) => {
+                    let mut cleaned = obj.clone();
+                    cleaned.remove("score");
+                    cleaned.remove("reason");
+                    serde_json::Value::Object(cleaned)
+                }
+                None => row.clone(),
+            })
+            .collect();
+        return Some(serde_json::json!({
+            "key": key,
+            "rows": normalized,
+            "truncated": stable.get("truncated"),
+            "next_cursor": stable.get("next_cursor"),
+            "next_offset": stable.get("next_offset"),
+        }));
+    }
+    None
 }
 
 fn is_command_probe(name: &str) -> bool {
@@ -572,20 +614,22 @@ impl StepState {
     }
 }
 
+/// 空检索或错误观测判定：覆盖只读检索与列举工具的零结果数组键名，
+/// 防止模型微调 query 词序让空结果不断清零纠正计数并绕过无进展熔断。
 fn is_barren(output: &serde_json::Value) -> bool {
     output.get("error").is_some()
         || output
             .get("total_matches")
             .and_then(serde_json::Value::as_u64)
             == Some(0)
-        || output
-            .get("matches")
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(Vec::is_empty)
-        || output
-            .get("entries")
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(Vec::is_empty)
+        || ["matches", "entries", "results", "hits", "items", "candidates"]
+            .into_iter()
+            .any(|key| {
+                output
+                    .get(key)
+                    .and_then(serde_json::Value::as_array)
+                    .is_some_and(Vec::is_empty)
+            })
 }
 
 #[cfg(test)]
@@ -669,6 +713,114 @@ mod evidence_tests {
         );
         assert_eq!(
             tracker.observe("search", &json!({"query":"still"}), &empty, read),
+            EvidenceDecision::Stalled
+        );
+    }
+
+    #[test]
+    fn empty_results_hits_items_and_candidates_query_churn_stalls_at_fourth_call() {
+        let read = crate::ToolEffect::Read;
+        let cases = [
+            ("memory_search", "results"),
+            ("session_search", "hits"),
+            ("web_search", "items"),
+            ("query_capabilities", "candidates"),
+        ];
+        for (tool, key) in cases {
+            let mut tracker = EvidenceTracker::default();
+            let queries = [
+                "grok cli protocol bridge",
+                "grok bridge cli protocol",
+                "protocol grok cli bridge",
+                "bridge protocol grok cli",
+            ];
+            let decisions: Vec<_> = queries
+                .iter()
+                .map(|q| {
+                    let output = json!({"query": q, key: []});
+                    tracker.observe(tool, &json!({"query": q}), &output, read)
+                })
+                .collect();
+            assert_eq!(
+                decisions,
+                vec![
+                    EvidenceDecision::Fresh,
+                    EvidenceDecision::Correct,
+                    EvidenceDecision::Correct,
+                    EvidenceDecision::Stalled,
+                ],
+                "{tool} empty `{key}` churn must stall on the fourth call"
+            );
+        }
+    }
+
+    #[test]
+    fn non_empty_collection_churn_with_score_drift_stalls_while_new_record_resets() {
+        let read = crate::ToolEffect::Read;
+        let mut tracker = EvidenceTracker::default();
+        let make_hit = |q: &str, id: &str, score: f64| {
+            json!({
+                "query": q,
+                "results": [{
+                    "id": id,
+                    "content": "fixed memory",
+                    "digest": "abc",
+                    "score": score,
+                    "reason": format!("matched {q}"),
+                }]
+            })
+        };
+        assert_eq!(
+            tracker.observe("memory_search", &json!({"query":"q1"}), &make_hit("q1", "m1", 0.9), read),
+            EvidenceDecision::Fresh
+        );
+        assert_eq!(
+            tracker.observe("memory_search", &json!({"query":"q2"}), &make_hit("q2", "m1", 0.7), read),
+            EvidenceDecision::Correct
+        );
+        // 查到新记忆必须视为有效进展并重置计数。
+        assert_eq!(
+            tracker.observe("memory_search", &json!({"query":"q3"}), &make_hit("q3", "m2", 0.8), read),
+            EvidenceDecision::Fresh
+        );
+        // 再次围着同一批结果微调 query 必须经过两次纠正后熔断。
+        assert_eq!(
+            tracker.observe("memory_search", &json!({"query":"q4"}), &make_hit("q4", "m2", 0.6), read),
+            EvidenceDecision::Correct
+        );
+        assert_eq!(
+            tracker.observe("memory_search", &json!({"query":"q5"}), &make_hit("q5", "m2", 0.5), read),
+            EvidenceDecision::Correct
+        );
+        assert_eq!(
+            tracker.observe("memory_search", &json!({"query":"q6"}), &make_hit("q6", "m2", 0.4), read),
+            EvidenceDecision::Stalled
+        );
+    }
+
+    #[test]
+    fn session_event_search_uses_session_id_as_independent_barren_scope() {
+        let read = crate::ToolEffect::Read;
+        let mut tracker = EvidenceTracker::default();
+        let empty = json!({"hits": [], "truncated": false});
+        assert_eq!(
+            tracker.observe("session_event_search", &json!({"session_id":"s1","query":"a"}), &empty, read),
+            EvidenceDecision::Fresh
+        );
+        assert_eq!(
+            tracker.observe("session_event_search", &json!({"session_id":"s2","query":"a"}), &empty, read),
+            EvidenceDecision::Fresh
+        );
+        assert_eq!(
+            tracker.observe("session_event_search", &json!({"session_id":"s1","query":"b"}), &empty, read),
+            EvidenceDecision::Correct
+        );
+        assert_eq!(
+            tracker.observe("session_event_search", &json!({"session_id":"s1","query":"c"}), &empty, read),
+            EvidenceDecision::Correct
+        );
+        assert_eq!(
+            tracker.observe("session_event_search", &json!({"session_id":"s1","query":"d"}), &empty, read),
             EvidenceDecision::Stalled
         );
     }

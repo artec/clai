@@ -20,7 +20,7 @@ pub(crate) enum BridgeEvent {
     },
 }
 
-/// 同步服务本地前端（SSE）与 ATLink 远端（WS 草稿 + FinalText 累积）的事件接收器。
+/// 同步服务本地前端（SSE）与 ATLink 远端（WS 实时草稿）的事件接收器。
 pub(crate) struct AtlinkDualSink {
     shared: Arc<ServeShared>,
     session_id: String,
@@ -55,7 +55,7 @@ impl AtlinkDualSink {
             return;
         }
         self.streamed_text.store(true, Ordering::Release);
-        self.emit_stream(TurnStreamEvent::TextDelta(clean.clone()));
+        // 工具调用前的过渡语只供实时预览，终态由运行结果一次性提供。
         self.emit_stream(TurnStreamEvent::SessionUpdate(json!({
             "sessionId": self.session_id,
             "update": {
@@ -97,7 +97,7 @@ impl EventSink for AtlinkDualSink {
                 let rendered = self.locale.current().render(&msg);
                 self.emit_progress_step(rendered);
             }
-            // 非流式模型或测试桩可能仅在 RunCompleted 产出全文，确保终态正文完整。
+            // 非流式模型或测试桩可能仅在 RunCompleted 产出全文，补发一次预览。
             RunEvent::RunCompleted { output, .. }
                 if !self.streamed_text.load(Ordering::Acquire) && !output.is_empty() =>
             {

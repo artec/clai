@@ -223,7 +223,6 @@ impl ClatAtlinkBackend {
         Ok("cancelled".into())
     }
 
-    #[cfg(test)]
     pub(super) fn route_for_session(&self, session_id: &str) -> Option<Arc<ServeShared>> {
         self.session_routes.get(session_id)?.clone()
     }
@@ -376,7 +375,7 @@ impl AgentBackend for ClatAtlinkBackend {
     }
 
     fn create_session(&mut self, params: Value) -> Result<Value, ClientError> {
-        let cwd = params.get("cwd").and_then(Value::as_str);
+        let cwd = session_cwd(&params)?;
         let force_new = params
             .pointer("/_meta/cn.at~1forceNewSession")
             .and_then(Value::as_bool)
@@ -391,11 +390,39 @@ impl AgentBackend for ClatAtlinkBackend {
         _method: &str,
         params: Value,
     ) -> Result<Value, ClientError> {
-        let cwd = params.get("cwd").and_then(Value::as_str);
+        let cwd = session_cwd(&params)?;
+        let id = params["sessionId"]
+            .as_str()
+            .filter(|id| !id.trim().is_empty())
+            .ok_or_else(|| ClientError::Backend("missing_session".into()))?;
         let shared = self.resolve_route_for_cwd(cwd)?;
-        let requested = params.get("sessionId").and_then(Value::as_str);
-        let session_id = self.bind_or_open_session(&shared, requested, false)?;
-        Ok(json!({ "sessionId": session_id }))
+        let alias = self
+            .session_aliases
+            .lock()
+            .expect("aliases")
+            .get(id)
+            .cloned();
+        let target = match alias {
+            None => id.to_owned(),
+            Some(alias) => {
+                if !Arc::ptr_eq(&alias.shared, &shared) || self.route_for_session(id).is_none() {
+                    return Err(ClientError::Backend("invalid_session_route".into()));
+                }
+                match alias.materialized_id {
+                    Some(real) => real,
+                    None => {
+                        if shared.has_running_work() {
+                            return Err(ClientError::Backend("workspace_busy".into()));
+                        }
+                        let mut app = shared.app.lock().expect("application lock");
+                        PromptTarget::Pending(alias.generation).select(&mut app, &shared)?;
+                        return Ok(json!({"sessionId":id}));
+                    }
+                }
+            }
+        };
+        self.bind_or_open_session(&shared, Some(&target), false)?;
+        Ok(json!({"sessionId":id}))
     }
 
     fn list_sessions(&mut self, cwd: &str) -> Result<Option<Vec<SessionMetadata>>, ClientError> {
@@ -503,9 +530,14 @@ impl AgentBackend for ClatAtlinkBackend {
         if let Some(real_id) = actual_session_id {
             self.record_session(session_id, real_id, &shared);
         }
-        let run_result =
-            pump_run_until_settled(&bridge_rx, &completion_rx, emit_event, request_permission);
-        let stop_reason = classify_stop_reason(&run_result);
+        let run_result = pump_run_until_settled(
+            &bridge_rx,
+            &completion_rx,
+            &turn,
+            emit_event,
+            request_permission,
+        );
+        let stop_reason = finish_remote(&turn, &run_result, emit_event);
         shared.settle_run_result(&rpc_id, handle, run_result);
         stop_reason
     }
@@ -595,19 +627,20 @@ pub(super) fn claim_run_slot_with_wait(
 fn pump_run_until_settled(
     bridge_rx: &mpsc::Receiver<BridgeEvent>,
     completion_rx: &mpsc::Receiver<crate::ApplicationRunResult>,
+    turn: &RemoteTurn<'_>,
     emit_event: &mut dyn FnMut(TurnStreamEvent),
     request_permission: PermissionRequester<'_>,
 ) -> Option<crate::ApplicationRunResult> {
     let mut last_beat = Instant::now();
     loop {
         while let Ok(msg) = bridge_rx.try_recv() {
-            dispatch_bridge_event(msg, emit_event, request_permission);
+            dispatch_bridge_event(msg, turn, emit_event, request_permission);
             last_beat = Instant::now();
         }
         match completion_rx.try_recv() {
             Ok(result) => {
                 while let Ok(msg) = bridge_rx.try_recv() {
-                    dispatch_bridge_event(msg, emit_event, request_permission);
+                    dispatch_bridge_event(msg, turn, emit_event, request_permission);
                 }
                 return Some(result);
             }
@@ -616,7 +649,7 @@ fn pump_run_until_settled(
         }
         match bridge_rx.recv_timeout(PUMP_POLL_INTERVAL) {
             Ok(msg) => {
-                dispatch_bridge_event(msg, emit_event, request_permission);
+                dispatch_bridge_event(msg, turn, emit_event, request_permission);
                 last_beat = Instant::now();
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
@@ -632,9 +665,14 @@ fn pump_run_until_settled(
 
 fn dispatch_bridge_event(
     msg: BridgeEvent,
+    turn: &RemoteTurn<'_>,
     emit_event: &mut dyn FnMut(TurnStreamEvent),
     request_permission: PermissionRequester<'_>,
 ) {
+    if turn.cancelled() {
+        // 丢弃待审批消息会关闭回复通道，审批端按拒绝处理。
+        return;
+    }
     match msg {
         BridgeEvent::Stream(event) => emit_event(event),
         BridgeEvent::Permission { request, reply_tx } => {
@@ -644,7 +682,26 @@ fn dispatch_bridge_event(
     }
 }
 
-pub(super) fn classify_stop_reason(
+pub(super) fn finish_remote(
+    turn: &RemoteTurn<'_>,
+    result: &Option<crate::ApplicationRunResult>,
+    emit: &mut dyn FnMut(TurnStreamEvent),
+) -> Result<String, ClientError> {
+    if turn.cancelled() {
+        return Ok("cancelled".into());
+    }
+    if let Some(Ok(done)) = result
+        && !done.cancelled
+        && !done.output.is_empty()
+    {
+        emit(TurnStreamEvent::TextDelta(crate::redact::redact_secrets(
+            &done.output,
+        )));
+    }
+    classify_stop_reason(result)
+}
+
+fn classify_stop_reason(
     result: &Option<crate::ApplicationRunResult>,
 ) -> Result<String, ClientError> {
     match result {
@@ -669,27 +726,35 @@ fn extract_delivery_id(params: &Value) -> String {
         .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string())
 }
 
+fn session_cwd(params: &Value) -> Result<Option<&str>, ClientError> {
+    params
+        .get("cwd")
+        .map(|v| {
+            v.as_str()
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| ClientError::Backend("invalid_project".into()))
+        })
+        .transpose()
+}
+
 pub(super) fn extract_prompt_text(params: &Value) -> Result<String, ClientError> {
-    if let Some(items) = params.get("prompt").and_then(Value::as_array) {
+    let invalid = || ClientError::Backend("invalid text prompt".into());
+    let text = if let Some(prompt) = params.get("prompt") {
         let mut parts = Vec::new();
-        for item in items {
-            if let Some(text) = item.get("text").and_then(Value::as_str) {
-                parts.push(text);
+        for block in prompt.as_array().ok_or_else(invalid)? {
+            if block["type"] != "text" {
+                return Err(invalid());
             }
+            parts.push(block["text"].as_str().ok_or_else(invalid)?);
         }
-        let joined = parts.join("\n");
-        if !joined.trim().is_empty() {
-            return Ok(joined);
-        }
+        parts.join("\n")
+    } else {
+        params["text"].as_str().ok_or_else(invalid)?.to_owned()
+    };
+    if text.trim().is_empty() {
+        return Err(invalid());
     }
-    if let Some(text) = params.get("text").and_then(Value::as_str)
-        && !text.trim().is_empty()
-    {
-        return Ok(text.to_owned());
-    }
-    Err(ClientError::Backend(
-        "prompt does not contain non-empty text".to_owned(),
-    ))
+    Ok(text)
 }
 
 pub(super) fn same_canonical_path(left: &Path, right: &Path) -> bool {
