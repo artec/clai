@@ -55,7 +55,7 @@
 //!   thinking 对象不发（服务端默认思考开启；未定义参数不发给网关），
 //!   Shift+Tab 逐模型阶梯见 `model/thinking.rs`；glm-5.3 与
 //!   kimi-k2.8-preview 不在官方思考参数表——前者按原厂 GLM 口径
-//!   pin `high`（百炼 qwen-glm-5.3 先例），后者零思考参数（Kimi
+//!   默认最高档 `max`（百炼 qwen-glm-5.3 先例），后者零思考参数（Kimi
 //!   官方 K2.8 Preview 是无思考版）；
 //! - **流式 usage**：官方 Chat API 文档 `stream_options.include_usage`
 //!   在 `[DONE]` 前回带完整 usage chunk（含
@@ -154,8 +154,8 @@ const fn va_coding_preset(
 /// Doubao Seed 2.1 Pro（主力，负责人令 2026-12-03）：官方套餐表
 /// 1024K 窗 / 256K 输出；输入模态"文本、图片、视频" →
 /// officially-declared；effort 官方默认 `high`（doubao-seed 2.1 系
-/// 归并表行）→ pin `high`（该族 low/high 有效，max 被归并为 high，
-/// 阶梯见 thinking.rs）。
+/// 归并表行）→ 默认最高档 `high`（该族阶梯 [Low, High]，
+/// 见 thinking.rs）。
 pub(super) const VA_DOUBAO_SEED_21_PRO: ModelPreset = va_coding_preset(
     "va-doubao-seed-2.1-pro",
     Some("va-doubao-seed-2.1-lite"),
@@ -185,7 +185,7 @@ pub(super) const VA_DOUBAO_SEED_21_LITE: ModelPreset = va_coding_preset(
 
 /// GLM 5.3（腾讯/百炼/Hy 同款托管先例）：官方套餐表 1024K/128K；输入
 /// 模态仅"文本" → TEXT_CAPS；不在官方思考参数表 → 按原厂 GLM 口径
-/// （low/high/max，默认 max）pin 中档 `high`。
+/// （low/high/max）默认最高档 `max`。
 pub(super) const VA_GLM_53: ModelPreset = va_coding_preset(
     "va-glm-5.3",
     Some("va-doubao-seed-2.1-lite"),
@@ -195,12 +195,12 @@ pub(super) const VA_GLM_53: ModelPreset = va_coding_preset(
     "glm-5.3",
     1_048_576,
     131_072,
-    Some("high"),
+    Some("max"),
 );
 
 /// GLM 5.3 Flash：官方套餐表 1024K/128K；输入模态"文本、图片、视频"
 /// → officially-declared；官方思考参数表行（默认 `max`，low/high/max
-/// 原生直通）→ pin 中档 `high`。
+/// 原生直通）→ 默认最高档 `max`。
 pub(super) const VA_GLM_53_FLASH: ModelPreset = va_coding_preset(
     "va-glm-5.3-flash",
     Some("va-doubao-seed-2.1-lite"),
@@ -210,12 +210,12 @@ pub(super) const VA_GLM_53_FLASH: ModelPreset = va_coding_preset(
     "glm-5.3-flash",
     1_048_576,
     131_072,
-    Some("high"),
+    Some("max"),
 );
 
 /// DeepSeek V4.1 Flash：官方套餐表 1024K/384K；输入模态"文本、图片、
 /// 视频"（2026-09-23 上架行）→ officially-declared；官方思考参数表
-/// 快照行默认 `high` → pin `high`。
+/// 快照行 → 默认最高档 `max`。
 pub(super) const VA_DEEPSEEK_V41_FLASH: ModelPreset = va_coding_preset(
     "va-deepseek-v4.1-flash",
     Some("va-doubao-seed-2.1-lite"),
@@ -225,12 +225,12 @@ pub(super) const VA_DEEPSEEK_V41_FLASH: ModelPreset = va_coding_preset(
     "deepseek-v4.1-flash",
     1_048_576,
     393_216,
-    Some("high"),
+    Some("max"),
 );
 
 /// DeepSeek V4.0 Pro（GA 260813，2026-08-26 正式版）：1024K/384K；
-/// 输入模态仅"文本" → TEXT_CAPS；官方思考参数表 GA 行默认 `high` →
-/// pin `high`。
+/// 输入模态仅"文本" → TEXT_CAPS；官方思考参数表 GA 行 →
+/// 默认最高档 `max`。
 pub(super) const VA_DEEPSEEK_V4_PRO: ModelPreset = va_coding_preset(
     "va-deepseek-v4-pro",
     Some("va-doubao-seed-2.1-lite"),
@@ -240,7 +240,7 @@ pub(super) const VA_DEEPSEEK_V4_PRO: ModelPreset = va_coding_preset(
     "deepseek-v4-pro",
     1_048_576,
     393_216,
-    Some("high"),
+    Some("max"),
 );
 
 /// Kimi K3.1 Pro（2026-10-24 上架）：官方套餐表 1024K 窗；输出钉 Kimi
@@ -249,7 +249,7 @@ pub(super) const VA_DEEPSEEK_V4_PRO: ModelPreset = va_coding_preset(
 /// OC 网关 kimi 1M/1M 真机红类：窗=输出会让容量预算无正输入容量）
 /// 不作钉值；输入模态"文本、图片、视频" → officially-declared；
 /// 官方思考参数表行"始终开启思考，不使用 thinking 参数"、默认
-/// `max` → pin 中档 `high`（Kimi 直连先例）。
+/// `max` → 默认最高档 `max`。
 pub(super) const VA_KIMI_K31_PRO: ModelPreset = va_coding_preset(
     "va-kimi-k3.1-pro",
     Some("va-doubao-seed-2.1-lite"),
@@ -259,7 +259,7 @@ pub(super) const VA_KIMI_K31_PRO: ModelPreset = va_coding_preset(
     "kimi-k3.1-pro",
     1_048_576,
     131_072,
-    Some("high"),
+    Some("max"),
 );
 
 /// Kimi K2.8 Preview（2026-09-18 上架）：官方套餐表 1024K/128K；输入
@@ -286,8 +286,8 @@ pub(super) const VA_KIMI_K28_PREVIEW: ModelPreset = va_coding_preset(
 /// =262,144 互证）→ 1,048,576 / 262,144；输入模态"文本、图片"（无
 /// 视频）→ officially-declared。官方深度思考参数表无 minimax 行
 ///（2026-12-09 核验）→ 按原厂 MiniMax 口径（reasoning_effort 枚举
-/// low..max、默认 max，M Plan / OC 网关同款）pin 中档 `high`
-///（默认 max pin 中档纪律，Kimi 直连先例；2026-12-15 实测 effort
+/// low..max、默认 max，M Plan / OC 网关同款）默认最高档 `max`
+///（2026-12-15 实测 effort
 /// low/max reasoning 493 vs 2419 生效）。**规格实测背书**（2026-12-15）：
 /// 前缀缓存逐段推进下 102.6 万输入通过、39.9 万输入 + 262144 输出预算
 /// 通过——1,048,576 窗与 262,144 输出未被平台改小（详见模块首字死线
@@ -301,5 +301,5 @@ pub(super) const VA_MINIMAX_M4: ModelPreset = va_coding_preset(
     "minimax-m4",
     1_048_576,
     262_144,
-    Some("high"),
+    Some("max"),
 );

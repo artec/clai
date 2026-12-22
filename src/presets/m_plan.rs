@@ -36,13 +36,13 @@
 //!   思考不可关闭**（`thinking:{"type":"disabled"}` 同样 400）；
 //!   `reasoning_split` 是输出格式开关（reasoning_content vs
 //!   `<think>` 标签），非思考开关，不发。CLAT 三档 low/high/max 全是
-//!   官方原生取值直通（无需 Qwen 式 medium/xhigh 重映射）；预设按
-//!   pin-中档政策 pin `high`（GLM/Kimi max-默认先例）。**三方模型
+//!   官方原生取值直通（无需 Qwen 式 medium/xhigh 重映射）；预设默认
+//!   选择最高档 `max`。**三方模型
 //!   DeepSeek-Flash 例外**（官方模型对比矩阵三方行，2026-12-16 核验）：
 //!   effort 同五档枚举但**默认 `high`**、`none` 合法（关思考）、
 //!   thinking 对象 enabled/adaptive/disabled 可关——CLAT 无 Off 档
-//!   永不发 none，thinking 对象仍不发（服务端默认开）；pin `high`
-//!   （默认 high → pin 同值，DeepSeek 直连/百炼先例）；
+//!   永不发 none，thinking 对象仍不发（服务端默认开）；同样默认最高档
+//!   `max`；
 //! - **流式 usage**：官方 `stream_options.include_usage`（默认 false
 //!   → 发 true），`usage.prompt_tokens_details.cached_tokens` 标准
 //!   形状（状态栏缓存百分比可用）；
@@ -94,8 +94,8 @@ const fn m_plan_preset(
         request_path: "/chat/completions",
         output_limit,
         context_window,
-        // 官方枚举 low/medium/high/xhigh/max 默认 max → pin 中档 high。
-        reasoning_effort: Some("high"),
+        // 官方枚举 low/medium/high/xhigh/max 默认 max → 默认最高档 max。
+        reasoning_effort: Some("max"),
         preserve_thinking: false,
         // 无 thinking 对象：effort 是顶层参数；reasoning_split 是输出
         // 格式开关非思考开关，均不发未定义/多余参数。
@@ -111,7 +111,7 @@ const fn m_plan_preset(
 }
 
 /// MiniMax M4（旗舰，2.74T 总参数原生多模态）：1M 窗 / 256K 输出上限
-/// （API 参考；另有 131,072 推荐值）。effort pin high。
+/// （API 参考；另有 131,072 推荐值）。effort 默认最高档 max。
 pub(super) const MINIMAX_M4: ModelPreset = m_plan_preset(
     "minimax-m4",
     Some("minimax-m3.1-flash"),
@@ -140,7 +140,7 @@ pub(super) const MINIMAX_M3_1_FLASH: ModelPreset = m_plan_preset(
 /// 腾讯同日替换的快照同源）。1M 窗 / 384K 输出上限（官方矩阵三方行
 /// "最大 384K"= 393,216，直连/百炼/腾讯同值）；Text+Image →
 /// OFFICIAL_VISION_CAPS；effort 五档枚举**默认 `high`**（非官方模型
-/// 的 max）→ pin 同值；none 合法可关思考（CLAT 无 Off 档不涉及）；
+/// 的 max）→ 默认最高档 max；none 合法可关思考（CLAT 无 Off 档不涉及）；
 /// 四档全开、Go–Build 仅耗周额度 → 无门槛。预设 id 与直连
 /// `deepseek-flash` 撞名 → `minimax-` 前缀（模块 doc 撞名例外）。
 pub(super) const MINIMAX_DEEPSEEK_FLASH: ModelPreset = m_plan_preset(

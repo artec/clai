@@ -127,7 +127,7 @@ pub struct ModelPreset {
     /// `apply` 以已知值碰撞语义写进 `max_context_tokens`（用户手填
     /// 优先），预置用户开箱即有自动压缩（DSH thresholdRatio 语义）。
     pub context_window: u32,
-    /// Official default reasoning effort, applied as `reasoning_effort`.
+    /// Default reasoning effort (highest available ladder tier), applied as `reasoning_effort`.
     pub reasoning_effort: Option<&'static str>,
     /// 保持式思考（preserved thinking）：在思考开关中显式声明
     /// `clear_thinking: false`。GLM Coding Plan 端点默认开启该能力，
@@ -229,7 +229,7 @@ fn is_preset_seeded_ua(value: Option<&str>) -> bool {
 ///   by default and the official agent examples pass it explicitly, so
 ///   the preset does too
 /// - `reasoning_effort` 支持 `low`/`high`/`max`（无 medium），`max` 为
-///   官方默认；本项目预设 pin `high`，用户可 Shift+Tab 改选
+///   官方默认；预设默认选择最高档 `max`，用户可 Shift+Tab 改选
 ///
 /// 证据链（TUI-L03/RE-L03）：z.ai 规格页于 2026-08-17、08-18、08-19
 /// 三次抓取一致（1M/128K、low|high|max、不可关闭）；项目所有者第一方
@@ -255,7 +255,7 @@ fn is_preset_seeded_ua(value: Option<&str>) -> bool {
 /// - `reasoning_effort` 官方档位 `xhigh`（默认）/`medium`/`low`，兼容
 ///   表 high/max→xhigh、minimal→low；CLAT 三档经厂商感知映射
 ///   Low→low、High→medium、Max→xhigh（见 `ThinkingLevel::wire_effort`），
-///   预设按"pin 中档"政策 pin `medium`；无 `thinking` 对象（该参数
+///   预设默认选择最高档 `xhigh`；无 `thinking` 对象（该参数
 ///   列表适用于 Qwen3.7 及更早，qwen3.8-max 起不适用，qwen4 沿用）
 /// - 上下文缓存：隐式缓存自动开启、不可关闭（agent 上下文远超
 ///   ~2000 token 最小前缀），命中价 20%；显式 `cache_control` 在
@@ -282,7 +282,7 @@ fn is_preset_seeded_ua(value: Option<&str>) -> bool {
 ///   抓取）：~3T 参数、1M context、`max_completion_tokens` 默认
 ///   131072；`reasoning_effort` 顶层参数、档位 `low`/`high`/`max`
 ///   （开放平台默认 max；Coding 端点未传时 K3.1/K3 系列为 high），
-///   思考常开不可关；预设按 pin-中档政策 pin `high`
+///   思考常开不可关；预设默认选择最高档 `max`
 /// - 视觉输入官方声明（base64 data URL；不支持公网图片 URL；视频走
 ///   files API 的 `ms://` 引用，CLAT 范围外维持不开）→
 ///   OFFICIAL_VISION_CAPS；`temperature`/`top_p`/`n`/惩罚项为官方固定
@@ -328,7 +328,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
         request_path: "/chat/completions",
         output_limit: 384 * 1024,
         context_window: 1_000_000,
-        reasoning_effort: Some("high"),
+        reasoning_effort: Some("max"),
         preserve_thinking: false,
         thinking_object: true,
         include_usage: true,
@@ -348,7 +348,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
         request_path: "/chat/completions",
         output_limit: 384 * 1024,
         context_window: 1_000_000,
-        reasoning_effort: Some("high"),
+        reasoning_effort: Some("max"),
         preserve_thinking: false,
         thinking_object: true,
         include_usage: true,
@@ -375,7 +375,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
         request_path: "/chat/completions",
         output_limit: 128 * 1024,
         context_window: 1_000_000,
-        reasoning_effort: Some("high"),
+        reasoning_effort: Some("max"),
         preserve_thinking: true,
         thinking_object: true,
         include_usage: false,
@@ -395,7 +395,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
         request_path: "/chat/completions",
         output_limit: 128 * 1024,
         context_window: 1_000_000,
-        reasoning_effort: Some("high"),
+        reasoning_effort: Some("max"),
         preserve_thinking: true,
         thinking_object: true,
         include_usage: false,
@@ -412,8 +412,8 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
     // - 1M context（双源核验一致）；
     // - thinking 不可关（round-1 附带观察：disabled 静默忽略），
     //   对象形状与 glm-5.3 同构（F-6：enabled + clear_thinking:
-    //   false）；reasoning_effort 官方默认 max，按 pin-中档政策
-    //   pin high；
+    //   false）；reasoning_effort 官方默认 max，预设默认选择最高档
+    //   max；
     // - GLM 流式默认携带 usage（include_usage=false，同 glm-5.3）；
     // - 能力 verified（GLM_FLASH_VERIFIED_CAPS）：input/tool_result
     //   均 [Text, Image]，图片策略 F-2/F-3/F-5。
@@ -430,7 +430,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
         request_path: "/chat/completions",
         output_limit: 131_072,
         context_window: 1_000_000,
-        reasoning_effort: Some("high"),
+        reasoning_effort: Some("max"),
         preserve_thinking: true,
         thinking_object: true,
         include_usage: false,
@@ -441,7 +441,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
     // ——旧 id 已不在 Coding 端点模型清单，而端点对错 id 静默兜底到
     // 无思考版 K2.8 Preview（官方文档警告），故不留兼容别名。持久化
     // 引用旧 id 的存量配置不再解析为预设（SF-1 同款零回退纪律）。
-    // 端点 / 1M 窗 / 131,072 输出 / effort high（pin-中档政策）/
+    // 端点 / 1M 窗 / 131,072 输出 / effort 默认最高档 max/
     // 顶层 effort 无 thinking 对象 / include_usage 沿用 K3 钉值；
     // UA 改自家身份注入（白名单 2026-11-21 实测撤除）。
     ModelPreset {
@@ -460,7 +460,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
         request_path: "/chat/completions",
         output_limit: 131_072,
         context_window: 1_000_000,
-        reasoning_effort: Some("high"),
+        reasoning_effort: Some("max"),
         preserve_thinking: false,
         thinking_object: false,
         include_usage: true,
@@ -476,7 +476,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
     // 3 倍，消耗约为普速版的 2 倍"（官方文档原文）→ 参数与 k3.1-pro
     // 同形：1,048,576 窗（官方表 1M 口径，档位 stamp 见 apply_kimi_tier）/
     // 131,072 输出（家族钉值，官方表未列输出）/ effort low/high/max
-    // 默认 high → pin high / 图片+视频输入（官方表）→
+    // 默认最高档 max / 图片+视频输入（官方表）→
     // OFFICIAL_VISION_CAPS / include_usage 与 CLAT 身份 UA 沿用端点
     // 家族钉值。
     ModelPreset {
@@ -492,7 +492,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
         request_path: "/chat/completions",
         output_limit: 131_072,
         context_window: 1_048_576,
-        reasoning_effort: Some("high"),
+        reasoning_effort: Some("max"),
         preserve_thinking: false,
         thinking_object: false,
         include_usage: true,
@@ -504,7 +504,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
     // 档位窗口语义与 k3.1-pro 同款（apply_kimi_tier 按 tier stamp：
     // Plus 262,144 / Pro 1,048,576），官方表 context 列"最高
     // 1,048,576"钉本字段；1M 仅高档位，Plus 档实际窗口以档位 stamp
-    // 为准。effort low/high/max 默认 high → pin high；图片+视频输入
+    // 为准。effort low/high/max 默认最高档 max；图片+视频输入
     // （官方表）→ OFFICIAL_VISION_CAPS；131,072 输出与 include_usage
     // 沿用 K3 家族钉值（2026-08 K3 时代钉值未变）。2026-11-03 退役的
     // `kimi-k3` 旧 id 不复活：本次按官方表现行 id `k3` 新增（旧 id
@@ -527,7 +527,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
         request_path: "/chat/completions",
         output_limit: 131_072,
         context_window: 1_048_576,
-        reasoning_effort: Some("high"),
+        reasoning_effort: Some("max"),
         preserve_thinking: false,
         thinking_object: false,
         include_usage: true,
@@ -566,7 +566,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
         request_path: "/chat/completions",
         output_limit: 131_072,
         context_window: 1_000_000,
-        reasoning_effort: Some("medium"),
+        reasoning_effort: Some("xhigh"),
         preserve_thinking: false,
         thinking_object: false,
         include_usage: true,
@@ -577,7 +577,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
     // 原地升级时只挂 qwen4-max 旗舰）：官方清单仍在列的前旗舰独立
     // 成条。参数与 qwen4-max 同形（2026-11-18 升级注记："1M/
     // 131,072(+思考 262,144)与 3.8-max 同形，参数零变化"）——
-    // effort low/medium/xhigh 默认 xhigh → pin 中档 medium（同族），
+    // effort low/medium/xhigh 默认最高档 xhigh（同族），
     // officially-declared 视觉位沿用 VP-2 时代 3.8-max 的官方声明。
     ModelPreset {
         id: "qwen3.8-max",
@@ -592,7 +592,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
         request_path: "/chat/completions",
         output_limit: 131_072,
         context_window: 1_000_000,
-        reasoning_effort: Some("medium"),
+        reasoning_effort: Some("xhigh"),
         preserve_thinking: false,
         thinking_object: false,
         include_usage: true,
@@ -625,7 +625,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
         request_path: "/chat/completions",
         output_limit: 131_072,
         context_window: 1_000_000,
-        reasoning_effort: Some("medium"),
+        reasoning_effort: Some("xhigh"),
         preserve_thinking: false,
         thinking_object: false,
         include_usage: true,
@@ -677,7 +677,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
         request_path: "/chat/completions",
         output_limit: 384 * 1024,
         context_window: 1_000_000,
-        reasoning_effort: Some("high"),
+        reasoning_effort: Some("max"),
         preserve_thinking: false,
         thinking_object: false,
         include_usage: true,
@@ -689,7 +689,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
     // 2026-11-28 核验）——快照 id `deepseek-v4-pro-0813`，max_tokens
     // 393,216（v4 系列"共393,216"= max_tokens 与 thinking_budget
     // 共用上限）；effort low/high/max 默认 high（v4-pro-0813 支持
-    // low）→ pin high，档位拼写走 thinking.rs 的百炼第三方分支；
+    // low）→ 默认最高档 max，档位拼写走 thinking.rs 的百炼第三方分支；
     // 图片输入仅 v4.1-flash 系列官方声明 → 本条 TEXT_CAPS。
     // 显示名不带日期（负责人令：选择器不出现快照日期）。
     ModelPreset {
@@ -705,7 +705,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
         request_path: "/chat/completions",
         output_limit: 384 * 1024,
         context_window: 1_000_000,
-        reasoning_effort: Some("high"),
+        reasoning_effort: Some("max"),
         preserve_thinking: false,
         thinking_object: false,
         include_usage: true,
@@ -718,7 +718,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
     // ——上下文 1,048,576 / 输出 131,072；输入模态仅 Text（无官方
     // 视觉声明）→ TEXT_CAPS；思考强制开启、reasoning_effort 三档
     // low/high/max（默认拼写，见 thinking.rs 百炼第三方分支）→
-    // pin high；Bailian 的 thinking 对象形状未钉 → 不发未定义参数
+    // 默认最高档 max；Bailian 的 thinking 对象形状未钉 → 不发未定义参数
     // （服务端强制思考语义等价）；隐式缓存支持。
     ModelPreset {
         id: "qwen-glm-5.3",
@@ -733,7 +733,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
         request_path: "/chat/completions",
         output_limit: 131_072,
         context_window: 1_048_576,
-        reasoning_effort: Some("high"),
+        reasoning_effort: Some("max"),
         preserve_thinking: false,
         thinking_object: false,
         include_usage: true,
@@ -1061,7 +1061,7 @@ mod tests {
         assert_eq!(config.output_limit, Some(384 * 1024));
         assert_eq!(config.temperature, None);
         assert!(config.parallel_tool_calls);
-        assert_eq!(config.extra_body["reasoning_effort"], "high");
+        assert_eq!(config.extra_body["reasoning_effort"], "max");
         assert_eq!(config.extra_body["thinking"]["type"], "enabled");
         // DeepSeek 思考开关不带 clear_thinking 字段。
         assert!(
@@ -1089,7 +1089,7 @@ mod tests {
         );
         assert_eq!(config.request_path, "/chat/completions");
         assert_eq!(config.output_limit, Some(128 * 1024));
-        assert_eq!(config.extra_body["reasoning_effort"], "high");
+        assert_eq!(config.extra_body["reasoning_effort"], "max");
         assert_eq!(config.extra_body["thinking"]["type"], "enabled");
         // GLM Coding Plan 端点保留式思考默认开启，预设显式声明。
         assert_eq!(config.extra_body["thinking"]["clear_thinking"], false);
@@ -1113,9 +1113,8 @@ mod tests {
         );
         assert_eq!(config.request_path, "/chat/completions");
         assert_eq!(config.output_limit, Some(131_072));
-        // 官方档位 low/medium/xhigh（默认 xhigh）；预设按 pin-中档政策
-        // pin medium＝CLAT 的 High 档。
-        assert_eq!(config.extra_body["reasoning_effort"], "medium");
+        // 官方档位 low/medium/xhigh；默认选择最高档 xhigh＝CLAT 的 Max 档。
+        assert_eq!(config.extra_body["reasoning_effort"], "xhigh");
         // qwen4-max 无 thinking 对象（该参数属于 Qwen3.7 及更早）。
         assert!(config.extra_body.get("thinking").is_none());
         // 隐式缓存自动生效；include_usage 拿回 cached_tokens 供状态栏。
@@ -1135,9 +1134,8 @@ mod tests {
         assert_eq!(config.endpoint, "https://api.kimi.com/coding/v1");
         assert_eq!(config.request_path, "/chat/completions");
         assert_eq!(config.output_limit, Some(131_072));
-        // K3.1 Pro 官方 low/high/max（开放平台默认 max；Coding 端点未
-        // 传时为 high）；pin-中档政策 pin high。
-        assert_eq!(config.extra_body["reasoning_effort"], "high");
+        // K3.1 Pro 官方 low/high/max；默认选择最高档 max。
+        assert_eq!(config.extra_body["reasoning_effort"], "max");
         // K3.1 Pro 思考强度是顶层参数，无 thinking 对象。
         assert!(config.extra_body.get("thinking").is_none());
         // 缓存全自动；include_usage 让流式也回传 usage。
@@ -1161,10 +1159,10 @@ mod tests {
         assert_eq!(preset.min_plan_tier, Some("pro"));
         assert_eq!(preset.utility_model, Some("kimi-for-coding"));
         // "与普速版模型能力一致"（官方文档）：1,048,576 窗 / 131,072
-        // 输出（家族钉值）/ effort low/high/max 默认 high → pin high。
+        // 输出（家族钉值）/ effort low/high/max，默认最高档 max。
         assert_eq!(preset.context_window, 1_048_576);
         assert_eq!(preset.output_limit, 131_072);
-        assert_eq!(preset.reasoning_effort, Some("high"));
+        assert_eq!(preset.reasoning_effort, Some("max"));
         assert!(preset.include_usage);
         assert_eq!(preset.user_agent, Some(CLAT_UA));
         // 可见性单一规则：Plus 隐藏、Pro 可见、未知档位词 fail-closed。
@@ -1175,7 +1173,7 @@ mod tests {
         let mut config = ModelConfig::default();
         preset.apply(&mut config);
         assert_eq!(config.vendor(), crate::model::ModelVendor::Kimi);
-        assert_eq!(config.extra_body["reasoning_effort"], "high");
+        assert_eq!(config.extra_body["reasoning_effort"], "max");
         assert_eq!(config.extra_body["stream_options"]["include_usage"], true);
         assert!(config.extra_body.get("thinking").is_none());
         assert_eq!(config.extra_headers["User-Agent"].as_str(), Some(CLAT_UA));
@@ -1202,7 +1200,7 @@ mod tests {
         assert_eq!(preset.utility_model, Some("kimi-for-coding"));
         assert_eq!(preset.context_window, 1_048_576);
         assert_eq!(preset.output_limit, 131_072);
-        assert_eq!(preset.reasoning_effort, Some("high"));
+        assert_eq!(preset.reasoning_effort, Some("max"));
         assert!(preset.include_usage);
         assert_eq!(preset.user_agent, Some(CLAT_UA));
         // 2026-11-03 退役的 `kimi-k3` 旧 id 不复活（零回退；现行 id
@@ -1212,7 +1210,7 @@ mod tests {
         let mut config = ModelConfig::default();
         preset.apply(&mut config);
         assert_eq!(config.vendor(), crate::model::ModelVendor::Kimi);
-        assert_eq!(config.extra_body["reasoning_effort"], "high");
+        assert_eq!(config.extra_body["reasoning_effort"], "max");
         assert_eq!(config.extra_headers["User-Agent"].as_str(), Some(CLAT_UA));
         let caps = &config.capabilities;
         assert!(caps.accepts_image_input());
@@ -1233,19 +1231,19 @@ mod tests {
         assert_eq!(max.name, "Qwen3.8 Max");
         assert_eq!(max.output_limit, 131_072);
         assert_eq!(max.context_window, 1_000_000);
-        // 官方档位 low/medium/xhigh 默认 xhigh → pin 中档 medium。
-        assert_eq!(max.reasoning_effort, Some("medium"));
+        // 官方档位 low/medium/xhigh；默认选择最高档 xhigh。
+        assert_eq!(max.reasoning_effort, Some("xhigh"));
         assert!(max.owned_capabilities().accepts_image_input());
         assert_eq!(max.utility_model, Some("qwen3.8-flash"));
 
-        // DeepSeek V4 Pro 快照 0813：effort high（low/high/max 默认
-        // high）、纯文本、显示名不带日期。
+        // DeepSeek V4 Pro 快照 0813：effort low/high/max 默认最高档 max、
+        // 纯文本、显示名不带日期。
         let pro = preset_by_id("deepseek-v4-pro-0813").expect("preset exists");
         assert_eq!(pro.model, "deepseek-v4-pro-0813");
         assert_eq!(pro.name, "DeepSeek V4.0 Pro");
         assert_eq!(pro.picker_name(), "DeepSeek V4.0 Pro");
         assert_eq!(pro.output_limit, 384 * 1024);
-        assert_eq!(pro.reasoning_effort, Some("high"));
+        assert_eq!(pro.reasoning_effort, Some("max"));
         assert_eq!(
             pro.owned_capabilities().input_modalities,
             vec![Modality::Text]
@@ -1263,14 +1261,14 @@ mod tests {
         assert_eq!(body["reasoning_effort"], "high");
 
         // 托管 GLM-5.3：qwen- 前缀防撞名；官方页 1,048,576 / 131,072、
-        // 纯文本；Bailian thinking 形状未钉 → 零 thinking 对象、pin
-        // high。
+        // 纯文本；Bailian thinking 形状未钉 → 零 thinking 对象、默认
+        // 最高档 max。
         let glm = preset_by_id("qwen-glm-5.3").expect("preset exists");
         assert_eq!(glm.model, "glm-5.3");
         assert_eq!(glm.name, "GLM 5.3");
         assert_eq!(glm.context_window, 1_048_576);
         assert_eq!(glm.output_limit, 131_072);
-        assert_eq!(glm.reasoning_effort, Some("high"));
+        assert_eq!(glm.reasoning_effort, Some("max"));
         assert!(!glm.thinking_object);
         assert_eq!(
             glm.owned_capabilities().input_modalities,
@@ -1448,7 +1446,7 @@ mod tests {
         //（OC-13 纪律不可钉），钉 Kimi 原厂默认 131,072（家族钉值）。
         let kimi = preset_by_id("va-kimi-k3.1-pro").expect("preset exists");
         assert_eq!(kimi.output_limit, 131_072);
-        assert_eq!(kimi.reasoning_effort, Some("high"));
+        assert_eq!(kimi.reasoning_effort, Some("max"));
 
         // Kimi K2.8 Preview：官方思考参数表无行（无思考版）→ 零思考
         // 参数；流式 usage 开关照常。
@@ -1466,13 +1464,13 @@ mod tests {
         // MiniMax M4（2026-12-09 负责人令）：仅 Agent Plan 表在列
         //（coding 表无 MiniMax——预设描述注明 Agent 入口）；表值
         // 1049K/256K → 二进制 1,048,576/262,144；思考参数表无行 →
-        // 原厂口径（默认 max）pin 中档 high；输入模态"文本、图片"开图；
+        // 原厂口径（默认 max）选择最高档 max；输入模态"文本、图片"开图；
         // 伴生 VA 统一轻档；双入口互认照常。
         let m4 = preset_by_id("va-minimax-m4").expect("preset exists");
         assert_eq!(m4.model, "minimax-m4");
         assert_eq!(m4.context_window, 1_048_576);
         assert_eq!(m4.output_limit, 262_144);
-        assert_eq!(m4.reasoning_effort, Some("high"));
+        assert_eq!(m4.reasoning_effort, Some("max"));
         assert!(m4.owned_capabilities().accepts_image_input());
         assert_eq!(m4.utility_model, Some("va-doubao-seed-2.1-lite"));
         assert!(preset_accepts_endpoint(
@@ -1504,12 +1502,12 @@ mod tests {
             );
         }
 
-        // DeepSeek 两条共用 1024K/384K 家族钉值与 high effort。
+        // DeepSeek 两条共用 1024K/384K 家族钉值与默认最高档 max。
         for id in ["va-deepseek-v4.1-flash", "va-deepseek-v4-pro"] {
             let preset = preset_by_id(id).expect("preset exists");
             assert_eq!(preset.output_limit, 393_216, "{id}");
             assert_eq!(preset.context_window, 1_048_576, "{id}");
-            assert_eq!(preset.reasoning_effort, Some("high"), "{id}");
+            assert_eq!(preset.reasoning_effort, Some("max"), "{id}");
             assert_eq!(
                 preset.endpoint,
                 "https://ark.cn-beijing.volces.com/api/coding/v3"
@@ -1560,8 +1558,8 @@ mod tests {
         // 262,144（推荐值 131,072 是使用建议非上限）。
         assert_eq!(m4.context_window, 1_000_000);
         assert_eq!(m4.output_limit, 262_144);
-        // 官方枚举 low/medium/high/xhigh/max 默认 max → pin 中档 high。
-        assert_eq!(m4.reasoning_effort, Some("high"));
+        // 官方枚举 low/medium/high/xhigh/max；默认选择最高档 max。
+        assert_eq!(m4.reasoning_effort, Some("max"));
         assert_eq!(m4.utility_model, Some("minimax-m3.1-flash"));
         // 档位核验（FAQ 2026-12-03）：四档全含两款语言模型 → 无门槛。
         assert!(m4.min_plan_tier.is_none());
@@ -1584,7 +1582,7 @@ mod tests {
         // 顶层 effort + 流式 usage；无 thinking 对象（思考不可关闭，
         // 官方 none/disabled 均 400；reasoning_split 是输出格式开关，
         // 不发）。
-        assert_eq!(config.extra_body["reasoning_effort"], "high");
+        assert_eq!(config.extra_body["reasoning_effort"], "max");
         assert_eq!(config.extra_body["stream_options"]["include_usage"], true);
         assert!(config.extra_body.get("thinking").is_none());
         let caps = &config.capabilities;
@@ -1600,19 +1598,19 @@ mod tests {
         assert_eq!(flash.utility_model, None);
         assert_eq!(flash.context_window, 1_000_000);
         assert_eq!(flash.output_limit, 524_288);
-        assert_eq!(flash.reasoning_effort, Some("high"));
+        assert_eq!(flash.reasoning_effort, Some("max"));
         assert!(flash.min_plan_tier.is_none());
 
         // DeepSeek V4.1 Flash（2026-12-16 负责人令）：官方 id
         // `DeepSeek-Flash`（模型列表行明示底层 1214 快照）；预设 id 撞
         // 直连 `deepseek-flash` → `minimax-` 前缀；1M 窗 / 384K 输出
-        // （官方矩阵三方行"最大 384K"）；effort 五档默认 high → pin
-        // 同值；Text+Image 官方声明；四档全开无门槛；伴生官方轻档。
+        // （官方矩阵三方行"最大 384K"）；effort 五档，默认最高档 max；
+        // Text+Image 官方声明；四档全开无门槛；伴生官方轻档。
         let deepseek = preset_by_id("minimax-deepseek-flash").expect("preset exists");
         assert_eq!(deepseek.model, "DeepSeek-Flash");
         assert_eq!(deepseek.context_window, 1_000_000);
         assert_eq!(deepseek.output_limit, 384 * 1024);
-        assert_eq!(deepseek.reasoning_effort, Some("high"));
+        assert_eq!(deepseek.reasoning_effort, Some("max"));
         assert_eq!(deepseek.utility_model, Some("minimax-m3.1-flash"));
         assert!(deepseek.min_plan_tier.is_none());
         assert!(deepseek.owned_capabilities().accepts_image_input());
@@ -1993,33 +1991,31 @@ mod tests {
 
     /// OC-14 全量审计哨兵：OpenCode 预设的 effort pin 必须落在该模型
     /// 的网关逐模型数组内（2026-11-19 快照；数组同时钉在本表，网关侧
-    /// 漂移时人工复核）。真机红类：初版按"统一档位"pin 的 medium 在
-    /// 六个开源模型上无效（数组里根本没有 medium）；minimax 只有
-    /// toggle 无档位 → pin None 且 extra_body 为空。四个海外闭源模型
-    /// 的 medium 已由负责人真机验证。
+    /// 漂移时人工复核）。默认选择各模型数组的最高档（CLAT 档位阶梯
+    /// 可用的最高档）；step-5 无 effort 数组 → pin None 且 extra_body 为空。
     #[test]
     fn opencode_effort_pins_stay_inside_the_per_model_arrays() {
         for (id, pin, array) in [
             (
                 "opencode-deepseek-v4-pro",
-                Some("high"),
+                Some("max"),
                 &["high", "max"][..],
             ),
             (
                 "opencode-deepseek-v4.1-flash",
-                Some("high"),
+                Some("max"),
                 &["low", "high", "max"],
             ),
             (
                 "opencode-kimi-k3.1-pro",
-                Some("high"),
+                Some("max"),
                 &["low", "high", "max"],
             ),
             ("opencode-kimi-k3", Some("max"), &["max"]),
-            ("opencode-glm-5.3", Some("high"), &["low", "high", "max"]),
+            ("opencode-glm-5.3", Some("max"), &["low", "high", "max"]),
             (
                 "opencode-glm-5.3-flash",
-                Some("high"),
+                Some("max"),
                 &["low", "high", "max"],
             ),
             (
@@ -2028,42 +2024,42 @@ mod tests {
                 &["low", "high", "xhigh"],
             ),
             // 2026-12-09 升级令：qwen3.8-flash 数组无 high/max；M4 /
-            // M3.1-Flash 全档（pin 中位）；Step 5 reasoning 无 effort
+            // M3.1-Flash 全档（pin 最高档）；Step 5 reasoning 无 effort
             // 数组 → 不发（minimax-m3 先例）。
             (
                 "opencode-qwen3.8-flash",
-                Some("medium"),
+                Some("low"),
                 &["low", "medium", "xhigh"],
             ),
             (
                 "opencode-minimax-m4",
-                Some("high"),
+                Some("max"),
                 &["low", "medium", "high", "xhigh", "max"],
             ),
             (
                 "opencode-minimax-m3.1-flash",
-                Some("high"),
+                Some("max"),
                 &["low", "medium", "high", "xhigh", "max"],
             ),
             ("opencode-step-5", None, &[]),
             (
                 "opencode-claude-haiku-5-5",
-                Some("medium"),
+                Some("max"),
                 &["low", "medium", "high", "xhigh", "max"],
             ),
             (
                 "opencode-gpt-6-luna",
-                Some("medium"),
+                Some("max"),
                 &["none", "low", "medium", "high", "xhigh", "max"],
             ),
             (
                 "opencode-gemini-4-argon",
-                Some("medium"),
+                Some("high"),
                 &["low", "medium", "high"],
             ),
             (
                 "opencode-grok-4.7",
-                Some("medium"),
+                Some("high"),
                 &["low", "medium", "high", "xhigh"],
             ),
         ] {
@@ -2084,6 +2080,29 @@ mod tests {
             config.extra_body,
             json!({"stream_options":{"include_usage":true}})
         );
+    }
+
+    /// 默认选择逻辑：所有内置预设都选该模型档位阶梯的最高档（无档位
+    /// 模型不发 effort）；任何预设回退到中档/低档即红。
+    #[test]
+    fn every_builtin_preset_selects_the_highest_available_thinking_level() {
+        for preset in MODEL_PRESETS {
+            let mut config = ModelConfig::default();
+            preset.apply(&mut config);
+            let vendor = config.vendor();
+            let levels = crate::model_thinking_levels(vendor, &config.model);
+            let highest = levels.last().copied();
+            assert_eq!(
+                crate::effective_thinking_level(&config),
+                highest,
+                "{}: default must be the highest ladder level",
+                preset.id
+            );
+            let expected_wire = highest.map(|level| {
+                crate::model::ThinkingLevel::wire_effort_for(level, vendor, &config.model)
+            });
+            assert_eq!(preset.reasoning_effort, expected_wire, "{}", preset.id);
+        }
     }
 
     #[test]
@@ -2541,13 +2560,13 @@ mod tests {
         // 端点识别 → Qwen 厂商（key 记忆槽与 max 同槽）。
         assert_eq!(config.vendor(), crate::model::ModelVendor::Qwen);
         assert_eq!(config.max_context_tokens, Some(1_000_000));
-        // thinking 沿用 max 同族：顶层 reasoning_effort=medium、无
+        // thinking 沿用 max 同族：顶层 reasoning_effort=xhigh、无
         // thinking 对象（未定义参数不发给严格网关）；include_usage
         // 走 stream_options（与 qwen3.8-max 同形）。
         assert_eq!(
             config.extra_body,
             json!({
-                "reasoning_effort": "medium",
+                "reasoning_effort": "xhigh",
                 "stream_options": {"include_usage": true},
             })
         );
@@ -2580,8 +2599,8 @@ mod tests {
         // 官方页：上下文 1,000,000 / 最大输出 393,216。
         assert_eq!(preset.context_window, 1_000_000);
         assert_eq!(preset.output_limit, 384 * 1024);
-        // 官方默认 effort high（档位 low/high/max），pin high。
-        assert_eq!(preset.reasoning_effort, Some("high"));
+        // 官方档位 low/high/max；默认选择最高档 max。
+        assert_eq!(preset.reasoning_effort, Some("max"));
         assert!(!preset.thinking_object);
         assert!(preset.include_usage);
         assert!(preset.user_agent.is_none());
@@ -2595,7 +2614,7 @@ mod tests {
         assert_eq!(
             config.extra_body,
             json!({
-                "reasoning_effort": "high",
+                "reasoning_effort": "max",
                 "stream_options": {"include_usage": true},
             })
         );
@@ -2693,7 +2712,7 @@ mod tests {
         preset.apply(&mut config);
         assert_eq!(config.extra_body["thinking"]["type"], "enabled");
         assert_eq!(config.extra_body["thinking"]["clear_thinking"], false);
-        assert_eq!(config.extra_body["reasoning_effort"], "high");
+        assert_eq!(config.extra_body["reasoning_effort"], "max");
         let caps = config.capabilities;
         assert!(caps.accepts_image_input());
         assert!(caps.tool_result_modalities.contains(&Modality::Image));
@@ -2718,8 +2737,8 @@ mod tests {
         // F-1：131,072（round-2 正向受理 + 131073→400 双侧）。
         assert_eq!(preset.output_limit, 131_072);
         assert_eq!(preset.context_window, 1_000_000);
-        // F-6：thinking 对象与 glm-5.3 同构，pin-中档政策。
-        assert_eq!(preset.reasoning_effort, Some("high"));
+        // F-6：thinking 对象与 glm-5.3 同构，默认选择最高档 max。
+        assert_eq!(preset.reasoning_effort, Some("max"));
         assert!(preset.preserve_thinking);
         assert!(preset.thinking_object);
         assert!(!preset.include_usage);
@@ -2729,7 +2748,7 @@ mod tests {
         preset.apply(&mut config);
         assert_eq!(config.extra_body["thinking"]["type"], "enabled");
         assert_eq!(config.extra_body["thinking"]["clear_thinking"], false);
-        assert_eq!(config.extra_body["reasoning_effort"], "high");
+        assert_eq!(config.extra_body["reasoning_effort"], "max");
         // 能力：verified 双模态（U-3/U-5/U-6 + round-2 真 JPEG/5 图）。
         let caps = config.capabilities;
         assert!(caps.accepts_image_input());
@@ -2780,7 +2799,7 @@ mod tests {
         assert_eq!(preset.endpoint, "https://api.deepseek.com");
         assert_eq!(preset.context_window, 1_000_000);
         assert_eq!(preset.output_limit, 384 * 1024);
-        assert_eq!(preset.reasoning_effort, Some("high"));
+        assert_eq!(preset.reasoning_effort, Some("max"));
         assert_eq!(preset.vendor, "DeepSeek");
         assert!(preset.thinking_object);
         assert!(preset.include_usage);
@@ -2836,8 +2855,8 @@ mod tests {
         preset.apply(&mut config);
         assert_eq!(
             config.extra_body,
-            json!({"reasoning_effort":"high","stream_options":{"include_usage":true}}),
-            "the preset requests final usage and uses the model's documented effort"
+            json!({"reasoning_effort":"max","stream_options":{"include_usage":true}}),
+            "the preset requests final usage and uses the model's highest effort"
         );
         // 自有 UA（第三方政策要求，随版本演进）。
         assert_eq!(

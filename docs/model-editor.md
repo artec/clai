@@ -257,10 +257,13 @@ domains receive the vendor-native mapping; unknown domains retain the saved
 selection for display but do not receive an injected parameter because strict
 gateways may reject it. Configure unknown endpoints through Extra Body.
 
-Preset defaults are pinned to a practical middle tier:
+Preset defaults select the highest tier available for the model's ladder:
 
-- DeepSeek, GLM, and Kimi store `high`;
-- Qwen stores `medium`, which is CLAT's High tier;
+- DeepSeek, GLM, Kimi, MiniMax, and most hosted routes store `max`;
+- Qwen Token Plan stores `xhigh`, which is CLAT's Max tier;
+- OpenCode Go and VA Token Plan narrow ladders pin their top available wire
+  value (for example `high` for Gemini 4 Argon / Grok 4.7 / Qwen4 Max and
+  `low` for Qwen3.8 Flash); models without an effort ladder send no effort;
 - all presets keep a context-window value so automatic compaction works on the
   first long conversation.
 

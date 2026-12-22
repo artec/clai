@@ -366,12 +366,18 @@ pub fn apply_thinking_level(
     );
 }
 
+/// 该模型阶梯的最高档位（默认选择）。无档位模型返回 `None`。
+pub fn default_thinking_level(vendor: ModelVendor, model: &str) -> Option<ThinkingLevel> {
+    model_thinking_levels(vendor, model).last().copied()
+}
+
 /// 当前生效的思考档位：一等字段优先（OC-17：仅当它在**该模型**的
 /// 阶梯内——跨模型/跨预设携带的陈旧值不显示也不发送，回落到
 /// `extra_body` 的预设 pin 解析，显示与实际发送一致），其次解析
-/// `extra_body`（预设默认写法）。手工把 `extra_body` 编辑成
-/// `thinking.type: "disabled"` 视为用户明确关闭思考——返回 `None`，
-/// 标题栏不显示，下一次 Shift+Tab 会恢复成 `enabled` + 阶梯内档位。
+/// `extra_body`（预设默认写法）；两者都未声明时选择该模型阶梯的
+/// 最高档位。手工把 `extra_body` 编辑成 `thinking.type: "disabled"`
+/// 视为用户明确关闭思考——返回 `None`，标题栏不显示，下一次
+/// Shift+Tab 会恢复成 `enabled` + 阶梯内档位。
 /// 无档位模型（`Other`、Tencent Hy、无 effort 数组的网关模型）
 /// 一律 `None`。
 pub fn effective_thinking_level(config: &ModelConfig) -> Option<ThinkingLevel> {
@@ -394,12 +400,14 @@ pub fn effective_thinking_level(config: &ModelConfig) -> Option<ThinkingLevel> {
         if disabled {
             return None;
         }
-        let effort = config
+        match config
             .extra_body
             .get("reasoning_effort")
             .and_then(Value::as_str)
-            .unwrap_or("high");
-        ThinkingLevel::from_wire_effort(vendor, effort)
+        {
+            Some(effort) => ThinkingLevel::from_wire_effort(vendor, effort),
+            None => *levels.last().expect("non-empty thinking ladder"),
+        }
     };
     Some(level)
 }

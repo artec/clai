@@ -89,9 +89,9 @@ pub use model::{
     ModelConfig, ModelError, ModelErrorKind, ModelEvent, ModelEventSink, ModelFactory, ModelItem,
     ModelOptions, ModelOverrides, ModelProtocol, ModelRequest, ModelResponse, ModelVendor,
     Override, ProviderCredentials, ProviderDescriptor, ProviderFieldDescriptor, ProviderFieldKind,
-    ProviderState, RetryHint, ThinkingLevel, Usage, apply_thinking_level, effective_thinking_level,
-    endpoint_vendor, model_thinking_levels, next_thinking_level, next_thinking_level_for,
-    thinking_display, thinking_levels,
+    ProviderState, RetryHint, ThinkingLevel, Usage, apply_thinking_level, default_thinking_level,
+    effective_thinking_level, endpoint_vendor, model_thinking_levels, next_thinking_level,
+    next_thinking_level_for, thinking_display, thinking_levels,
 };
 pub use permission::{
     AllowAll, InteractivePermissionPolicy, ModePolicy, PermissionApprover, PermissionDecision,

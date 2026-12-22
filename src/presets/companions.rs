@@ -22,7 +22,7 @@ pub(super) const KIMI_FOR_CODING: ModelPreset = ModelPreset {
     request_path: "/chat/completions",
     output_limit: 131_072,
     context_window: 1_000_000,
-    reasoning_effort: Some("high"),
+    reasoning_effort: Some("max"),
     preserve_thinking: false,
     thinking_object: false,
     include_usage: true,

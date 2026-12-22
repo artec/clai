@@ -22,9 +22,9 @@
 //! 十进制 384,000 ≠ 直连的 393,216；kimi 网关上下文 1,048,576 非 1M 整）。
 //! effort 档位是**逐模型**数组（2026-11-19 全量审计推翻"网关统一档位"
 //! 的调研结论——初版按统一档位 pin 的 medium 在六个开源模型上无效）；
-//! pin 值取各数组中位（kimi-k3 仅 max 一档；minimax-m3 只有 toggle 无
-//! 档位 → 不发 effort，hy4 先例；四个海外闭源模型数组都含 medium 且
-//! 已由负责人真机验证，维持 medium 不动）。CLAT 厂商级三档阶梯
+//! 默认选择各模型数组可用的最高档（kimi-k3 仅 max 一档；Step 5 无
+//! effort 数组 → 不发；Gemini/Grok/Qwen4 Max 止于 high；Qwen3.8 Flash
+//! 仅 low）。CLAT 厂商级三档阶梯
 //! （Low/High/Max→low/high/max）在无对应档位的模型上会被网关拒绝：
 //! gemini-4-argon / 网关 qwen4-max 无 max、grok-4.7 止于 xhigh、
 //! 网关 kimi-k3 仅 max（Low/High 均无效）——错误如实透传，见 docs。
@@ -68,8 +68,8 @@ const fn opencode_preset(
         output_limit,
         context_window,
         // OC-14：effort 档位是网关逐模型数组（"统一档位"调研结论已被
-        // 2026-11-19 快照推翻）——pin 值必须取自各模型数组中位（kimi-k3
-        // 仅 max；minimax 只有 toggle、无档位 → None 不发，hy4 先例）。
+        // 2026-11-19 快照推翻）——默认选择各模型数组可用最高档（kimi-k3
+        // 仅 max；Step 5 无档位 → None 不发）。
         reasoning_effort,
         preserve_thinking: false,
         // 网关无 DeepSeek/GLM 风格 thinking 对象——思考强度走顶层
@@ -94,7 +94,7 @@ pub(super) const OC_DEEPSEEK_V4_PRO: ModelPreset = opencode_preset(
     1_000_000,
     // 网关原值 384,000（十进制，≠直连端点的 393,216）。
     384_000,
-    Some("high"),
+    Some("max"),
 );
 
 pub(super) const OC_DEEPSEEK_V41_FLASH: ModelPreset = opencode_preset(
@@ -106,7 +106,7 @@ pub(super) const OC_DEEPSEEK_V41_FLASH: ModelPreset = opencode_preset(
     "deepseek-v4.1-flash",
     1_000_000,
     384_000,
-    Some("high"),
+    Some("max"),
 );
 
 /// Kimi K3.1 Pro（网关原始规格 1M context / **1M output**）：网关理论
@@ -126,7 +126,7 @@ pub(super) const OC_KIMI_K31_PRO: ModelPreset = opencode_preset(
     // 网关原值 1,048,576（非 1M 整）。
     1_048_576,
     262_144,
-    Some("high"),
+    Some("max"),
 );
 
 pub(super) const OC_KIMI_K3: ModelPreset = opencode_preset(
@@ -153,7 +153,7 @@ pub(super) const OC_GLM_53: ModelPreset = opencode_preset(
     "glm-5.3",
     1_000_000,
     128 * 1024,
-    Some("high"),
+    Some("max"),
 );
 
 pub(super) const OC_GLM_53_FLASH: ModelPreset = opencode_preset(
@@ -165,7 +165,7 @@ pub(super) const OC_GLM_53_FLASH: ModelPreset = opencode_preset(
     "glm-5.3-flash",
     1_000_000,
     128 * 1024,
-    Some("high"),
+    Some("max"),
 );
 
 pub(super) const OC_QWEN4_MAX: ModelPreset = opencode_preset(
@@ -185,8 +185,8 @@ pub(super) const OC_QWEN4_MAX: ModelPreset = opencode_preset(
 /// Qwen3.8 Flash（`qwen3.8-flash`，2026-12-09 负责人令接入）：网关
 /// 快照 1,000,000 / 131,072；视觉输入（含 bmp/tiff/heic 等扩展格式，
 /// 按 png+jpeg 保守档）；effort 数组 low,medium,xhigh（无 high/max）
-/// → pin 中位 medium；reasoning 另带 toggle+budget 元数据，未定义
-/// 参数不发给严格网关。自身即 flash 轻档 → utility 伴生 None。
+/// → CLAT 阶梯仅 Low，默认 pin low；reasoning 另带 toggle+budget
+/// 元数据，未定义参数不发给严格网关。自身即 flash 轻档 → utility 伴生 None。
 pub(super) const OC_QWEN38_FLASH: ModelPreset = opencode_preset(
     "opencode-qwen3.8-flash",
     None,
@@ -196,12 +196,12 @@ pub(super) const OC_QWEN38_FLASH: ModelPreset = opencode_preset(
     "qwen3.8-flash",
     1_000_000,
     131_072,
-    Some("medium"),
+    Some("low"),
 );
 
 /// MiniMax M4（`minimax-m4`，2026-12-09 负责人令替换 M3）：网关快照
 /// 1,000,000 / 262,144；视觉输入；effort 数组 low..max、网关默认
-/// max → pin 中位 high（Kimi 直连"默认 max pin 中档"先例）。闭源权重
+/// max → 默认最高档 max。闭源权重
 ///（open_weights=false，快照 2026-12-09）。
 pub(super) const OC_MINIMAX_M4: ModelPreset = opencode_preset(
     "opencode-minimax-m4",
@@ -213,13 +213,13 @@ pub(super) const OC_MINIMAX_M4: ModelPreset = opencode_preset(
     "minimax-m4",
     1_000_000,
     262_144,
-    Some("high"),
+    Some("max"),
 );
 
 /// MiniMax M3.1 Flash（`minimax-m3.1-flash`，2026-12-09 负责人令接入）：
 /// 网关快照 1,000,000 / 524,288（与 MiniMax M Plan 同表口径）；视觉
-/// 输入含视频（视频维持 CLAT 范围外）；effort 数组 low..max → pin
-/// 中位 high。自身即 flash 轻档 → utility 伴生 None。
+/// 输入含视频（视频维持 CLAT 范围外）；effort 数组 low..max →
+/// 默认最高档 max。自身即 flash 轻档 → utility 伴生 None。
 pub(super) const OC_MINIMAX_M31_FLASH: ModelPreset = opencode_preset(
     "opencode-minimax-m3.1-flash",
     None,
@@ -229,7 +229,7 @@ pub(super) const OC_MINIMAX_M31_FLASH: ModelPreset = opencode_preset(
     "minimax-m3.1-flash",
     1_000_000,
     524_288,
-    Some("high"),
+    Some("max"),
 );
 
 /// Step 5（`step-5`，2026-12-09 负责人令接入）：阶跃星辰旗舰（编码与
@@ -266,7 +266,7 @@ pub(super) const OC_CLAUDE_HAIKU_5_5: ModelPreset = opencode_preset(
     "claude-haiku-5-5",
     1_000_000,
     128_000,
-    Some("medium"),
+    Some("max"),
 );
 
 /// GPT-6 Luna（`gpt-6-luna`）：1,050,000 context（网关另列 input
@@ -283,14 +283,14 @@ pub(super) const OC_GPT_6_LUNA: ModelPreset = opencode_preset(
     "gpt-6-luna",
     1_050_000,
     128_000,
-    Some("medium"),
+    Some("max"),
 );
 
 /// Gemini 4 Argon（`gemini-4-argon`）：1,048,576 context / 65,536 输出；
 /// 视觉输入含视频/音频/PDF——视频音频维持 MM 范围外（Qwen 先例），
 /// 图片走 OFFICIAL_VISION_CAPS；隐式缓存（CLAT 不发显式标记）。
 /// **effort 止于 high（无 max/xhigh）**：CLAT Max 档在该模型上被网关
-/// 拒绝（预设 pin medium，Shift+Tab 循环到 Max 会 400，如实透传）。
+/// 拒绝（预设默认最高档 high，Shift+Tab 循环到 Max 会 400，如实透传）。
 pub(super) const OC_GEMINI_4_ARGON: ModelPreset = opencode_preset(
     "opencode-gemini-4-argon",
     Some("opencode-deepseek-v4.1-flash"),
@@ -300,7 +300,7 @@ pub(super) const OC_GEMINI_4_ARGON: ModelPreset = opencode_preset(
     "gemini-4-argon",
     1_048_576,
     65_536,
-    Some("medium"),
+    Some("high"),
 );
 
 /// Grok 4.7（`grok-4.7`）：500,000 context / **原始 500,000 输出**——
@@ -309,7 +309,7 @@ pub(super) const OC_GEMINI_4_ARGON: ModelPreset = opencode_preset(
 /// window"，run 准备期即失败、提问气泡都发不出），output 钉 262,144
 /// 实用档（原始值本注释存档）；视觉 jpeg/png/pdf（pdf 在白名单外）；
 /// **effort 止于 xhigh（无 max）**——CLAT Max 档会被网关拒绝，预设
-/// pin medium。
+/// 默认最高档 high。
 pub(super) const OC_GROK_4_7: ModelPreset = opencode_preset(
     "opencode-grok-4.7",
     Some("opencode-deepseek-v4.1-flash"),
@@ -319,5 +319,5 @@ pub(super) const OC_GROK_4_7: ModelPreset = opencode_preset(
     "grok-4.7",
     500_000,
     262_144,
-    Some("medium"),
+    Some("high"),
 );

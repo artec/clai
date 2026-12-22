@@ -453,7 +453,7 @@ function renderThinkingSlider(current) {
   }
   slider.dataset.adjustable=String(levels.length>1);
   slider.max=String(Math.max(0,levels.length-1));
-  slider.value=String(Math.max(0,levels.indexOf(current.thinking_level)));
+  slider.value=String(levels.indexOf(current.thinking_level)>=0?levels.indexOf(current.thinking_level):Math.max(0,levels.length-1));
   slider.disabled=levels.length<2||state.modelSelectionPending||state.switching||state.compactionActive;
   function paint(preview) {
     const level=levels[Number(slider.value)];

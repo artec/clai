@@ -427,7 +427,7 @@ fn cycling_preset_applies_official_deepseek_parameters() {
     assert_eq!(config.request_path, "/chat/completions");
     assert_eq!(config.output_limit, Some(384 * 1024));
     assert_eq!(config.temperature, None);
-    assert_eq!(config.extra_body["reasoning_effort"], "high");
+    assert_eq!(config.extra_body["reasoning_effort"], "max");
     assert_eq!(config.extra_body["thinking"]["type"], "enabled");
 
     // Next step lands on Pro, then GLM 5.4 / 5.3 / Flash, then
@@ -463,7 +463,7 @@ fn cycling_preset_applies_official_deepseek_parameters() {
     let (config, _) = editor.build().unwrap();
     assert_eq!(config.model, "k3.1-pro-highspeed");
     assert_eq!(config.endpoint, "https://api.kimi.com/coding/v1");
-    assert_eq!(config.extra_body["reasoning_effort"], "high");
+    assert_eq!(config.extra_body["reasoning_effort"], "max");
     editor.handle_key(key(KeyCode::Right));
     assert_eq!(editor.preset.map(|preset| preset.id), Some("k3"));
     editor.handle_key(key(KeyCode::Right));
@@ -472,7 +472,7 @@ fn cycling_preset_applies_official_deepseek_parameters() {
         Some("kimi-for-coding")
     );
     // Kimi 之后是 MiniMax M Plan（2026-12-03 排位令：紧随 Kimi；双
-    // 入口缺省国内腿、effort pin high、无 thinking 对象；2026-12-16
+    // 入口缺省国内腿、effort 默认最高档 max、无 thinking 对象；2026-12-16
     // 负责人令加三方 DeepSeek-Flash——预设 id 撞直连 → minimax- 前缀）。
     for expected in ["minimax-m4", "minimax-m3.1-flash", "minimax-deepseek-flash"] {
         editor.handle_key(key(KeyCode::Right));
@@ -480,7 +480,7 @@ fn cycling_preset_applies_official_deepseek_parameters() {
     }
     let (config, _) = editor.build().unwrap();
     assert_eq!(config.endpoint, "https://api.minimax.cn/v1");
-    assert_eq!(config.extra_body["reasoning_effort"], "high");
+    assert_eq!(config.extra_body["reasoning_effort"], "max");
     assert!(config.extra_body.get("thinking").is_none());
     assert_eq!(config.model, "DeepSeek-Flash");
     editor.handle_key(key(KeyCode::Right));
@@ -494,7 +494,7 @@ fn cycling_preset_applies_official_deepseek_parameters() {
     assert_eq!(editor.preset.map(|preset| preset.id), Some("qwen3.8-flash"));
     editor.handle_key(key(KeyCode::Right));
     // Token Plan 托管 DeepSeek 快照（同 vendor 同 key 槽）——端点同
-    // Token Plan、effort pin high（DeepSeek 拼写档位，见 thinking.rs
+    // Token Plan、effort 默认最高档 max（DeepSeek 拼写档位，见 thinking.rs
     // 按模型分支）、开图（官方 Text+Image）。
     assert_eq!(
         editor.preset.map(|preset| preset.id),
@@ -505,7 +505,7 @@ fn cycling_preset_applies_official_deepseek_parameters() {
         config.endpoint,
         "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"
     );
-    assert_eq!(config.extra_body["reasoning_effort"], "high");
+    assert_eq!(config.extra_body["reasoning_effort"], "max");
     assert!(config.capabilities.accepts_image_input());
     editor.handle_key(key(KeyCode::Right));
     // 托管 V4 Pro 快照 0813：显示名不带日期（负责人令），纯文本。
@@ -515,7 +515,7 @@ fn cycling_preset_applies_official_deepseek_parameters() {
     );
     let (config, _) = editor.build().unwrap();
     assert_eq!(config.model, "deepseek-v4-pro-0813");
-    assert_eq!(config.extra_body["reasoning_effort"], "high");
+    assert_eq!(config.extra_body["reasoning_effort"], "max");
     editor.handle_key(key(KeyCode::Right));
     // 托管 GLM-5.3：qwen- 前缀防撞名（直连 glm-5.3 各归各家）。
     assert_eq!(editor.preset.map(|preset| preset.id), Some("qwen-glm-5.3"));
@@ -574,13 +574,13 @@ fn cycling_preset_applies_official_deepseek_parameters() {
     }
     let (config, _) = editor.build().unwrap();
     // 循环经过 va-minimax-m4（VA 块末条，2026-12-09 上架）：端点钉
-    // coding 腿、effort pin high、流式 usage 开关（k28 的零思考钉值
+    // coding 腿、effort 默认最高档 max、流式 usage 开关（k28 的零思考钉值
     // 在 presets 测试）。
     assert_eq!(
         config.endpoint,
         "https://ark.cn-beijing.volces.com/api/coding/v3"
     );
-    assert_eq!(config.extra_body["reasoning_effort"], "high");
+    assert_eq!(config.extra_body["reasoning_effort"], "max");
     assert_eq!(config.extra_body["stream_options"]["include_usage"], true);
     // OC-Go（2026-11-18）殿后（2026-12-07 负责人排位令保持末位）：
     // VA 之后接连排布 OpenCode Go 网关预设（presets/opencode.rs 钉值；
@@ -1071,14 +1071,13 @@ fn profile_template_requires_a_name() {
     assert!(!editor.error_text().is_empty());
 }
 
-/// U2（INV-M6，负责人拍板 2026-08-22）：档案模板缺省思考档位
-/// **High**——与四个内置预设全部 pin `reasoning_effort: high` 的
-/// 口径对齐（此前档案强制 None，两套口径不一致）。删除模板缺省
-/// 或 build() 的档位携带 → 红。
+/// U2（INV-M6，负责人拍板 2026-08-22；后续改为默认最高档）：档案模板
+/// 缺省思考档位 **Max**——与内置预设默认最高档口径对齐。删除模板
+/// 缺省或 build() 的档位携带 → 红。
 #[test]
-fn profile_template_defaults_thinking_to_high() {
+fn profile_template_defaults_thinking_to_max() {
     let mut editor = ModelEditor::new_profile_template(Vec::new());
-    assert_eq!(editor.thinking_level, Some(ThinkingLevel::High));
+    assert_eq!(editor.thinking_level, Some(ThinkingLevel::Max));
     commit_popup_on(&mut editor, RowKind::Name, "work");
     commit_popup_on(&mut editor, RowKind::Model, "my-model");
     commit_popup_on(&mut editor, RowKind::Endpoint, "https://api.example.com/v1");
@@ -1089,8 +1088,8 @@ fn profile_template_defaults_thinking_to_high() {
     };
     assert_eq!(
         saved.config.thinking_level,
-        Some(ThinkingLevel::High),
-        "the profile row carries the default thinking level"
+        Some(ThinkingLevel::Max),
+        "the profile row carries the default highest thinking level"
     );
 }
 
@@ -1140,8 +1139,6 @@ fn profile_thinking_enum_roundtrip_off_and_max() {
 #[test]
 fn profile_extra_body_edit_clears_thinking_but_endpoint_edit_keeps_it() {
     let mut editor = ModelEditor::new_profile_template(Vec::new());
-    select(&mut editor, RowKind::Thinking);
-    editor.handle_key(key(KeyCode::Right)); // High → Max
     assert_eq!(editor.thinking_level, Some(ThinkingLevel::Max));
 
     commit_popup_on(&mut editor, RowKind::Endpoint, "https://api.example.com/v1");

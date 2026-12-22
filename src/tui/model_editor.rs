@@ -276,9 +276,8 @@ impl ModelEditor {
         editor.context_window = String::new();
         editor.output_limit = String::new();
         editor.spend_budget = String::new();
-        // INV-M6：思考档位缺省 High——与四个内置预设全部 pin
-        // `reasoning_effort: high` 的口径对齐。
-        editor.thinking_level = Some(ThinkingLevel::High);
+        // INV-M6：思考档位缺省最高档 Max——与内置预设默认最高档口径对齐。
+        editor.thinking_level = Some(ThinkingLevel::Max);
         editor
     }
 

@@ -151,7 +151,7 @@ Both presets use `https://api.deepseek.com` and explicitly send:
 ```json
 {
   "thinking": { "type": "enabled" },
-  "reasoning_effort": "high",
+  "reasoning_effort": "max",
   "stream_options": { "include_usage": true }
 }
 ```
@@ -181,7 +181,7 @@ Both entries send enabled preserved thinking:
 ```json
 {
   "thinking": { "type": "enabled", "clear_thinking": false },
-  "reasoning_effort": "high"
+  "reasoning_effort": "max"
 }
 ```
 
@@ -587,12 +587,13 @@ presets satisfy:
 Reasoning effort follows the gateway's **per-model** effort arrays (the
 original "unified ladder" research reading was overturned by the 2026-11-19
 `/v1/models` audit — the first batch's `medium` pin was invalid on six of
-the eight open models). Each preset pins a value from its own model's
-array — `high` for the DeepSeek/Kimi K3.1/GLM/Qwen4 Max routes, `max` for
-Kimi K3 (the only value its array offers), nothing for MiniMax M3 (toggle
-only, no effort levels — the same send-no-ineffective-parameter precedent
-as the Hy presets), and `medium` for the four closed models whose arrays
-include it and whose pins the owner verified live. The Shift+Tab ladder is
+the eight open models). Each preset pins the highest CLAT ladder level its
+own model's array supports — `max` where available (DeepSeek V4 Pro/V4.1
+Flash, Kimi K3.1 Pro, GLM, MiniMax, Claude Haiku 5.5, GPT-6 Luna), `high`
+for Qwen4 Max, Gemini 4 Argon, and Grok 4.7 (their ladders stop at High),
+`low` for Qwen3.8 Flash (its CLAT ladder offers only Low), and nothing for
+Step 5 (no effort array — the same send-no-ineffective-parameter precedent
+as the Hy presets); Kimi K3's single-level array also pins `max`. The Shift+Tab ladder is
 also per model: a level is offered exactly when its wire value is in the
 model's array (Kimi K3 offers only Max, DeepSeek V4 Pro starts at High,
 Grok 4.7 / Gemini 4 Argon / Qwen4 Max stop at High, MiniMax M3 has none),
@@ -670,10 +671,9 @@ family value 131,072.
 
 Reasoning effort is a top-level `reasoning_effort` following the
 platform's per-model effort tables (all values are accepted and normalized
-per an official mapping table): every preset pins `high` — the official
-default for the Doubao 2.1 and DeepSeek lines, and the middle tier for
-the max-default GLM/Kimi rows (the same pin-middle policy as the direct
-presets). No `thinking` object is sent: the plan serves thinking-on
+per an official mapping table): each preset pins the highest tier its
+ladder offers — `high` for the Doubao 2.1 pair (its ladder stops at High)
+and `max` for the GLM/DeepSeek/Kimi/MiniMax rows. No `thinking` object is sent: the plan serves thinking-on
 defaults per family and the Kimi rows officially "do not use the thinking
 parameter". `kimi-k2.8-preview` has no thinking at all (no row in the
 effort table; Kimi's own K2.8 Preview is the non-thinking tier), so it
@@ -880,8 +880,7 @@ return 400); the hosted DeepSeek-Flash shares the enum but defaults to
 the difference never changes the wire. The `reasoning_split` output-format
 switch is not sent. CLAT's Low/High/Max levels are all native enum values,
 so Shift+Tab maps them directly with no per-model branches. Presets pin
-`high` (the pin-middle policy for a max-default vendor; DeepSeek-Flash's
-default is already `high`). Streaming usage is requested with
+`max` (the highest tier available). Streaming usage is requested with
 `stream_options.include_usage` and `usage.prompt_tokens_details.cached_tokens`
 feeds the status-bar cache percentage. `temperature`/`top_p` are server-fixed
 and left unset.

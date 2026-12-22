@@ -297,7 +297,7 @@ fn short_question_uses_the_configured_preset_effort() {
     crate::presets::preset_by_id("glm-5.3-flash")
         .unwrap()
         .apply(&mut config);
-    assert_eq!(config.extra_body["reasoning_effort"], "high");
+    assert_eq!(config.extra_body["reasoning_effort"], "max");
     app.save_model_state(
         &config,
         &crate::ProviderCredentials::for_protocol(config.protocol),

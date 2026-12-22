@@ -529,10 +529,7 @@ fn overrides_merge_tri_state_with_vendor_mapping_inside() {
     let qwen = crate::presets::preset_by_id("qwen4-max").unwrap();
     let mut config = ModelConfig::default();
     qwen.apply(&mut config);
-    assert_eq!(
-        config.extra_body["reasoning_effort"], "medium",
-        "preset pin"
-    );
+    assert_eq!(config.extra_body["reasoning_effort"], "xhigh", "preset pin");
     config.overrides.thinking_level = Override::Set(ThinkingLevel::Max);
     config.apply_overrides();
     assert_eq!(config.extra_body["reasoning_effort"], "xhigh");
@@ -1079,13 +1076,13 @@ fn out_of_ladder_thinking_level_falls_back_to_the_preset_pin() {
     config.apply_overrides();
     assert_eq!(
         config.extra_body.get("reasoning_effort"),
-        Some(&serde_json::json!("medium")),
+        Some(&serde_json::json!("high")),
         "an out-of-ladder level must not override the preset pin"
     );
     assert_eq!(
         effective_thinking_level(&config),
         Some(ThinkingLevel::High),
-        "display falls back to the actually-sent preset pin (medium ≡ High)"
+        "display falls back to the actually-sent preset pin (high = High)"
     );
     // 循环从回落档继续，且只在 [Low, High] 内 wrap——Max 永不可达。
     assert_eq!(
@@ -1174,8 +1171,8 @@ fn effective_thinking_level_prefers_the_field_then_parses_extra_body() {
         endpoint: "https://api.deepseek.com".into(),
         ..ModelConfig::default()
     };
-    // 无字段、无 extra_body：服务端默认按 high。
-    assert_eq!(effective_thinking_level(&config), Some(ThinkingLevel::High));
+    // 无字段、无 extra_body：默认选择该模型阶梯的最高档。
+    assert_eq!(effective_thinking_level(&config), Some(ThinkingLevel::Max));
     // 字段优先于 extra_body。
     config.thinking_level = Some(ThinkingLevel::Max);
     config.extra_body = json!({"reasoning_effort": "low"});
