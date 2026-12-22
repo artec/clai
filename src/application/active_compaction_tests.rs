@@ -1010,7 +1010,16 @@ fn active_compaction_automatic_target_never_switches_or_writes_foreground() {
             .count()
             >= 2
     );
-    assert_eq!(script.main.load(Ordering::SeqCst), 8);
+    // 轮数 = 1M run 预算耗尽前完成的脚本轮数，逐轮随上下文估算累积。
+    // 平台基线（路径等内容进估算）会让越界轮次差一：2026-12-22 run
+    // 51008613384 Windows 7 / Linux-macOS 8（默认思维档改最高档 +
+    // 重放 reasoning 计入计量后余量收窄所致）。紧范围保住"未早死、
+    // 未失控"的判别力；越出 7..=8 即真漂移，应红。
+    let main_rounds = script.main.load(Ordering::SeqCst);
+    assert!(
+        (7..=8).contains(&main_rounds),
+        "main rounds {main_rounds} outside the calibrated 7..=8 window"
+    );
     crate::test_support::cleanup_tree(storage.parent().unwrap());
 }
 

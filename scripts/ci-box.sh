@@ -55,7 +55,10 @@ toolchain=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
 [ -n "$toolchain" ] || { echo "cannot read channel from rust-toolchain.toml" >&2; exit 1; }
 
 image=clat-ci-box:${toolchain}
-atlink_src="$PWD/../atlink"
+# ATLINK_SRC 可覆盖 atlink 检出（默认同级 ../atlink）。远程 CI 按
+# atlink.rev 钉靶 checkout；同级检出被在途工作占用（越钉/未提交）时，
+# 用钉靶 worktree 覆盖可让盒与远程同源，避免把半成品灌进判定。
+atlink_src="${ATLINK_SRC:-$PWD/../atlink}"
 if [ ! -f "$atlink_src/crates/atlink-client/Cargo.toml" ]; then
     echo "clat-core 依赖同级 atlink 检出：$atlink_src" >&2
     exit 1
