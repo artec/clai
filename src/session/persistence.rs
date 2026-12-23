@@ -2798,7 +2798,23 @@ mod tests {
         ));
         assert_eq!(std::fs::read(&path).unwrap(), before);
         drop(held);
-        assert!(reader.load(&key, true).is_ok());
+        // 2026-12-23 run 51348657436：drop(held) 后首次 repair-load 在
+        // 远程 runner 上偶发仍报写租约未释放（F2 同族）。此前 is_ok()
+        // 把错误文本吞掉，签名分类器看不到 "already has an active
+        // writer" 而未能定向重试。按 run_journal.rs 同款：只对该签名
+        // 有界重试，其余错误原样透传，预算耗尽仍红。
+        let mut repaired = reader.load(&key, true);
+        for _ in 0..100 {
+            if !matches!(&repaired, Err(SessionError::Conflict(message)) if message.contains("already has an active writer"))
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            repaired = reader.load(&key, true);
+        }
+        if let Err(error) = &repaired {
+            panic!("repair load after lease drop failed: {error}");
+        }
         crate::test_support::cleanup_tree(&root);
     }
 
