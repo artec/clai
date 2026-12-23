@@ -447,7 +447,16 @@ TokenHub exposes it through the Tencent Cloud OpenAPI
 key-glyph ring on this route: click it to open **Settings → Authorizations**
 and paste a cloud **SecretId /
 SecretKey** pair (create one in the Tencent Cloud console, ideally on a
-read-only sub-account). The remaining-credits percentage is computed from
+read-only sub-account). The reading **follows the plan radio** (2026-12-23,
+owner ruling): Common reads the `personal` product type, Hy reads
+`personal-hunyuan` — exactly the series the radio selected, never the other
+one. Only an `ACTIVE` package with positive quota is a live reading: a
+destroyed record still reports `TotalQuota` with `TotalUsed` zeroed (live
+capture 2026-12-23 — the Hy record kept rendering a permanent 100% after
+the owner switched to the Common plan), so a non-`ACTIVE` record on the
+selected series renders the honest no-active-subscription note (the same
+`reclaimed` presentation as Volcengine), while an unread series is a read
+failure, kept strictly distinct. The remaining-credits percentage is computed from
 the provider-reported total/used; the hover popover and the authorization
 card also show the cycle refresh time from the package's `ExpireTime`
 (2026-11-23: a Beijing wall-clock string without a zone — parsed as fixed

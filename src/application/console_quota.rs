@@ -612,49 +612,88 @@ fn tencent_window_hours(package: &tokenplan_quota::PersonalPackage) -> Option<u6
 }
 
 fn tencent_allowance(control: &ControlStorage) -> ProviderAllowance {
-    let Some(row) = control.read_console_credential("tencent").ok().flatten() else {
+    let Some(credential) = tencent_credential(control) else {
         return needs_auth("tencent");
     };
-    let bytes = match unseal(&row.blob) {
-        Ok(bytes) => bytes,
-        Err(_) => return needs_auth("tencent"),
-    };
-    let credential = match serde_json::from_slice::<TencentCredential>(&bytes) {
-        Ok(credential) => credential,
-        Err(_) => return needs_auth("tencent"),
-    };
     let transport = UreqTransport::new(FETCH_TIMEOUT);
-    let client = TokenHubClient::new(
-        &transport,
-        Tc3Credential {
-            secret_id: credential.secret_id,
-            secret_key: credential.secret_key,
-            token: None,
-        },
-    );
-    match client.personal_package("hy") {
-        Ok(package) if package.total_quota > 0.0 => {
-            // INV-QA5：percent 是官方报数的算术（(Total−Used)/Total）。
-            let remaining = (100.0 * (package.total_quota - package.total_used)
-                / package.total_quota)
-                .clamp(0.0, 100.0);
-            ProviderAllowance {
-                status: "available".into(),
-                updated_at: None,
-                auth: None,
-                items: vec![AllowanceItem {
-                    kind: "quota".into(),
-                    value: crate::providers::format_quota_percent(remaining),
-                    unit: Some("%".into()),
-                    // 周期刷新时间 = ExpireTime（北京时钟裸串；2026-11-23
-                    // live：套餐 13:12 开通、ExpireTime 恰为 +30 天——按
-                    // UTC 解读会是未来时刻，钉死 UTC+8）。
-                    reset_at: tencent_reset_at(&package),
-                    window_hours: tencent_window_hours(&package),
-                }],
-            }
-        }
-        Ok(_) => ProviderAllowance::state("failed"),
+    let client = TokenHubClient::new(&transport, credential);
+    // 2026-12-23：读数跟随套餐旋钮（与模型选择面同源），且**只读旋钮侧**
+    // （负责人令：选的哪边就显示哪边，不跨侧回落）——通用旋钮读
+    // common（ProductType personal），Hy 旋钮读 hy（personal-hunyuan）。
+    // 活体判定与无活体语义见下方两个纯函数，判别测试钉住。接线只有
+    // 这一行：任何跨侧回退都意味着在此处新增第二次查询——离线测试
+    // 无传输注入缝盯不到这条胶水，改这里须人工复核。
+    let series = tencent_series(control.hy_tier());
+    tencent_series_reading(client.personal_package(series))
+}
+
+/// 从 "tencent" 控制台凭据槽解出云 SecretId/SecretKey；缺/坏凭据 None。
+fn tencent_credential(control: &ControlStorage) -> Option<Tc3Credential> {
+    let row = control.read_console_credential("tencent").ok().flatten()?;
+    let bytes = unseal(&row.blob).ok()?;
+    let credential = serde_json::from_slice::<TencentCredential>(&bytes).ok()?;
+    Some(Tc3Credential {
+        secret_id: credential.secret_id,
+        secret_key: credential.secret_key,
+        token: None,
+    })
+}
+
+/// 套餐旋钮 → 查询序列：两套餐共用同一把 Key 与端点，读哪侧由用户
+/// 配置的套餐决定（2026-11-28 起选择面同源判据）。
+fn tencent_series(tier: crate::control_storage::settings::HyTier) -> &'static str {
+    use crate::control_storage::settings::HyTier;
+    match tier {
+        HyTier::Common => "common",
+        HyTier::Hy => "hy",
+    }
+}
+
+/// 套餐记录是否为活体读数：仅 `ACTIVE` 且配额为正。2026-12-23 活体
+/// 词汇：ACTIVE 在役 / DESTROYED 已销毁（记录仍报 TotalQuota 但
+/// TotalUsed 归零——把它当读数就是「恒 100%」bug 的根因）；其余
+/// 状态（到期、冻结等）对用户同样是「暂无有效订阅」，不枚举发明
+/// 状态串，一律不视为活体。
+fn tencent_package_is_live(package: &tokenplan_quota::PersonalPackage) -> bool {
+    package.status == "ACTIVE" && package.total_quota > 0.0
+}
+
+/// 活体套餐 → 读数（INV-QA5：percent 是官方报数的算术
+/// (Total−Used)/Total；窗口与刷新时刻取该套餐自身的时间戳）。
+fn tencent_package_allowance(package: &tokenplan_quota::PersonalPackage) -> ProviderAllowance {
+    let remaining = (100.0 * (package.total_quota - package.total_used) / package.total_quota)
+        .clamp(0.0, 100.0);
+    ProviderAllowance {
+        status: "available".into(),
+        updated_at: None,
+        auth: None,
+        items: vec![AllowanceItem {
+            kind: "quota".into(),
+            value: crate::providers::format_quota_percent(remaining),
+            unit: Some("%".into()),
+            // 周期刷新时间 = ExpireTime（北京时钟裸串；2026-11-23
+            // live：套餐 13:12 开通、ExpireTime 恰为 +30 天——按
+            // UTC 解读会是未来时刻，钉死 UTC+8）。
+            reset_at: tencent_reset_at(package),
+            window_hours: tencent_window_hours(package),
+        }],
+    }
+}
+
+/// 旋钮侧一次查询 → 读数（纯决策，离线判别测试钉住）：
+/// - 活体（ACTIVE 且配额为正）→ 该侧读数；
+/// - 读到记录但非活体（DESTROYED/到期等）→ `reclaimed`（该套餐暂无
+///   有效订阅——官方权威应答，销毁记录绝不渲染成剩余额度）；
+/// - 没读成（网络/HTTP/信封错误）→ `failed`（无法下结论，与
+///   「无有效订阅」严格区分）。
+///
+/// 不跨侧回落（2026-12-23 负责人令：选的哪边就显示哪边）。
+fn tencent_series_reading(
+    result: Result<tokenplan_quota::PersonalPackage, tokenplan_quota::QuotaError>,
+) -> ProviderAllowance {
+    match result {
+        Ok(package) if tencent_package_is_live(&package) => tencent_package_allowance(&package),
+        Ok(_) => ProviderAllowance::state("reclaimed"),
         Err(_) => ProviderAllowance::state("failed"),
     }
 }
@@ -1205,6 +1244,63 @@ mod tests {
         assert_eq!(live.status, "available");
         assert_eq!(live.items.len(), 1);
         assert_eq!(live.items[0].value, "75");
+    }
+
+    /// 2026-12-23 活体捕获形状（负责人换套餐场景）：Hy 侧记录 DESTROYED
+    /// 且 TotalUsed=0——旧读数把它渲染成恒 100% 的剩余额度。判别锚：
+    /// 活体判定退回「仅配额为正」（删掉 ACTIVE 条件）后此测试红。
+    #[test]
+    fn tencent_reading_never_renders_a_destroyed_package_as_quota() {
+        let destroyed = package("DESTROYED", 560.0, 0.0);
+        let reading = tencent_series_reading(Ok(destroyed));
+        assert_eq!(reading.status, "reclaimed");
+        assert!(reading.items.is_empty());
+    }
+
+    /// 决策语义（2026-12-23 负责人令：**选的哪边就显示哪边，不跨侧
+    /// 回落**）：旋钮侧活体 → 该侧读数；旋钮侧读到记录但非活体 →
+    /// 暂无有效订阅（reclaimed，绝不渲染销毁/到期记录的剩余额度）；
+    /// 旋钮侧没读成（网络/HTTP/信封错误）→ failed（无法下结论，与
+    /// 「无有效订阅」严格区分）。另一侧永远不被查询。活体判定 =
+    /// ACTIVE 且配额为正；任一跨侧回落复活后此测试红。
+    #[test]
+    fn tencent_series_reading_shows_exactly_the_radio_series_no_fallback() {
+        let live = package("ACTIVE", 1000.0, 250.0);
+        // 旋钮侧活体 → 该侧读数（75%），另一侧的值无关紧要。
+        assert_eq!(tencent_series_reading(Ok(live)).items[0].value, "75");
+        // 旋钮侧销毁 → 暂无有效订阅，即使另一侧是活体也绝不顶替。
+        let reading = tencent_series_reading(Ok(package("DESTROYED", 560.0, 0.0)));
+        assert_eq!(reading.status, "reclaimed");
+        assert!(reading.items.is_empty());
+        // 旋钮侧读失败 → 无法下结论，failed。
+        let err = tokenplan_quota::QuotaError::Transport("probe timeout".into());
+        assert_eq!(
+            tencent_series_reading(Err(err)).status,
+            "failed",
+            "an unread series is a read failure, never a no-subscription verdict"
+        );
+        // 活体判定两个条件缺一不可。
+        assert!(!tencent_package_is_live(&package("ACTIVE", 0.0, 0.0)));
+        assert!(!tencent_package_is_live(&package("PAUSED", 100.0, 1.0)));
+        assert!(tencent_package_is_live(&package("ACTIVE", 100.0, 1.0)));
+    }
+
+    /// 旋钮 → 查询序列（通用 common 缺省在前；2026-11-28 起与选择面
+    /// 同源）。映射对调后此测试红。
+    #[test]
+    fn tencent_series_follows_the_plan_radio() {
+        use crate::control_storage::settings::HyTier;
+        assert_eq!(tencent_series(HyTier::Common), "common");
+        assert_eq!(tencent_series(HyTier::Hy), "hy");
+    }
+
+    fn package(status: &str, quota: f64, used: f64) -> tokenplan_quota::PersonalPackage {
+        tokenplan_quota::PersonalPackage {
+            status: status.into(),
+            total_quota: quota,
+            total_used: used,
+            ..Default::default()
+        }
     }
 
     #[test]

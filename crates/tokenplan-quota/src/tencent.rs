@@ -436,6 +436,43 @@ mod tests {
         assert!(matches!(error, QuotaError::Shape(_)));
     }
 
+    /// 两套餐序列 → ProductType 请求体逐字钉死（hy→personal-hunyuan、
+    /// common→personal，THCLI gF 映射）。映射改串后此测试红——CLAT 的
+    /// 套餐读数跟随旋钮查询这两条序列（2026-12-23）。
+    #[test]
+    fn personal_package_series_product_types_are_pinned() {
+        for (series, product) in [("hy", "personal-hunyuan"), ("common", "personal")] {
+            let transport = Scripted {
+                response: HttpResponse {
+                    status: 200,
+                    body:
+                        r#"{"Response":{"PackageStatus":"ACTIVE","TotalQuota":100,"TotalUsed":1}}"#
+                            .into(),
+                },
+                sent: Mutex::new(None),
+            };
+            let client = TokenHubClient {
+                transport: &transport,
+                credential: Tc3Credential {
+                    secret_id: "id".into(),
+                    secret_key: "key".into(),
+                    token: None,
+                },
+                region: DEFAULT_REGION.into(),
+                now: Some(1_764_000_000),
+            };
+            client.personal_package(series).unwrap();
+            let sent = transport
+                .sent
+                .lock()
+                .unwrap()
+                .take()
+                .expect("request captured");
+            let body = format!("{{\"ProductType\":\"{product}\"}}");
+            assert_eq!(sent.body.as_deref(), Some(body.as_str()), "{series}");
+        }
+    }
+
     #[test]
     fn beijing_wall_clock_parses_to_epoch_millis() {
         // Live package window captured 2026-11-23.
