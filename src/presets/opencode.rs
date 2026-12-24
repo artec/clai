@@ -3,8 +3,9 @@
 //! 接入纪律（任务书 docs/todo/opencode-go-integration.md）：
 //! - **必须走合规地址** `https://opencode.ai/inference/go`（OpenAI 兼容；
 //!   Anthropic 路由由 Console 翻译，本项目不接）；
-//! - 模型池 = 开源系模型（DeepSeek V4 系 / Kimi K3 系 / GLM-5.3 系 /
-//!   Qwen4 Max + Qwen3.8 Flash / MiniMax M4 + M3.1 Flash）+ **Step 5**
+//! - 模型池 = 开源系模型（DeepSeek V4 系 / Kimi K3.1 Pro + K3.2
+//!   Flash 系 / GLM-5.3 系 / Qwen4 Max + Qwen3.8 Flash / MiniMax M4 +
+//!   M3.1 Flash）+ **Step 5**
 //!   （2026-12-09 负责人令接入，排位在开源系之下、海外闭源之上）+
 //!   **2026-11-19 负责人令追加四海外闭源模型**（Claude Haiku 5.5 /
 //!   GPT-6 Luna / Gemini 4 Argon / Grok 4.7）；同日升级令：Qwen4 Max
@@ -14,20 +15,21 @@
 //!   要求**自有 UA** + 每会话稳定 `x-opencode-session` 头（缺失 400，
 //!   头注入见 openai_compatible.rs；会话 id 接线见 run 侧 OC-1）。
 //!
-//! 钉值来源（2026-11-18 调研核实；2026-11-19 复测 + 全量审计 OC-14）：
+//! 钉值来源（2026-11-18 调研核实；2026-11-19 复测 + 全量审计 OC-14；
+//! 2026-12-24 快照复测——kimi 换代见 OC_KIMI_K32_FLASH）：
 //! 模型参数（context/output/视觉位/逐模型 effort 档位）全部来自网关
 //! 公开 `GET /v1/models` 实测快照——**以各自端点为准，不与 Token Plan /
-//! Coding Plan 等直连端点的官方文档口径交叉引用**（例如 kimi-k3 在本
+//! Coding Plan 等直连端点的官方文档口径交叉引用**（例如 kimi 系在本
 //! 网关是 1M 输出，在 Kimi Coding 端点是 128K；deepseek 网关输出是
 //! 十进制 384,000 ≠ 直连的 393,216；kimi 网关上下文 1,048,576 非 1M 整）。
 //! effort 档位是**逐模型**数组（2026-11-19 全量审计推翻"网关统一档位"
 //! 的调研结论——初版按统一档位 pin 的 medium 在六个开源模型上无效）；
-//! 默认选择各模型数组可用的最高档（kimi-k3 仅 max 一档；Step 5 无
-//! effort 数组 → 不发；Gemini/Grok/Qwen4 Max 止于 high；Qwen3.8 Flash
-//! 仅 low）。CLAT 厂商级三档阶梯
+//! 默认选择各模型数组可用的最高档（Step 5 无 effort 数组 → 不发；
+//! Gemini/Grok/Qwen4 Max 止于 high；Qwen3.8 Flash 仅 low）。CLAT
+//! 厂商级三档阶梯
 //! （Low/High/Max→low/high/max）在无对应档位的模型上会被网关拒绝：
-//! gemini-4-argon / 网关 qwen4-max 无 max、grok-4.7 止于 xhigh、
-//! 网关 kimi-k3 仅 max（Low/High 均无效）——错误如实透传，见 docs。
+//! gemini-4-argon / 网关 qwen4-max 无 max、grok-4.7 止于 xhigh——
+//! 错误如实透传，见 docs。
 //!
 //! 预设 id 带 `opencode-` 前缀：网关模型 id 与直连预设撞名
 //! （`glm-5.3` / `glm-5.3-flash` / `qwen4-max` / `deepseek-v4-pro`），
@@ -129,18 +131,22 @@ pub(super) const OC_KIMI_K31_PRO: ModelPreset = opencode_preset(
     Some("max"),
 );
 
-pub(super) const OC_KIMI_K3: ModelPreset = opencode_preset(
-    "opencode-kimi-k3",
+/// Kimi K3.2 Flash（2026-12-24 负责人令：Kimi 首个 Flash 模型在网关
+/// 上线，替换 opencode-kimi-k3）。2026-12-24 `/v1/models` 实测快照：
+/// 上下文 1,048,576、输出原值 1,048,576（窗=输出）——同 K3.1 Pro 的
+/// OC-13 容量预算问题，output 钉 262,144 实用档；effort 数组
+/// low,high,max（网关声明默认 high）——按 OC 纪律 pin 数组最高档
+/// max；文本+图片+视频输入 → OFFICIAL_VISION_CAPS；Go 月度用量档
+/// 与被替换的 kimi-k3 相同（go 15 / go-plus 60 / go-teams 20）。
+pub(super) const OC_KIMI_K32_FLASH: ModelPreset = opencode_preset(
+    "opencode-kimi-k3.2-flash",
     Some("opencode-deepseek-v4.1-flash"),
     OFFICIAL_VISION_CAPS,
-    "Kimi K3 (OpenCode Go)",
-    "Kimi K3 via the OpenCode Go gateway (reads images)",
-    "kimi-k3",
+    "Kimi K3.2 Flash (OpenCode Go)",
+    "Kimi K3.2 Flash via the OpenCode Go gateway (reads images)",
+    "kimi-k3.2-flash",
     1_048_576,
-    // 同 K3.1 Pro：原始 1,048,576 输出（窗=输出）过不了容量预算，钉
-    // 262,144 实用档。
     262_144,
-    // 该模型 effort 数组仅 max 一档。
     Some("max"),
 );
 

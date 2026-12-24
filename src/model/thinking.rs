@@ -203,8 +203,10 @@ pub fn thinking_levels(vendor: ModelVendor) -> &'static [ThinkingLevel] {
         // GLM 5.3 官方支持 low/high/max 三档（无 medium），且不可关闭
         // 思考（disabled 请求失败，见 presets.rs 证据链）。
         ModelVendor::Glm => &[ThinkingLevel::Low, ThinkingLevel::High, ThinkingLevel::Max],
-        // Kimi K3 官方支持 low/high/max（默认 max；见
-        // platform.kimi.com/docs/overview，2026-08 核验）。
+        // Kimi 官方支持 low/high/max（2026-08 核验；k3.1-pro 与
+        // k3.2-flash 官方默认均 high，发布注「日常任务推荐使用 high
+        // 档思考程度」——预设按全产品政策 pin 最高档 max，用户可
+        // Shift+Tab 降档）。
         ModelVendor::Kimi => &[ThinkingLevel::Low, ThinkingLevel::High, ThinkingLevel::Max],
         // Qwen3.8-Max 官方档位 low/medium/xhigh（默认 xhigh），CLAT 三档
         // 经 wire_effort 映射后各有效果（见 wire_effort 注释）。
@@ -237,9 +239,10 @@ pub fn thinking_levels(vendor: ModelVendor) -> &'static [ThinkingLevel] {
 }
 
 /// OC-17：**逐模型**思考档位。OpenCode 网关的 effort 数组按模型各异
-/// （deepseek-v4-pro 无 low、kimi-k3 仅 max、qwen4-max/gemini/grok 无
-/// max、minimax 仅 toggle），厂商级阶梯会让 Shift+Tab 选到网关必拒的
-/// 档位——真机红值与钉值同源于 2026-11-19 `/v1/models` 快照。判据：
+/// （deepseek-v4-pro 无 low、qwen4-max/gemini/grok 无 max、minimax
+/// 仅 toggle），厂商级阶梯会让 Shift+Tab 选到网关必拒的档位——真机
+/// 红值与钉值同源于 2026-11-19 `/v1/models` 快照（2026-12-24 复测：
+/// kimi 换代为 kimi-k3.2-flash，数组 low,high,max）。判据：
 /// CLAT 档位 L 可用 ⇔ `wire_effort(L)` ∈ 该模型网关数组。未知网关
 /// 模型 fail-closed 返回空阶梯（同 Other/Tencent：不提供无证据的
 /// 档位；预设 pin 的 effort 照常发送）。
@@ -248,6 +251,7 @@ pub fn model_thinking_levels(vendor: ModelVendor, model: &str) -> &'static [Thin
         ModelVendor::OpenCode => match model {
             "deepseek-v4.1-flash"
             | "kimi-k3.1-pro"
+            | "kimi-k3.2-flash"
             | "glm-5.3"
             | "glm-5.3-flash"
             | "claude-haiku-5-5"
@@ -257,8 +261,6 @@ pub fn model_thinking_levels(vendor: ModelVendor, model: &str) -> &'static [Thin
             | "minimax-m3.1-flash" => &[ThinkingLevel::Low, ThinkingLevel::High, ThinkingLevel::Max],
             // 数组 high,max：无 low。
             "deepseek-v4-pro" => &[ThinkingLevel::High, ThinkingLevel::Max],
-            // 数组仅 max。
-            "kimi-k3" => &[ThinkingLevel::Max],
             // 数组止于 xhigh（qwen4-max）/ high（gemini-4-argon、grok-4.7）：无 max。
             "qwen4-max" | "gemini-4-argon" | "grok-4.7" => {
                 &[ThinkingLevel::Low, ThinkingLevel::High]
@@ -276,11 +278,11 @@ pub fn model_thinking_levels(vendor: ModelVendor, model: &str) -> &'static [Thin
         // `reasoning_effort` 归并表钉阶梯——doubao-seed 2.1 系官方行
         // "传入 xhigh/max：将映射为 high"（Max 档无差别效果，不留
         // 无效档，Tencent 谎话档同款纪律）；glm-5.3-flash / deepseek
-        // 系 / kimi-k3.1-pro 的 low/high/max 原生直通；glm-5.3 未列
-        // 表行，按原厂 GLM 口径（low/high/max，同百炼 qwen-glm-5.3
-        // 先例）；kimi-k2.8-preview 无思考（官方表无行，Kimi 官方
-        // K2.8 Preview 是无思考版）。未知模型 fail-closed 空阶梯
-        //（2026-12-03 裁掉的 economy/v4-flash 同样回落空阶梯）。
+        // 系 / kimi-k3.1-pro / kimi-k3.2-flash 的 low/high/max 原生
+        // 直通；glm-5.3 未列表行，按原厂 GLM 口径（low/high/max，同
+        // 百炼 qwen-glm-5.3 先例）。未知模型 fail-closed 空阶梯
+        //（2026-12-03 裁掉的 economy/v4-flash 与 2026-12-24 停服换代
+        // 替换掉的 kimi-k2.8-preview 同样回落空阶梯）。
         ModelVendor::Volcengine => match model {
             "doubao-seed-2.1-pro" | "doubao-seed-2.1-lite" => {
                 &[ThinkingLevel::Low, ThinkingLevel::High]
@@ -290,6 +292,7 @@ pub fn model_thinking_levels(vendor: ModelVendor, model: &str) -> &'static [Thin
             | "deepseek-v4.1-flash"
             | "deepseek-v4-pro"
             | "kimi-k3.1-pro"
+            | "kimi-k3.2-flash"
             // 2026-12-09：minimax-m4 上架（仅 Agent Plan 表）——思考
             // 参数表无行，按原厂 MiniMax 口径 low/high/max 原生直通。
             | "minimax-m4" => &[ThinkingLevel::Low, ThinkingLevel::High, ThinkingLevel::Max],

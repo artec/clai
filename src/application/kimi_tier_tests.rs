@@ -134,11 +134,12 @@ fn kimi_membership_survives_switch_and_host_restart() {
     crate::test_support::cleanup_tree(storage_root.parent().unwrap());
 }
 
-/// 档位可见性与降档守卫（2026-11-28）：k3.1-pro-highspeed 仅 Pro 档
-/// 及以上——Plus 视图不含、select 拒选；Pro 放行；highspeed 活动时
-/// 拒降 Plus（先换模型）。k3 全档可用，窗口随档位 stamp（同
-/// k3.1-pro 的 256K 语义）。删视图过滤 / select 拒选 / 降档守卫任一
-/// 对应断言红。
+/// 档位可见性与降档守卫（2026-11-28；2026-12-24 换代）：k3.1-pro-
+/// highspeed 仅 Pro 档及以上——Plus 视图不含、select 拒选；Pro 放行；
+/// highspeed 活动时拒降 Plus（先换模型）。k3.2-flash 全档可用且
+/// **全档 1M**（官方门槛列无「1M：Pro+」限定——apply_kimi_tier 恒
+/// 1M 例外；判别锚：删掉该例外后 Plus 腿红）。删视图过滤 / select
+/// 拒选 / 降档守卫任一对应断言红。
 #[test]
 fn kimi_pro_gate_hides_highspeed_on_plus_and_guards_downgrade() {
     let (storage_root, project_root) = roots("kimi-pro-gate-visibility");
@@ -155,20 +156,20 @@ fn kimi_pro_gate_hides_highspeed_on_plus_and_guards_downgrade() {
             .any(|preset| preset.id == "k3.1-pro-highspeed"),
         "Plus view must hide the Pro-gated preset"
     );
-    assert!(view.presets.iter().any(|preset| preset.id == "k3"));
+    assert!(view.presets.iter().any(|preset| preset.id == "k3.2-flash"));
     assert!(
         application
             .select_model_preset("k3.1-pro-highspeed", Some("kimi-test-key".into()), None)
             .is_err()
     );
 
-    // k3 全档可用：Plus 档窗口 262,144（档位 stamp，同 k3.1-pro）。
+    // k3.2-flash 全档可用：全档 1M（无「1M：Pro+」限定，恒 1M 例外）。
     application
-        .select_model_preset("k3", Some("kimi-test-key".into()), None)
+        .select_model_preset("k3.2-flash", Some("kimi-test-key".into()), None)
         .unwrap();
     assert_eq!(
         application.model_state().unwrap().0.max_context_tokens,
-        Some(262_144)
+        Some(1_048_576)
     );
 
     // Pro：视图放行 highspeed，可选择，窗口 1,048,576。
@@ -189,11 +190,14 @@ fn kimi_pro_gate_hides_highspeed_on_plus_and_guards_downgrade() {
 
     // 降档守卫：highspeed 活动时拒降 Plus；换到全档模型后放行。
     assert!(application.set_kimi_tier("plus").is_err());
-    application.select_model_preset("k3", None, None).unwrap();
+    application
+        .select_model_preset("k3.2-flash", None, None)
+        .unwrap();
     application.set_kimi_tier("plus").unwrap();
     assert_eq!(
         application.model_state().unwrap().0.max_context_tokens,
-        Some(262_144)
+        Some(1_048_576),
+        "k3.2-flash keeps the full 1M window on Plus"
     );
     application.close().unwrap();
     crate::test_support::cleanup_tree(storage_root.parent().unwrap());

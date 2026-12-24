@@ -53,10 +53,11 @@
 //!   默认 `high`，glm-5.3-flash/deepseek 系默认 `high`/`max`，
 //!   kimi-k3.1-pro 默认 `max` 且官方明示"不使用 thinking 参数"）；
 //!   thinking 对象不发（服务端默认思考开启；未定义参数不发给网关），
-//!   Shift+Tab 逐模型阶梯见 `model/thinking.rs`；glm-5.3 与
-//!   kimi-k2.8-preview 不在官方思考参数表——前者按原厂 GLM 口径
-//!   默认最高档 `max`（百炼 qwen-glm-5.3 先例），后者零思考参数（Kimi
-//!   官方 K2.8 Preview 是无思考版）；
+//!   Shift+Tab 逐模型阶梯见 `model/thinking.rs`；glm-5.3 不在官方
+//!   思考参数表，按原厂 GLM 口径默认最高档 `max`（百炼 qwen-glm-5.3
+//!   先例）；kimi-k3.1-pro / kimi-k3.2-flash（2026-12-24 换代，
+//!   替换停服通知中的 kimi-k2.8-preview）官方思考参数表在列，
+//!   low/high/max 原生直通；
 //! - **流式 usage**：官方 Chat API 文档 `stream_options.include_usage`
 //!   在 `[DONE]` 前回带完整 usage chunk（含
 //!   `usage.prompt_tokens_details.cached_tokens`，状态栏缓存百分比
@@ -262,19 +263,24 @@ pub(super) const VA_KIMI_K31_PRO: ModelPreset = va_coding_preset(
     Some("max"),
 );
 
-/// Kimi K2.8 Preview（2026-09-18 上架）：官方套餐表 1024K/128K；输入
-/// 模态"文本、图片、视频" → officially-declared；不在官方思考参数表
-/// （Kimi 官方 K2.8 Preview 是无思考版）→ 零思考参数、无档位。
-pub(super) const VA_KIMI_K28_PREVIEW: ModelPreset = va_coding_preset(
-    "va-kimi-k2.8-preview",
+/// Kimi K3.2 Flash（2026-12-24 负责人令换代）：官方停服通知——方舟
+/// Agent/Coding Plan 的 Kimi-K2.8-Preview 自 2026-12-23 起不再向新
+/// 用户开放、2027-01-06 起下线停服；VA 套餐表已上 `kimi-k3.2-flash`
+///（12-22 上线，1049K 窗、文本/图片/视频输入），按通知完成模型切换，
+/// 不等停服日。思考参数按官方深度思考文档行：始终开启思考 → 默认
+/// 最高档 `max`（kimi-k3.1-pro 同款钉法；low/high/max 原生直通）；
+/// 输出钉 Kimi 原厂默认 131,072（官方表"最大输出 1024K"是与窗口共用
+/// 的理论上限，OC-13 纪律不作钉值）。
+pub(super) const VA_KIMI_K32_FLASH: ModelPreset = va_coding_preset(
+    "va-kimi-k3.2-flash",
     Some("va-doubao-seed-2.1-lite"),
     OFFICIAL_VISION_CAPS,
-    "Kimi K2.8 Preview",
-    "Non-thinking Kimi coding tier via VA Token Plan (reads images)",
-    "kimi-k2.8-preview",
+    "Kimi K3.2 Flash",
+    "Moonshot flash tier via VA Token Plan (reads images)",
+    "kimi-k3.2-flash",
     1_048_576,
     131_072,
-    None,
+    Some("max"),
 );
 
 /// MiniMax M4（2026-12-09 负责人令接入）：**Agent Plan 表在列**（文本

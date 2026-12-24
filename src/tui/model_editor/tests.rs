@@ -465,7 +465,7 @@ fn cycling_preset_applies_official_deepseek_parameters() {
     assert_eq!(config.endpoint, "https://api.kimi.com/coding/v1");
     assert_eq!(config.extra_body["reasoning_effort"], "max");
     editor.handle_key(key(KeyCode::Right));
-    assert_eq!(editor.preset.map(|preset| preset.id), Some("k3"));
+    assert_eq!(editor.preset.map(|preset| preset.id), Some("k3.2-flash"));
     editor.handle_key(key(KeyCode::Right));
     assert_eq!(
         editor.preset.map(|preset| preset.id),
@@ -565,7 +565,7 @@ fn cycling_preset_applies_official_deepseek_parameters() {
         "va-deepseek-v4.1-flash",
         "va-deepseek-v4-pro",
         "va-kimi-k3.1-pro",
-        "va-kimi-k2.8-preview",
+        "va-kimi-k3.2-flash",
         // 2026-12-09 负责人令：MiniMax M4 上架（仅 Agent Plan 表）。
         "va-minimax-m4",
     ] {
@@ -591,7 +591,7 @@ fn cycling_preset_applies_official_deepseek_parameters() {
         "opencode-deepseek-v4-pro",
         "opencode-deepseek-v4.1-flash",
         "opencode-kimi-k3.1-pro",
-        "opencode-kimi-k3",
+        "opencode-kimi-k3.2-flash",
         "opencode-glm-5.3",
         "opencode-glm-5.3-flash",
         "opencode-qwen4-max",
@@ -801,7 +801,7 @@ fn preset_cycle_skips_plan_gated_presets_on_plus() {
     plus.handle_key(key(KeyCode::Right));
     assert_eq!(
         plus.preset.map(|preset| preset.id),
-        Some("k3"),
+        Some("k3.2-flash"),
         "highspeed is skipped on Plus"
     );
 
@@ -846,7 +846,7 @@ fn preset_cycle_skips_plan_gated_presets_on_plus() {
         "va-deepseek-v4.1-flash",
         "va-deepseek-v4-pro",
         "va-kimi-k3.1-pro",
-        "va-kimi-k2.8-preview",
+        "va-kimi-k3.2-flash",
         "va-minimax-m4",
         "opencode-deepseek-v4-pro",
     ] {

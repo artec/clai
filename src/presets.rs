@@ -27,13 +27,13 @@ use m_plan::{MINIMAX_DEEPSEEK_FLASH, MINIMAX_M3_1_FLASH, MINIMAX_M4};
 mod opencode;
 use opencode::{
     OC_CLAUDE_HAIKU_5_5, OC_DEEPSEEK_V4_PRO, OC_DEEPSEEK_V41_FLASH, OC_GEMINI_4_ARGON, OC_GLM_53,
-    OC_GLM_53_FLASH, OC_GPT_6_LUNA, OC_GROK_4_7, OC_KIMI_K3, OC_KIMI_K31_PRO, OC_MINIMAX_M4,
+    OC_GLM_53_FLASH, OC_GPT_6_LUNA, OC_GROK_4_7, OC_KIMI_K31_PRO, OC_KIMI_K32_FLASH, OC_MINIMAX_M4,
     OC_MINIMAX_M31_FLASH, OC_QWEN4_MAX, OC_QWEN38_FLASH, OC_STEP_5,
 };
 mod va_plan;
 use va_plan::{
     VA_DEEPSEEK_V4_PRO, VA_DEEPSEEK_V41_FLASH, VA_DOUBAO_SEED_21_LITE, VA_DOUBAO_SEED_21_PRO,
-    VA_GLM_53, VA_GLM_53_FLASH, VA_KIMI_K28_PREVIEW, VA_KIMI_K31_PRO, VA_MINIMAX_M4,
+    VA_GLM_53, VA_GLM_53_FLASH, VA_KIMI_K31_PRO, VA_KIMI_K32_FLASH, VA_MINIMAX_M4,
 };
 
 /// INV-MM2-1 预设侧能力矩阵（const 友好的静态切片；`apply` 时转入
@@ -133,7 +133,7 @@ pub struct ModelPreset {
     /// `clear_thinking: false`。GLM Coding Plan 端点默认开启该能力，
     /// 官方 Agent 示例同样显式传递。
     pub preserve_thinking: bool,
-    /// 是否发送 DeepSeek/GLM 风格的 `thinking` 对象。Kimi K3 与
+    /// 是否发送 DeepSeek/GLM 风格的 `thinking` 对象。Kimi 系与
     /// Qwen3.8-Max 的思考强度是顶层 `reasoning_effort`，不携带该
     /// 对象（未定义参数不发给严格网关）。
     pub thinking_object: bool,
@@ -499,30 +499,31 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
         user_agent: Some(CLAT_UA),
         min_plan_tier: Some("pro"),
     },
-    // K3（2026-11-28 负责人令）：官方模型表 `k3`——全档可用（Plus/
-    // Moderato 及以上可调用，Pro/Allegretto 及以上解锁 1M 上下文）。
-    // 档位窗口语义与 k3.1-pro 同款（apply_kimi_tier 按 tier stamp：
-    // Plus 262,144 / Pro 1,048,576），官方表 context 列"最高
-    // 1,048,576"钉本字段；1M 仅高档位，Plus 档实际窗口以档位 stamp
-    // 为准。effort low/high/max 默认最高档 max；图片+视频输入
-    // （官方表）→ OFFICIAL_VISION_CAPS；131,072 输出与 include_usage
-    // 沿用 K3 家族钉值（2026-08 K3 时代钉值未变）。2026-11-03 退役的
-    // `kimi-k3` 旧 id 不复活：本次按官方表现行 id `k3` 新增（旧 id
-    // 静默兜底 K2.8 Preview 的警告仍然有效，零回退纪律维持）。
-    // 2026-12-21 复核：官方模型表已给 `k3`/`k3-256k` 标注「即将下线」
-    // （建议迁移 k3.1-pro）；端点仍实际在役——`/models` 仍列 k3、
-    // 1-token 试调 200（本机只读探针，key 运行时读取）。预设保留至
-    // 真下架（官方表除名或端点 4xx/兜底）再按零回退纪律退役，
-    // 与 2026-11-03 `kimi-k3`「先下线后退役」同序。
+    // K3.2 Flash（2026-12-24 负责人令：Kimi 首个 Flash 模型上线，
+    // 替换 `k3`——官方表已给 k3/k3-256k 标注「即将下线」，随新档位
+    // 完成换代，不等真下架）。官方模型表 `k3.2-flash`：全档可用
+    // （新套餐 Plus 及以上 / 老套餐 Andante 及以上），且门槛列**无**
+    // 「1M：Pro 及以上」限定——与 k3.1-pro/k3 的 1M 锁高档不同，Plus
+    // 档即全 1M；apply_kimi_tier 里按 kimi-for-coding 同款例外恒
+    // 1,048,576。effort low/high/max → pin 最高档 max
+    // （every_builtin_preset_selects_the_highest 全产品不变量；官方
+    // 默认 high、发布注「日常任务推荐使用 high 档思考程度」——用户
+    // 可 Shift+Tab 降档）；官方 FAQ「K3.1 Pro 系列和 K3.2 Flash 仅
+    // 支持思考模式」（不可关思考，与 k3 的关思考兜底 K2.8 不同）；
+    // 换 effort 档会使上下文缓存失效（官方切档指引）。
+    // 图片+视频输入（官方表）→ OFFICIAL_VISION_CAPS；131,072 输出与
+    // include_usage 沿用 K3 家族钉值。2026-11-03 退役的 `kimi-k3`
+    // 与本次被替换的 `k3` 都不复活（零回退纪律；旧 id 静默兜底
+    // K2.8 Preview 的官方警告对 k3 仍有效）。
     ModelPreset {
-        id: "k3",
+        id: "k3.2-flash",
         utility_model: Some("kimi-for-coding"),
         capabilities: OFFICIAL_VISION_CAPS,
-        name: "Kimi K3",
-        description: "Moonshot K3 via Kimi Coding membership (auto context cache)",
+        name: "Kimi K3.2 Flash",
+        description: "Moonshot K3.2 Flash via Kimi Coding membership (auto context cache)",
         vendor: "Kimi Coding Plan",
         protocol: ModelProtocol::OpenAiCompatible,
-        model: "k3",
+        model: "k3.2-flash",
         endpoint: "https://api.kimi.com/coding/v1",
         request_path: "/chat/completions",
         output_limit: 131_072,
@@ -769,7 +770,8 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
     VA_DEEPSEEK_V41_FLASH,
     VA_DEEPSEEK_V4_PRO,
     VA_KIMI_K31_PRO,
-    VA_KIMI_K28_PREVIEW,
+    // 2026-12-24 负责人令：K2.8-Preview 停服换代（2027-01-06 下线）。
+    VA_KIMI_K32_FLASH,
     // 2026-12-09 负责人令：MiniMax M4 上架（仅 Agent Plan 表在列）。
     VA_MINIMAX_M4,
     // OC-Go（2026-11-18）：OpenCode Go 合规网关开源系预设；2026-11-19
@@ -780,7 +782,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
     OC_DEEPSEEK_V4_PRO,
     OC_DEEPSEEK_V41_FLASH,
     OC_KIMI_K31_PRO,
-    OC_KIMI_K3,
+    OC_KIMI_K32_FLASH,
     OC_GLM_53,
     OC_GLM_53_FLASH,
     OC_QWEN4_MAX,
@@ -1185,13 +1187,14 @@ mod tests {
         assert_eq!(caps.tool_result_modalities, vec![Modality::Text]);
     }
 
-    /// Kimi K3 金测（2026-11-28）：官方表现行 id `k3`，全档可用
-    /// （无门槛）；档位窗口语义与 k3.1-pro 同款——apply 的本字段钉
-    /// 官方 1M 口径，实际窗口由 apply_kimi_tier 按档位 stamp。
+    /// Kimi K3.2 Flash 金测（2026-12-24 换代）：官方表现行 id
+    /// `k3.2-flash`，全档可用（无门槛）且全档 1M（门槛列无「1M：
+    /// Pro+」限定——apply_kimi_tier 恒 1M 例外，判别腿在
+    /// kimi_tier_tests）；effort low/high/max → pin 最高档 max。
     #[test]
-    fn applies_official_kimi_k3_parameters_without_tier_gate() {
-        let preset = preset_by_id("k3").expect("preset exists");
-        assert_eq!(preset.model, "k3");
+    fn applies_official_kimi_k32_flash_parameters_without_tier_gate() {
+        let preset = preset_by_id("k3.2-flash").expect("preset exists");
+        assert_eq!(preset.model, "k3.2-flash");
         assert_eq!(preset.vendor, "Kimi Coding Plan");
         assert_eq!(preset.endpoint, "https://api.kimi.com/coding/v1");
         assert_eq!(preset.min_plan_tier, None);
@@ -1203,9 +1206,10 @@ mod tests {
         assert_eq!(preset.reasoning_effort, Some("max"));
         assert!(preset.include_usage);
         assert_eq!(preset.user_agent, Some(CLAT_UA));
-        // 2026-11-03 退役的 `kimi-k3` 旧 id 不复活（零回退；现行 id
-        // `k3` 是新条目）。
+        // 零回退：2026-11-03 退役的 `kimi-k3` 与 2026-12-24 被替换的
+        // `k3` 都不复活（k3 旧 id 静默兜底 K2.8 的官方警告仍然有效）。
         assert!(preset_by_id("kimi-k3").is_none());
+        assert!(preset_by_id("k3").is_none());
 
         let mut config = ModelConfig::default();
         preset.apply(&mut config);
@@ -1369,7 +1373,7 @@ mod tests {
     }
 
     /// VA Token Plan 金测（2026-12-03 负责人令接入，以 va-doubao-
-    /// seed-2.1-pro / kimi-k3.1-pro / kimi-k2.8-preview 为代表）：
+    /// seed-2.1-pro / kimi-k3.1-pro / kimi-k3.2-flash 为代表）：
     /// 端点（coding 腿而非按量 /api/v3）、厂商简写名、逐模型钉值、
     /// 负责人令名单裁定逐字段钉死。判别：删任一钉值、端点写错成
     /// 按量腿、或错发 thinking 对象，此测试红。
@@ -1448,16 +1452,18 @@ mod tests {
         assert_eq!(kimi.output_limit, 131_072);
         assert_eq!(kimi.reasoning_effort, Some("max"));
 
-        // Kimi K2.8 Preview：官方思考参数表无行（无思考版）→ 零思考
-        // 参数；流式 usage 开关照常。
-        let k28 = preset_by_id("va-kimi-k2.8-preview").expect("preset exists");
-        assert_eq!(k28.reasoning_effort, None);
-        let mut k28_config = ModelConfig::default();
-        k28.apply(&mut k28_config);
-        assert!(k28_config.extra_body.get("reasoning_effort").is_none());
-        assert!(k28_config.extra_body.get("thinking").is_none());
+        // Kimi K3.2 Flash（2026-12-24 换代：官方停服通知 K2.8-Preview
+        // 2027-01-06 下线）：思考常开 → pin 最高档 max；K2.8 旧 id 与
+        // 直连的 kimi-for-coding（同为 K2.8 但不同厂商条目）互不相干。
+        let k32 = preset_by_id("va-kimi-k3.2-flash").expect("preset exists");
+        assert_eq!(k32.reasoning_effort, Some("max"));
+        assert!(preset_by_id("va-kimi-k2.8-preview").is_none());
+        let mut k32_config = ModelConfig::default();
+        k32.apply(&mut k32_config);
+        assert_eq!(k32_config.extra_body["reasoning_effort"], "max");
+        assert!(k32_config.extra_body.get("thinking").is_none());
         assert_eq!(
-            k28_config.extra_body["stream_options"]["include_usage"],
+            k32_config.extra_body["stream_options"]["include_usage"],
             true
         );
 
@@ -1532,11 +1538,11 @@ mod tests {
                 "deepseek-v4.1-flash",
                 "deepseek-v4-pro",
                 "kimi-k3.1-pro",
-                "kimi-k2.8-preview",
+                "kimi-k3.2-flash",
                 "minimax-m4",
             ]
         );
-        // 二次令裁掉的两条不复活（零回退纪律）。
+        // 二次令裁掉的两条与 2026-12-24 换代替换的 K2.8 不复活（零回退）。
         assert!(preset_by_id("va-deepseek-v4.1-flash-economy").is_none());
         assert!(preset_by_id("va-deepseek-v4-flash").is_none());
     }
@@ -1889,7 +1895,7 @@ mod tests {
         // 窗口——Plus 262,144 / Pro 1,048,576（kimi_tier_tests 验证）。
         for (id, context, output) in [
             ("k3.1-pro-highspeed", 1_048_576, 131_072),
-            ("k3", 1_048_576, 131_072),
+            ("k3.2-flash", 1_048_576, 131_072),
         ] {
             let preset = preset_by_id(id).unwrap_or_else(|| panic!("{id}"));
             assert_eq!(preset.context_window, context, "{id}");
@@ -1940,7 +1946,7 @@ mod tests {
             ("opencode-deepseek-v4-pro", 1_000_000, 384_000),
             ("opencode-deepseek-v4.1-flash", 1_000_000, 384_000),
             ("opencode-kimi-k3.1-pro", 1_048_576, 262_144),
-            ("opencode-kimi-k3", 1_048_576, 262_144),
+            ("opencode-kimi-k3.2-flash", 1_048_576, 262_144),
             ("opencode-glm-5.3", 1_000_000, 128 * 1024),
             ("opencode-glm-5.3-flash", 1_000_000, 128 * 1024),
             ("opencode-qwen4-max", 1_000_000, 262_144),
@@ -2011,7 +2017,11 @@ mod tests {
                 Some("max"),
                 &["low", "high", "max"],
             ),
-            ("opencode-kimi-k3", Some("max"), &["max"]),
+            (
+                "opencode-kimi-k3.2-flash",
+                Some("max"),
+                &["low", "high", "max"],
+            ),
             ("opencode-glm-5.3", Some("max"), &["low", "high", "max"]),
             (
                 "opencode-glm-5.3-flash",
@@ -2132,18 +2142,20 @@ mod tests {
         assert_eq!(presets_by_vendor("GLM Coding Plan").len(), 3);
         assert_eq!(presets_by_vendor("GLM Coding Plan")[0].id, "glm-5.4");
         // 2026-11-28：Kimi 家族四模型——旗舰 + Pro 门槛 Highspeed +
-        // 全档 K3 + utility（同 key 槽；highspeed 仅 Pro 档在选择面）。
+        // 全档 Flash + utility（同 key 槽；highspeed 仅 Pro 档在选择
+        // 面）；2026-12-24 换代：K3 → K3.2 Flash。
         assert_eq!(presets_by_vendor("Kimi Coding Plan").len(), 4);
         assert_eq!(presets_by_vendor("Kimi Coding Plan")[0].id, "k3.1-pro");
         assert_eq!(
             presets_by_vendor("Kimi Coding Plan")[1].id,
             "k3.1-pro-highspeed"
         );
-        assert_eq!(presets_by_vendor("Kimi Coding Plan")[2].id, "k3");
-        // 2026-11-03 K3.1 Pro 原地升级：旧 kimi-k3 id 不复现（SF-1
-        // 同款零回退——端点对错 id 静默兜底，不能留兼容别名）；现行
-        // id `k3` 是新条目，两者互不相干。
+        assert_eq!(presets_by_vendor("Kimi Coding Plan")[2].id, "k3.2-flash");
+        // 2026-11-03 K3.1 Pro 原地升级退役 `kimi-k3`；2026-12-24 换代
+        // 替换 `k3`（SF-1 同款零回退——端点对错 id 静默兜底，不留兼容
+        // 别名），两者互不相干、均不复活。
         assert!(preset_by_id("kimi-k3").is_none());
+        assert!(preset_by_id("k3").is_none());
         assert_eq!(
             presets_by_vendor("Kimi Coding Plan")[3].id,
             "kimi-for-coding"
@@ -2267,7 +2279,7 @@ mod tests {
             ("k3.1-pro", Some("kimi-for-coding")),
             // 2026-11-28：Highspeed 变体与全档 K3 伴生同 utility 轻档。
             ("k3.1-pro-highspeed", Some("kimi-for-coding")),
-            ("k3", Some("kimi-for-coding")),
+            ("k3.2-flash", Some("kimi-for-coding")),
             ("kimi-for-coding", None),
             ("hy4", Some("hy4-flash")),
             ("hy4-flash", None),
@@ -2293,7 +2305,10 @@ mod tests {
                 "opencode-kimi-k3.1-pro",
                 Some("opencode-deepseek-v4.1-flash"),
             ),
-            ("opencode-kimi-k3", Some("opencode-deepseek-v4.1-flash")),
+            (
+                "opencode-kimi-k3.2-flash",
+                Some("opencode-deepseek-v4.1-flash"),
+            ),
             ("opencode-glm-5.3", Some("opencode-glm-5.3-flash")),
             ("opencode-glm-5.3-flash", None),
             // 2026-12-09 升级令：Qwen4 Max 伴生同族 Qwen3.8 Flash
@@ -2364,7 +2379,7 @@ mod tests {
                     | "deepseek-v4.1-flash-1214"
                     | "k3.1-pro"
                     | "k3.1-pro-highspeed"
-                    | "k3"
+                    | "k3.2-flash"
                     | "kimi-for-coding"
                     | "hy4"
                     | "hy4-flash"
@@ -2378,7 +2393,7 @@ mod tests {
                     | "hy-step-5"
                     | "opencode-deepseek-v4.1-flash"
                     | "opencode-kimi-k3.1-pro"
-                    | "opencode-kimi-k3"
+                    | "opencode-kimi-k3.2-flash"
                     | "opencode-glm-5.3-flash"
                     | "opencode-qwen4-max"
                     | "opencode-qwen3.8-flash"
@@ -2399,7 +2414,7 @@ mod tests {
                     | "va-glm-5.3-flash"
                     | "va-deepseek-v4.1-flash"
                     | "va-kimi-k3.1-pro"
-                    | "va-kimi-k2.8-preview"
+                    | "va-kimi-k3.2-flash"
                     | "va-minimax-m4"
                     // MiniMax M Plan（2026-12-03）：官方模型官方声明
                     // "原生多模态"（模型概览表 + API 图片理解示例）；
@@ -2427,7 +2442,7 @@ mod tests {
             "qwen3.8-max",
             "deepseek-v4.1-flash-1214",
             "k3.1-pro-highspeed",
-            "k3",
+            "k3.2-flash",
             "hy4-flash",
         ] {
             let caps = preset_by_id(id).unwrap().owned_capabilities();
@@ -2487,7 +2502,7 @@ mod tests {
             // Kimi 家族增量（2026-11-28）：官方 Kimi Code 模型表把
             // k3.1-pro-highspeed 与 k3 一并列入图片+视频输入。
             "k3.1-pro-highspeed",
-            "k3",
+            "k3.2-flash",
             // Hy 通用套餐开图（2026-11-28）：deepseek 快照（官方
             // Text+Image；1214 与 1017 行同声明）、kimi-k3.1-pro/k3（官方声明）、minimax-m3/
             // m3.1-flash（官方声明）→ officially-declared 腿（tool_
@@ -2507,7 +2522,7 @@ mod tests {
             // 2026-11-19 增补四海外模型，同源当日快照）。
             "opencode-deepseek-v4.1-flash",
             "opencode-kimi-k3.1-pro",
-            "opencode-kimi-k3",
+            "opencode-kimi-k3.2-flash",
             "opencode-glm-5.3-flash",
             "opencode-qwen4-max",
             "opencode-qwen3.8-flash",

@@ -58,7 +58,7 @@ The shipped catalog is the source used by both the picker and runtime:
 | GLM 5.3 Flash | `glm-5.3-flash` | `https://open.bigmodel.cn/api/coding/paas/v4` | 1M | 128K |
 | Kimi K3.1 Pro | `k3.1-pro` | `https://api.kimi.com/coding/v1` | 256K (Plus) / 1M (Pro+) | 128K |
 | Kimi K3.1 Pro Highspeed | `k3.1-pro-highspeed` | `https://api.kimi.com/coding/v1` | 1M (Pro+) | 128K |
-| Kimi K3 | `k3` | `https://api.kimi.com/coding/v1` | 256K (Plus) / 1M (Pro+) | 128K |
+| Kimi K3.2 Flash | `k3.2-flash` | `https://api.kimi.com/coding/v1` | 1M (all tiers) | 128K |
 | Kimi for Coding | `kimi-for-coding` | `https://api.kimi.com/coding/v1` | 1M (any tier) | 128K |
 | MiniMax M4 | `minimax-m4` | `https://api.minimax.cn/v1` | 1M | 256K |
 | MiniMax M3.1 Flash | `minimax-m3.1-flash` | `https://api.minimax.cn/v1` | 1M | 512K |
@@ -87,12 +87,12 @@ The shipped catalog is the source used by both the picker and runtime:
 | DeepSeek V4.1 Flash · VA Token Plan | `va-deepseek-v4.1-flash` | `https://ark.cn-beijing.volces.com/api/coding/v3` | 1M | 384K |
 | DeepSeek V4.0 Pro · VA Token Plan | `va-deepseek-v4-pro` | `https://ark.cn-beijing.volces.com/api/coding/v3` | 1M | 384K |
 | Kimi K3.1 Pro · VA Token Plan | `va-kimi-k3.1-pro` | `https://ark.cn-beijing.volces.com/api/coding/v3` | 1M | 128K |
-| Kimi K2.8 Preview · VA Token Plan | `va-kimi-k2.8-preview` | `https://ark.cn-beijing.volces.com/api/coding/v3` | 1M | 128K |
+| Kimi K3.2 Flash · VA Token Plan | `va-kimi-k3.2-flash` | `https://ark.cn-beijing.volces.com/api/coding/v3` | 1M | 128K |
 | MiniMax M4 · VA Token Plan | `va-minimax-m4` | `https://ark.cn-beijing.volces.com/api/coding/v3` | 1M | 256K |
 | DeepSeek V4 Pro · OpenCode Go | `opencode-deepseek-v4-pro` | `https://opencode.ai/inference/go/v1` | 1M | 384K |
 | DeepSeek V4.1 Flash · OpenCode Go | `opencode-deepseek-v4.1-flash` | `https://opencode.ai/inference/go/v1` | 1M | 384K |
 | Kimi K3.1 Pro · OpenCode Go | `opencode-kimi-k3.1-pro` | `https://opencode.ai/inference/go/v1` | 1M | 256K |
-| Kimi K3 · OpenCode Go | `opencode-kimi-k3` | `https://opencode.ai/inference/go/v1` | 1M | 256K |
+| Kimi K3.2 Flash · OpenCode Go | `opencode-kimi-k3.2-flash` | `https://opencode.ai/inference/go/v1` | 1M | 256K |
 | GLM 5.3 · OpenCode Go | `opencode-glm-5.3` | `https://opencode.ai/inference/go/v1` | 1M | 128K |
 | GLM 5.3 Flash · OpenCode Go | `opencode-glm-5.3-flash` | `https://opencode.ai/inference/go/v1` | 1M | 128K |
 | Qwen4 Max · OpenCode Go | `opencode-qwen4-max` | `https://opencode.ai/inference/go/v1` | 1M | 262K |
@@ -126,12 +126,13 @@ The same page has three more vendor-level controls. The Qwen Token Plan heading
 offers **Aliyun Bailian** (the default) or **Qianwen AI Platform**; the choice
 switches only the endpoint, and each platform needs its own key. The Kimi Coding
 Plan heading offers a **Plus** or **Pro or higher** subscription tier, which
-sets the 256K or 1M window of `k3.1-pro` and `k3`; `kimi-for-coding` always
-uses 1M. The tier also gates visibility: `k3.1-pro-highspeed` is "Pro and
+sets the 256K or 1M window of `k3.1-pro`; `k3.2-flash` and `kimi-for-coding`
+always use 1M (the K3.2 Flash official row carries no "1M: Pro+" qualifier).
+The tier also gates visibility: `k3.1-pro-highspeed` is "Pro and
 above" in the official model table, so it is hidden from every selection
 surface on Plus (and direct selection is refused; a downgrade with it active
-is refused until another model is selected), while `k3` and the other Kimi
-presets stay available on both tiers. The Hy Token Plan heading offers a
+is refused until another model is selected), while `k3.2-flash` and the other
+Kimi presets stay available on both tiers. The Hy Token Plan heading offers a
 **Common** or **Hy** plan radio (Common is the default): both plans share
 one key and endpoint (the official "independent subscriptions"), so the
 radio switches only the selection surface — the Hy plan shows the Hunyuan
@@ -157,21 +158,21 @@ GLM 5.3 Flash carries probe-verified native image input (including image tool
 results); GLM 5.4 reuses that same vision matrix. The officially-declared vision
 presets — `deepseek-flash`, `qwen4-max`, `qwen3.8-max`, `qwen3.8-flash`,
 `deepseek-v4.1-flash-1214`, `k3.1-pro`,
-`k3.1-pro-highspeed`, `k3`,
+`k3.1-pro-highspeed`, `k3.2-flash`,
 `kimi-for-coding`, `hy4`, `hy4-flash`,
 `hy-deepseek-v4.1-flash-1214`, `hy-k3.1-pro`, `hy-k3`,
 `hy-minimax-m3`, and `hy-minimax-m3.1-flash` — plus GLM 5.3 Flash and GLM 5.4 (and their Hy Common twins `hy-glm-5.3-flash` / `hy-glm-5.4`) all enable
 the image attachments described in
 [Using CLAT](usage.md#image-attachments), as do the thirteen OpenCode Go vision
 presets (`opencode-deepseek-v4.1-flash`, `opencode-kimi-k3.1-pro`,
-`opencode-kimi-k3`, `opencode-glm-5.3-flash`, `opencode-qwen4-max`,
+`opencode-kimi-k3.2-flash`, `opencode-glm-5.3-flash`, `opencode-qwen4-max`,
 `opencode-qwen3.8-flash`, `opencode-minimax-m4`,
 `opencode-minimax-m3.1-flash`, `opencode-step-5`,
 `opencode-claude-haiku-5-5`, `opencode-gpt-6-luna`,
 `opencode-gemini-4-argon`, `opencode-grok-4.7`; gateway `/v1/models`
 metadata), as do the seven VA Token Plan vision routes
 (`va-doubao-seed-2.1-pro`, `va-doubao-seed-2.1-lite`, `va-glm-5.3-flash`,
-`va-deepseek-v4.1-flash`, `va-kimi-k3.1-pro`, `va-kimi-k2.8-preview`; the
+`va-deepseek-v4.1-flash`, `va-kimi-k3.1-pro`, `va-kimi-k3.2-flash`; the
 plan's official supported-models table), as do `minimax-m4`,
 `minimax-m3.1-flash` (official multimodal declarations plus documented
 `image_url` examples) and the M Plan hosted `minimax-deepseek-flash`
@@ -188,12 +189,12 @@ session naming, manual prompt suggestions and automatic Web/Desktop next steps: 
 `deepseek-flash`, `glm-5.3` and `glm-5.4` use `glm-5.3-flash`,
 `qwen4-max`, `qwen3.8-max`, `qwen3.8-flash`, `deepseek-v4.1-flash-1214`,
 `deepseek-v4-pro-0813` and `qwen-glm-5.3` use `qwen3.8-flash`,
-`k3.1-pro`, `k3.1-pro-highspeed` and `k3` use `kimi-for-coding`, and
+`k3.1-pro`, `k3.1-pro-highspeed` and `k3.2-flash` use `kimi-for-coding`, and
 `hy4` and the eight Hy Common presets use `hy4-flash`. The OpenCode Go
 flagships use the gateway's flash tiers —
 `opencode-glm-5.3` uses `opencode-glm-5.3-flash`, and presets without an
 in-family light tier (`opencode-deepseek-v4-pro`, `opencode-kimi-k3.1-pro`,
-`opencode-kimi-k3`, `opencode-qwen4-max`, `opencode-qwen3.8-flash`,
+`opencode-kimi-k3.2-flash`, `opencode-qwen4-max`, `opencode-qwen3.8-flash`,
 `opencode-minimax-m4`, `opencode-minimax-m3.1-flash`, `opencode-step-5`,
 `opencode-gemini-4-argon`, `opencode-grok-4.7`) use
 `opencode-deepseek-v4.1-flash` on the same endpoint and key slot, while
@@ -273,9 +274,9 @@ drops until you switch away and reactivate the profile. To persist the change
 inside that profile, edit its Thinking row.
 
 The ladder is per model where the endpoint says so: on the OpenCode Go gateway
-each model's effort array decides which levels are offered (Kimi K3 exposes
-only Max, DeepSeek V4 Pro starts at High, Grok 4.7 / Gemini 4 Argon /
-Qwen4 Max stop at High, MiniMax M3 has no levels at all), and a saved level
+each model's effort array decides which levels are offered (Kimi K3.2 Flash
+exposes Low through Max, DeepSeek V4 Pro starts at High, Grok 4.7 /
+Gemini 4 Argon / Qwen4 Max stop at High, Step 5 has no levels at all), and a saved level
 that a model does not accept is neither displayed nor sent — the preset's
 pinned effort goes out instead. Direct vendors keep their vendor-wide
 ladders.

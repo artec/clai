@@ -698,7 +698,11 @@ pub(super) fn apply_kimi_tier(
     if preset.vendor != "Kimi Coding Plan" {
         return;
     }
-    let window = if preset.id == "kimi-for-coding" {
+    // 全 1M 无档位注记的模型（官方 Kimi Code 模型表门槛列无「1M：
+    // Pro 及以上」限定）：kimi-for-coding（K2.8 Preview）与
+    // k3.2-flash（2026-12-24 换代接入——Flash 档 Plus 即全 1M，与
+    // k3.1-pro/k3 的 Pro+ 解锁 1M 不同）。其余模型按档位 stamp。
+    let window = if preset.id == "kimi-for-coding" || preset.id == "k3.2-flash" {
         1_048_576
     } else {
         tier.context_window()

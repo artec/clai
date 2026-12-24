@@ -892,7 +892,8 @@ fn opencode_model_ladders_match_the_gateway_arrays() {
         ("deepseek-v4-pro", &["high", "max"][..]),
         ("deepseek-v4.1-flash", &["low", "high", "max"]),
         ("kimi-k3.1-pro", &["low", "high", "max"]),
-        ("kimi-k3", &["max"]),
+        // 2026-12-24 快照（换代：k3 → k3.2-flash）。
+        ("kimi-k3.2-flash", &["low", "high", "max"]),
         ("glm-5.3", &["low", "high", "max"]),
         ("glm-5.3-flash", &["low", "high", "max"]),
         ("qwen4-max", &["low", "high", "xhigh"]),
@@ -1094,9 +1095,10 @@ fn out_of_ladder_thinking_level_falls_back_to_the_preset_pin() {
         Some(ThinkingLevel::Low),
         "an out-of-ladder current restarts from the first in-ladder level"
     );
-    // 阶梯内档位照常生效（kimi-k3 仅 Max：pin max 显示 Max）。
+    // 阶梯内档位照常生效（kimi-k3.2-flash 数组 low..max：pin max
+    // 显示 Max——2026-12-24 换代）。
     let mut kimi = ModelConfig::default();
-    crate::preset_by_id("opencode-kimi-k3")
+    crate::preset_by_id("opencode-kimi-k3.2-flash")
         .expect("kimi preset")
         .apply(&mut kimi);
     assert_eq!(effective_thinking_level(&kimi), Some(ThinkingLevel::Max));
@@ -1267,9 +1269,11 @@ fn internal_text_config_disables_thinking_for_verified_models_and_falls_back_to_
         assert!(!is_internal_thinking_disabled(&shaped));
     }
 
-    // 仅支持 Max 档的网关模型（opencode-kimi-k3）：不得降为网关拒绝的 low。
+    // 无 low 档的网关模型（opencode-deepseek-v4-pro，数组 high,max）：
+    // 不得降为网关拒绝的 low，保 pin max（2026-12-24 换代后 kimi 全
+    // 系数组含 low，此腿换 deepseek-v4-pro 承担）。
     let mut kimi_k3 = ModelConfig::default();
-    crate::presets::preset_by_id("opencode-kimi-k3")
+    crate::presets::preset_by_id("opencode-deepseek-v4-pro")
         .unwrap()
         .apply(&mut kimi_k3);
     let shaped_k3 = internal_text_config(&kimi_k3);
