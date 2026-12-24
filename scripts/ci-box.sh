@@ -93,6 +93,16 @@ python3 scripts/ci-box/source-files.py | docker run --rm -i --cpus "$cpus" \
         # ignored 快照/构建产物；tracked deletion 不复活，名字不按行拆。
         (cd /src && tar --null --no-recursion -T - -cf -) | tar -xf -
         export CARGO_TARGET_DIR=/target
+        # 锁一致性探针（2026-12-25 v2.5.9 五腿秒红教训）：gates 的 cargo
+        # 命令不带 --locked，Cargo.lock 与 atlink 钉靶失配时会被容器内
+        # 静默改写而照样绿；release 的 --locked 命令则当场拒。盒按钉靶
+        # 挂载 atlink，这里先对账，失配即红并指向 scripts/atlink.sh。
+        if ! cargo metadata --locked --format-version 1 >/dev/null 2>/tmp/lock-probe.err; then
+            echo "锁一致性探针失败：Cargo.lock 与钉靶 atlink 失配（release --locked 同款错误）：" >&2
+            cat /tmp/lock-probe.err >&2
+            echo "处置：atlink 批已完成则 scripts/atlink.sh adopt；未完成则 scripts/atlink.sh realign 后重生成 lock。" >&2
+            exit 1
+        fi
         if [ -n "${CI_BOX_FACES:-}" ]; then
             scripts/gates.sh --ci --face "$CI_BOX_FACES"
         else
