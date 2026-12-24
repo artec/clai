@@ -84,6 +84,7 @@ mod tests {
             "desktop_open_browser",
             "desktop_open_source_notices",
             "desktop_notification_sounds",
+            "desktop_page_zoom",
             "desktop_shared_settings",
             "desktop_set_notification_sound",
             "desktop_preview_notification_sound",

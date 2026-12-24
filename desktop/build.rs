@@ -32,6 +32,7 @@ fn main() {
             "desktop_computer_use_preview",
             "desktop_window",
             "desktop_background",
+            "desktop_page_zoom",
         ]);
         tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
             .expect("desktop resource and ACL generation");

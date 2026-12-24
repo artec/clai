@@ -17,6 +17,8 @@ mod localization;
 mod notification_sounds;
 #[cfg(any(target_os = "macos", windows))]
 mod notifications;
+#[cfg(any(target_os = "macos", windows))]
+mod page_zoom;
 mod policy;
 #[cfg(any(target_os = "macos", windows))]
 mod quit;

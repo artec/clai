@@ -107,6 +107,12 @@ pub(crate) fn request_failure_kind(kind: crate::model::ModelErrorKind) -> &'stat
         crate::model::ModelErrorKind::Decode => "decode",
         crate::model::ModelErrorKind::Request => "request",
         crate::model::ModelErrorKind::Cancelled => "cancelled",
+        crate::model::ModelErrorKind::ContentRefused => "content_refused",
+        crate::model::ModelErrorKind::EmptyResponse => "empty_response",
+        crate::model::ModelErrorKind::InvalidToolArguments => "invalid_tool_arguments",
+        crate::model::ModelErrorKind::Timeout => "timeout",
+        crate::model::ModelErrorKind::StreamClosed => "stream_closed",
+        crate::model::ModelErrorKind::MalformedResponse => "malformed_response",
         crate::model::ModelErrorKind::Other => "other",
     }
 }

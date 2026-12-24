@@ -1007,6 +1007,12 @@ fn error_code(kind: ModelErrorKind) -> String {
         ModelErrorKind::Decode => "decode",
         ModelErrorKind::Request => "request",
         ModelErrorKind::Cancelled => "cancelled",
+        ModelErrorKind::ContentRefused => "content_refused",
+        ModelErrorKind::EmptyResponse => "empty_response",
+        ModelErrorKind::InvalidToolArguments => "invalid_tool_arguments",
+        ModelErrorKind::Timeout => "timeout",
+        ModelErrorKind::StreamClosed => "stream_closed",
+        ModelErrorKind::MalformedResponse => "malformed_response",
         ModelErrorKind::Other => "other",
     };
     text.to_owned()
@@ -1380,10 +1386,12 @@ mod tests {
     fn classifies_http_status_into_domain_kinds() {
         use crate::ModelErrorKind as K;
         assert_eq!(error_kind_from_status(429), K::RateLimited);
+        assert_eq!(error_kind_from_status(402), K::QuotaExhausted);
         assert_eq!(error_kind_from_status(401), K::Authentication);
         assert_eq!(error_kind_from_status(403), K::Authentication);
         assert_eq!(error_kind_from_status(400), K::Client);
         assert_eq!(error_kind_from_status(404), K::Client);
+        assert_eq!(error_kind_from_status(422), K::Client);
         assert_eq!(error_kind_from_status(500), K::Server);
         assert_eq!(error_kind_from_status(503), K::Server);
         assert_eq!(error_kind_from_status(302), K::Other);

@@ -60,14 +60,36 @@ async function welcome(page, busy = false, withSidebar = false, loading = false,
   const runtime = fs.readFileSync(path.resolve(ui,'../../web/i18n.js'),'utf8');
   const catalogs=Object.fromEntries(['en','zh-Hans','zh-Hant'].map(id=>[id,JSON.parse(fs.readFileSync(path.resolve(ui,'../../locales',id+'.json'),'utf8'))]));
   const windowBar = fs.readFileSync(path.join(ui, 'window-bar.js'), 'utf8');
+  const pageZoom = fs.readFileSync(path.join(ui, 'page-zoom.js'), 'utf8');
   const popover = fs.readFileSync(path.resolve(ui,'../../web/rail-popover.js'),'utf8');
   const updates = ['update-controller.js', 'update-rail.js'].map(name => fs.readFileSync(path.join(ui, name), 'utf8')).join('\n');
-  await page.addInitScript({content:`(${nativeMock.toString()})(${JSON.stringify({busy,catalogs,loading,platform,manifest:JSON.parse(fs.readFileSync(path.resolve(ui,'../../locales/manifest.json'),'utf8'))})});\n${runtime}\n${windowBar}\n${popover}\n${updates}\n${bridge}`});
+  await page.addInitScript({content:`(${nativeMock.toString()})(${JSON.stringify({busy,catalogs,loading,platform,manifest:JSON.parse(fs.readFileSync(path.resolve(ui,'../../locales/manifest.json'),'utf8'))})});\n${runtime}\n${windowBar}\n${pageZoom}\n${popover}\n${updates}\n${bridge}`});
   await page.goto('http://desktop.test/index.html');
   if (loading) return;
   await page.locator('#settings').click();
   await expect(page.locator('#clat-desktop-settings')).toBeVisible();
 }
+
+test('Windows page zoom shortcuts dispatch the guarded action instead of WebView2 defaults', async ({ page }) => {
+  await welcome(page, false, false, false, 'windows');
+  await page.keyboard.press('Control+=');
+  await page.keyboard.press('Control+Shift+=');
+  await page.keyboard.press('Control+-');
+  await page.keyboard.press('Control+0');
+  await expect.poll(() => page.evaluate(() => window.desktopCalls
+    .filter(call => call.command === 'desktop_page_zoom')
+    .map(call => call.args.action))).toEqual(['zoom_in', 'zoom_in', 'zoom_out', 'zoom_reset']);
+  const calls = await page.evaluate(() => window.desktopCalls.filter(call => call.command === 'desktop_page_zoom').length);
+  await page.keyboard.press('Alt+Control+=');
+  expect(await page.evaluate(() => window.desktopCalls.filter(call => call.command === 'desktop_page_zoom').length)).toBe(calls);
+});
+
+test('macOS page zoom shortcuts stay with the native menu accelerators', async ({ page }) => {
+  await welcome(page, false, false, false, 'macos');
+  await page.keyboard.press('Control+=');
+  await page.keyboard.press('Meta+=');
+  expect(await page.evaluate(() => window.desktopCalls.filter(call => call.command === 'desktop_page_zoom'))).toEqual([]);
+});
 
 test('native titlebar controls dispatch window operations without quitting or stopping the Host', async ({ page }) => {
   await welcome(page, false, false, false, 'windows');

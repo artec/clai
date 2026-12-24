@@ -8,11 +8,12 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{
-    Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
 };
 
 pub(crate) const LABEL: &str = "tray-panel";
-const WIDTH: f64 = 288.0;
+const WIDTH: f64 = 320.0;
 const HEIGHT: f64 = 420.0;
 const MIN_HEIGHT: f64 = 168.0;
 const MAX_HEIGHT: f64 = 560.0;
@@ -24,12 +25,15 @@ const BLUR_GRACE: Duration = Duration::from_millis(280);
 struct Anchor {
     icon: (f64, f64, f64, f64),
     work: (f64, f64, f64, f64),
+    scale: f64,
+    width: f64,
 }
 
 struct Slot {
     hidden_at: Option<Instant>,
     anchor: Option<Anchor>,
     place_gen: u64,
+    height: f64,
     awaiting_reveal: bool,
 }
 
@@ -119,6 +123,56 @@ pub(crate) fn place(
     (x.clamp(wx + MARGIN, max_x), y.clamp(wy + MARGIN, max_y))
 }
 
+fn panel_width(work: (f64, f64, f64, f64)) -> f64 {
+    WIDTH.min((work.2 - MARGIN * 2.0).max(1.0))
+}
+
+fn height_limit(work: (f64, f64, f64, f64)) -> f64 {
+    (work.3 - MARGIN * 2.0).max(MIN_HEIGHT)
+}
+
+/// WebView2 CSS pixels can differ from native logical pixels on scaled Windows displays.
+fn coordinate_scale(pixel_ratio: Option<f64>, native_scale: f64, windows: bool) -> f64 {
+    if !windows || !native_scale.is_finite() || native_scale <= 0.0 {
+        return 1.0;
+    }
+    pixel_ratio
+        .filter(|ratio| ratio.is_finite() && *ratio > 0.0)
+        .map_or(1.0, |ratio| ratio / native_scale)
+}
+
+fn physical_size(width: f64, height: f64, scale: f64) -> (u32, u32) {
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    (
+        (width * scale).round().max(1.0) as u32,
+        (height * scale).round().max(1.0) as u32,
+    )
+}
+
+fn physical_position(x: f64, y: f64, scale: f64) -> (i32, i32) {
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    ((x * scale).round() as i32, (y * scale).round() as i32)
+}
+
+fn set_frame(window: &WebviewWindow, width: f64, height: f64, scale: f64) {
+    let (width, height) = physical_size(width, height, scale);
+    let _ = window.set_size(PhysicalSize::new(width, height));
+}
+
+fn set_position(window: &WebviewWindow, anchor: Anchor, height: f64) {
+    let (x, y) = place(anchor.icon, (anchor.width, height), anchor.work);
+    let (x, y) = physical_position(x, y, anchor.scale);
+    let _ = window.set_position(PhysicalPosition::new(x, y));
+}
+
 fn ensure(app: &tauri::AppHandle) -> Option<WebviewWindow> {
     if let Some(window) = app.get_webview_window(LABEL) {
         return Some(window);
@@ -128,6 +182,7 @@ fn ensure(app: &tauri::AppHandle) -> Option<WebviewWindow> {
             hidden_at: None,
             anchor: None,
             place_gen: 0,
+            height: HEIGHT,
             awaiting_reveal: false,
         }));
     }
@@ -173,9 +228,11 @@ fn show_at(app: &tauri::AppHandle, window: &WebviewWindow, rect: &tauri::Rect) {
             size.width / origin,
             size.height / origin,
         );
-        remember(app, icon, work);
-        let (x, y) = place(icon, (WIDTH, logical_height(window)), work);
-        let _ = window.set_position(LogicalPosition::new(x, y));
+        let width = panel_width(work);
+        if let Some((anchor, height)) = remember(app, icon, work, origin, width) {
+            set_frame(window, anchor.width, height, anchor.scale);
+            set_position(window, anchor, height);
+        }
     }
     if let Some(slot) = app.try_state::<Mutex<Slot>>() {
         slot.lock().expect("panel slot").awaiting_reveal = true;
@@ -197,17 +254,16 @@ fn reveal_panel(app: &tauri::AppHandle, window: &WebviewWindow) {
     let Some(slot) = app.try_state::<Mutex<Slot>>() else {
         return;
     };
-    let anchor = {
+    let (anchor, height) = {
         let mut slot = slot.lock().expect("panel slot");
         if !slot.awaiting_reveal {
             return;
         }
         slot.awaiting_reveal = false;
-        slot.anchor
+        (slot.anchor, slot.height)
     };
     if let Some(anchor) = anchor {
-        let (x, y) = place(anchor.icon, (WIDTH, logical_height(window)), anchor.work);
-        let _ = window.set_position(LogicalPosition::new(x, y));
+        set_position(window, anchor, height);
     }
     let _ = window.show();
     let _ = window.set_focus();
@@ -240,27 +296,29 @@ fn work_area(
     ))
 }
 
-fn remember(app: &tauri::AppHandle, icon: (f64, f64, f64, f64), work: (f64, f64, f64, f64)) {
-    let Some(slot) = app.try_state::<Mutex<Slot>>() else {
-        return;
-    };
+fn remember(
+    app: &tauri::AppHandle,
+    icon: (f64, f64, f64, f64),
+    work: (f64, f64, f64, f64),
+    scale: f64,
+    width: f64,
+) -> Option<(Anchor, f64)> {
+    let slot = app.try_state::<Mutex<Slot>>()?;
     let mut slot = slot.lock().expect("panel slot");
-    slot.anchor = Some(Anchor { icon, work });
+    slot.height = slot.height.clamp(MIN_HEIGHT, height_limit(work));
+    let anchor = Anchor {
+        icon,
+        work,
+        scale,
+        width,
+    };
+    slot.anchor = Some(anchor);
     slot.place_gen = slot.place_gen.wrapping_add(1);
+    Some((anchor, slot.height))
 }
 
 fn fit_may_place(started: u64, current: u64, visible: bool, awaiting: bool) -> bool {
     (visible || awaiting) && started == current
-}
-
-fn logical_height(window: &WebviewWindow) -> f64 {
-    let scale = window.scale_factor().unwrap_or(1.0).max(0.1);
-    window
-        .inner_size()
-        .ok()
-        .map(|size| f64::from(size.height) / scale)
-        .filter(|height| height.is_finite() && *height > 0.0)
-        .unwrap_or(HEIGHT)
 }
 
 fn contains(monitor: &tauri::Monitor, point: (f64, f64)) -> bool {
@@ -499,9 +557,13 @@ pub struct Act {
 }
 
 #[tauri::command]
-pub fn desktop_tray_panel_fit(window: WebviewWindow, height: f64) -> Result<(), UiMessage> {
+pub fn desktop_tray_panel_fit(
+    window: WebviewWindow,
+    height: f64,
+    pixel_ratio: Option<f64>,
+) -> Result<(), UiMessage> {
     guard(&window)?;
-    if !height.is_finite() {
+    if !height.is_finite() || height <= 0.0 {
         return Ok(());
     }
     let app = window.app_handle();
@@ -510,15 +572,21 @@ pub fn desktop_tray_panel_fit(window: WebviewWindow, height: f64) -> Result<(), 
         slot.anchor
             .map(|anchor| (slot.place_gen, slot.awaiting_reveal, anchor))
     });
-    let limit = placement
-        .as_ref()
-        .map(|(_, _, anchor)| (anchor.work.3 - MARGIN * 2.0).max(MIN_HEIGHT))
-        .unwrap_or(MAX_HEIGHT);
-    let height = height.clamp(MIN_HEIGHT, limit);
-    let _ = window.set_size(LogicalSize::new(WIDTH, height));
     let Some((started, awaiting, anchor)) = placement else {
+        let scale = window.scale_factor().unwrap_or(1.0).max(0.1);
+        let native_height =
+            height * coordinate_scale(pixel_ratio, scale, cfg!(target_os = "windows"));
+        let height = native_height.clamp(MIN_HEIGHT, MAX_HEIGHT);
+        set_frame(&window, WIDTH, height, scale);
         return Ok(());
     };
+    let native_height =
+        height * coordinate_scale(pixel_ratio, anchor.scale, cfg!(target_os = "windows"));
+    let height = native_height.clamp(MIN_HEIGHT, height_limit(anchor.work));
+    if let Some(slot) = app.try_state::<Mutex<Slot>>() {
+        slot.lock().expect("panel slot").height = height;
+    }
+    set_frame(&window, anchor.width, height, anchor.scale);
     let current = app
         .try_state::<Mutex<Slot>>()
         .map(|slot| slot.lock().expect("panel slot").place_gen)
@@ -531,8 +599,7 @@ pub fn desktop_tray_panel_fit(window: WebviewWindow, height: f64) -> Result<(), 
     ) {
         return Ok(());
     }
-    let (x, y) = place(anchor.icon, (WIDTH, height), anchor.work);
-    let _ = window.set_position(LogicalPosition::new(x, y));
+    set_position(&window, anchor, height);
     Ok(())
 }
 
@@ -651,6 +718,26 @@ mod tests {
         let work = (0.0, 0.0, 1440.0, 900.0);
         let moved = place((980.0, 0.0, 24.0, 24.0), (288.0, 320.0), work);
         assert_eq!(moved.0, 848.0);
+    }
+
+    #[test]
+    fn windows_coordinate_scale_tracks_webview_ratio_over_monitor_scale() {
+        assert!((coordinate_scale(Some(1.1), 1.0, true) - 1.1).abs() < 1e-9);
+        assert!((coordinate_scale(Some(1.65), 1.5, true) - 1.1).abs() < 1e-9);
+        assert_eq!(coordinate_scale(Some(2.0), 2.0, true), 1.0);
+        assert_eq!(coordinate_scale(Some(1.5), 1.0, false), 1.0);
+        assert_eq!(coordinate_scale(None, 1.25, true), 1.0);
+        assert_eq!(coordinate_scale(Some(f64::NAN), 1.25, true), 1.0);
+        assert_eq!(coordinate_scale(Some(1.5), 0.0, true), 1.0);
+    }
+
+    #[test]
+    fn panel_narrows_on_small_work_areas_and_converts_logical_to_physical_pixels() {
+        assert_eq!(panel_width((0.0, 0.0, 1440.0, 900.0)), WIDTH);
+        assert_eq!(panel_width((0.0, 0.0, 300.0, 900.0)), 284.0);
+        assert_eq!(panel_width((0.0, 0.0, 10.0, 900.0)), 1.0);
+        assert_eq!(physical_size(320.0, 200.0, 1.25), (400, 250));
+        assert_eq!(physical_position(-100.4, 20.6, 1.5), (-151, 31));
     }
 
     #[test]

@@ -177,12 +177,18 @@ fn create_window(app: &tauri::App) -> tauri::Result<()> {
         .initialization_script(clat_core::client_ports::presentation::browser_runtime())
         .initialization_script(crate::window_frame::initialization_script())
         .initialization_script(include_str!("../ui/window-bar.js"))
+        .initialization_script(include_str!("../ui/page-zoom.js"))
         .initialization_script(include_str!("../../web/rail-popover.js"))
         .initialization_script(include_str!("../ui/update-controller.js"))
         .initialization_script(include_str!("../ui/update-rail.js"))
         .initialization_script(include_str!("../../web/open-source-notices.js"))
         .initialization_script(include_str!("../ui/bridge.js"))
         .initialization_script(include_str!("../ui/background.js"))
+        .on_page_load(|window, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                crate::page_zoom::restore(&window);
+            }
+        })
         .on_new_window(move |url, _| {
             if matches!(url.scheme(), "http" | "https")
                 && !crate::policy::permitted_page(url.as_str())
@@ -208,6 +214,7 @@ fn create_window(app: &tauri::App) -> tauri::Result<()> {
             false
         });
     let window = crate::window_frame::configure(builder).build()?;
+    crate::page_zoom::restore(&window);
     use tauri_plugin_window_state::WindowExt;
     window.restore_state(window_flags())?;
     fit_window(&window)?;
@@ -374,10 +381,12 @@ pub fn run() {
             crate::tray::panel::desktop_tray_panel_reveal,
             crate::tray::panel::desktop_tray_panel_act,
             crate::window_frame::desktop_window,
-            crate::background::desktop_background
+            crate::background::desktop_background,
+            crate::page_zoom::desktop_page_zoom
         ])
         .on_menu_event(|app, event| {
             crate::window_frame::navigate_menu(app, event.id().as_ref());
+            crate::page_zoom::menu_event(app, event.id().as_ref());
             if matches!(
                 event.id().as_ref(),
                 "desktop-about" | "desktop-check-update" | "desktop-quit"

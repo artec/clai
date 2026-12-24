@@ -124,10 +124,49 @@ fn application_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Submen
 }
 
 #[cfg(target_os = "macos")]
+fn zoom_menu(
+    app: &tauri::AppHandle,
+    locale: &clat_core::client_ports::presentation::LocaleContext,
+) -> tauri::Result<tauri::menu::Submenu<tauri::Wry>> {
+    use tauri::menu::{MenuItem, PredefinedMenuItem as Item, Submenu};
+    Submenu::with_id_and_items(
+        app,
+        "desktop-menu-zoom",
+        locale.text("desktop.menu_page_zoom"),
+        true,
+        &[
+            &MenuItem::with_id(
+                app,
+                "desktop-zoom-in",
+                locale.text("desktop.menu_zoom_in"),
+                true,
+                Some("CmdOrCtrl+="),
+            )?,
+            &MenuItem::with_id(
+                app,
+                "desktop-zoom-out",
+                locale.text("desktop.menu_zoom_out"),
+                true,
+                Some("CmdOrCtrl+-"),
+            )?,
+            &Item::separator(app)?,
+            &MenuItem::with_id(
+                app,
+                "desktop-zoom-reset",
+                locale.text("desktop.menu_zoom_reset"),
+                true,
+                Some("CmdOrCtrl+0"),
+            )?,
+        ],
+    )
+}
+
+#[cfg(target_os = "macos")]
 pub fn menu(app: &tauri::AppHandle) -> tauri::Result<()> {
     use tauri::menu::{Menu, MenuItem, PredefinedMenuItem as Item, Submenu};
     let l = context(app);
     let application = application_menu(app)?;
+    let zoom = zoom_menu(app, &l)?;
     let edit = Submenu::with_items(
         app,
         l.text("desktop.menu_edit"),
@@ -161,6 +200,8 @@ pub fn menu(app: &tauri::AppHandle) -> tauri::Result<()> {
                 true,
                 Some("CmdOrCtrl+]"),
             )?,
+            &Item::separator(app)?,
+            &zoom,
         ],
     )?;
     let window = Submenu::with_items(

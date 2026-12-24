@@ -349,6 +349,14 @@ older Host without the toolbar, a compact draggable title area remains available
 Native window commands share the existing main-window, exact-origin, and verified
 Host checks; no general-purpose native window API is exposed.
 
+The macOS **View** menu includes **Page Zoom**, with **Zoom In** (⌘=), **Zoom Out**
+(⌘-), and **Actual Size** (⌘0). Windows has no application menu bar, so its
+WebView2 default zoom handling is replaced by the same bridge actions for
+`Ctrl+=` (including the plus/numpad keys), `Ctrl+-`, and `Ctrl+0`. Zoom uses
+fixed browser-style levels from 50% to 200%, applies to the main window content,
+persists in desktop preferences, and is restored when navigating between the
+welcome page and the workbench.
+
 The toolbar and right work area remain available across content pages. Desktop
 update/about actions live under Settings → Updates and about in the redesigned
 workbench. macOS retains standard system editing/window menus. Native completion
@@ -733,12 +741,15 @@ launched in the current login session. It stays visible when you quit Desktop
 and disappears after the Host stops. On Windows, the same panel is the CLAT
 tray icon in the taskbar. Either mouse button opens that panel beside the icon.
 The panel is placed on the icon’s current position, and its height is fitted
-to the current rows, before it is shown. A moved menu-bar or tray icon does
+to the current rows, before it is shown. On Windows, WebView CSS pixels are
+converted through the monitor scale and device pixel ratio, the width is
+narrowed to fit the work area, and a pixel-ratio change after moving between
+displays re-fits the panel. A moved menu-bar or tray icon does
 not flash the previous location, and the first frame is not a shorter clipped
 panel that then grows. Click the
 icon again, or click outside the panel, to close it. The panel is one
 page on both systems: **CLAT** and the running Host version at the top left, a
-settings gear at the top right, **Allowance** and **Recent** tabs, **Open main
+settings gear at the top right, **Quota** and **Recent** tabs, **Open main
 window** at the bottom left, and a power icon with **Quit** at the bottom right.
 
 The panel page is created when the tray icon starts and stays hidden until the

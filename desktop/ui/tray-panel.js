@@ -156,7 +156,12 @@ function fill(list, rows, empty, render) {
 
 function fitCard() {
   const height = Math.ceil(card.getBoundingClientRect().height);
-  if (height > 0) return invoke("desktop_tray_panel_fit", { height });
+  if (height > 0) {
+    return invoke("desktop_tray_panel_fit", {
+      height,
+      pixelRatio: window.devicePixelRatio || 1,
+    });
+  }
   return Promise.resolve();
 }
 
@@ -207,5 +212,21 @@ version.addEventListener("click", () => {
 window.__TAURI__.event.listen("tray-panel-refresh", () => {
   render().catch(() => {});
 });
+
+let lastPixelRatio = window.devicePixelRatio || 1;
+function observePixelRatio(ratio) {
+  const query = window.matchMedia?.(`(resolution: ${ratio}dppx)`);
+  query?.addEventListener("change", updatePixelRatio, { once: true });
+}
+function updatePixelRatio() {
+  const next = window.devicePixelRatio || 1;
+  if (next === lastPixelRatio) return;
+  lastPixelRatio = next;
+  observePixelRatio(next);
+  void fitCard().catch(() => {});
+}
+window.addEventListener("resize", updatePixelRatio);
+observePixelRatio(lastPixelRatio);
+
 render().catch(() => {});
 void card;
