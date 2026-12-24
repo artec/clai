@@ -1,7 +1,70 @@
 //! Unauthenticated observations, never a substitute for the process status.
+use super::StreamKind;
 use serde_json::{Value, json};
 
 const MAX_OBSERVATIONS: usize = 8;
+const MAX_HISTORY_LINE: usize = 4096;
+
+/// Cumulative terminal-evidence flags for guidance. Unlike the per-poll
+/// `verification_witness`, this remembers summaries observed in an earlier
+/// poll so a terminal empty poll can still flag a failed test summary.
+#[derive(Default)]
+pub(super) struct History {
+    lines: [Vec<u8>; 3],
+    dropping: [bool; 3],
+    failed: bool,
+    zero: bool,
+}
+
+impl History {
+    pub(super) fn append(&mut self, stream: StreamKind, bytes: &[u8]) {
+        let index = match stream {
+            StreamKind::Stdout => 0,
+            StreamKind::Stderr => 1,
+            #[cfg(not(windows))]
+            StreamKind::Pty => 2,
+            #[cfg(windows)]
+            StreamKind::Pty => return,
+        };
+        for &byte in bytes {
+            if byte == b'\n' {
+                let line = std::mem::take(&mut self.lines[index]);
+                if !self.dropping[index] {
+                    self.observe(&line);
+                }
+                self.dropping[index] = false;
+            } else if !self.dropping[index] {
+                if self.lines[index].len() == MAX_HISTORY_LINE {
+                    self.lines[index].clear();
+                    self.dropping[index] = true;
+                } else {
+                    self.lines[index].push(byte);
+                }
+            }
+        }
+    }
+
+    fn observe(&mut self, bytes: &[u8]) {
+        let text = String::from_utf8_lossy(bytes);
+        let line = text.trim_end_matches('\r');
+        let Some(row) = observe(line) else {
+            return;
+        };
+        match row["status"].as_str() {
+            Some("failed" | "compile_failed") => self.failed = true,
+            Some("zero_matches") => self.zero = true,
+            _ => {}
+        }
+    }
+
+    pub(super) fn failed(&self) -> bool {
+        self.failed
+    }
+
+    pub(super) fn zero(&self) -> bool {
+        self.zero
+    }
+}
 
 pub(crate) fn unknown() -> Value {
     summarize(&[], false)
@@ -136,6 +199,22 @@ fn count(field: &str, suffix: &str) -> Option<u64> {
 mod tests {
     use super::*;
     const SUMMARY: &str = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.01s";
+
+    #[test]
+    fn verification_history_records_summary_split_across_appends() {
+        let failed = "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n";
+        let mut history = History::default();
+        let split = failed.len() / 2;
+        history.append(StreamKind::Stdout, &failed.as_bytes()[..split]);
+        assert!(!history.failed());
+        history.append(StreamKind::Stdout, &failed.as_bytes()[split..]);
+        assert!(history.failed());
+        history.append(
+            StreamKind::Stdout,
+            b"test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n",
+        );
+        assert!(history.zero());
+    }
 
     #[test]
     fn verification_signatures_ignore_sgr_without_interpreting_terminal_commands() {

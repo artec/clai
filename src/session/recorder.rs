@@ -547,6 +547,26 @@ impl SessionRecorder {
     /// `RunFailed` carrying the journal error so the event stream and the
     /// completion channel agree.
     pub(crate) fn finish(&mut self, reason: TurnEndReason) -> (Option<String>, Vec<RunEvent>) {
+        // PR-03：安全拒答绝不写入正式 assistant/message，仅记录 assistant/attempt。
+        let refused = matches!(
+            &reason,
+            TurnEndReason::Error { error }
+                if error.get("hint").and_then(Value::as_str) == Some("content_refused")
+        );
+        if refused {
+            self.text.clear();
+            self.reasoning.clear();
+            self.assistant_stream.push(
+                crate::session::event::now_ms(),
+                serde_json::json!({
+                    "type": "finish",
+                    "reason": {
+                        "kind": "error",
+                        "failure": {"message": "model refused to answer", "code": "content_refused"}
+                    }
+                }),
+            );
+        }
         // B2（DSH 0.1.1-rc.1 对齐）：aborted 终态的部分产出前缀定稿为
         // `interrupted: true` 的 assistant/message（恢复合成收尾不经过
         // 本路径，语义不变）。
@@ -613,7 +633,7 @@ impl SessionRecorder {
                 serde_json::json!({"type":"usage","usage":usage_value(usage)}),
             );
         }
-        self.assistant_stream.push(crate::session::event::now_ms(),serde_json::json!({"type":"finish","reason":{"kind":"error","failure":{"message":"request capacity exceeded","code":match kind {crate::model::ModelErrorKind::ContextCapacity=>"context_capacity",crate::model::ModelErrorKind::ImageCapacity=>"image_capacity",_=>"other"}}}}));
+        self.assistant_stream.push(crate::session::event::now_ms(),serde_json::json!({"type":"finish","reason":{"kind":"error","failure":{"message":"request capacity exceeded","code":kind.as_code()}}}));
         self.assistant_attempt();
         let actual = usage.map(|usage| usage.input_tokens.saturating_add(usage.output_tokens));
         if actual.is_none()
@@ -639,13 +659,7 @@ impl SessionRecorder {
                 serde_json::json!({"type":"usage","usage":usage_value(usage)}),
             );
         }
-        let code = match kind {
-            crate::model::ModelErrorKind::Transport => "transport",
-            crate::model::ModelErrorKind::Server => "server",
-            crate::model::ModelErrorKind::RateLimited => "rate_limited",
-            crate::model::ModelErrorKind::QuotaExhausted => "quota_exhausted",
-            _ => "other",
-        };
+        let code = kind.as_code();
         self.assistant_stream.push(
             crate::session::event::now_ms(),
             serde_json::json!({

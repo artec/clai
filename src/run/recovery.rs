@@ -1,7 +1,10 @@
 //! Retry only the failed model request, after durable, strictly smaller maintenance.
 use super::request::RequestInputs;
 use super::*;
-use crate::model::{ModelError, ModelErrorKind, ModelResponse};
+use crate::model::{ModelError, ModelErrorHint, ModelErrorKind, ModelResponse};
+
+const MAX_CONTEXT_OVERFLOW_RETRIES: usize = 1;
+
 impl Run<'_> {
     pub(super) fn stream_with_recovery(
         &mut self,
@@ -12,6 +15,7 @@ impl Run<'_> {
         if let Some(target) = self.preflight_failover(&input) {
             input = self.apply_failover_target(target, input, state, events)?;
         }
+        let mut context_overflow_retries = 0usize;
         loop {
             let (result, partial, delivered, usage) =
                 self.capacity_attempt(&input, state.turn, events);
@@ -28,18 +32,21 @@ impl Run<'_> {
             {
                 failover.record_cancelled();
             }
-            // The configured model window is authoritative. A provider
-            // capacity rejection is reported verbatim: never guess a smaller
-            // tier or rewrite history based on the server's error text.
-            let eligible = error.kind() == ModelErrorKind::ImageCapacity
-                && !delivered
-                && !self.cancel.is_cancelled();
-            if !partial.is_empty() {
+            let is_context_capacity = error.kind() == ModelErrorKind::ContextCapacity;
+            let eligible = !delivered
+                && !self.cancel.is_cancelled()
+                && (error.kind() == ModelErrorKind::ImageCapacity
+                    || (is_context_capacity
+                        && context_overflow_retries < MAX_CONTEXT_OVERFLOW_RETRIES));
+            if !partial.is_empty() && error.kind() != ModelErrorKind::ContentRefused {
                 state.items.push(ModelItem::assistant_text(partial));
             }
             if eligible {
                 match self.recover_request(&error, &input, state) {
                     Ok(Some(next)) => {
+                        if is_context_capacity {
+                            context_overflow_retries += 1;
+                        }
                         input = next;
                         continue;
                     }
@@ -59,7 +66,9 @@ impl Run<'_> {
             }
             let mut failure = state.fail(events, &self.steering, format!("model error: {error}"));
             failure.model_kind = Some(error.kind());
-            failure.model_hint = error.model_hint();
+            failure.model_hint = error
+                .model_hint()
+                .or_else(|| is_context_capacity.then_some(ModelErrorHint::ContextCapacity));
             return Err(failure);
         }
     }

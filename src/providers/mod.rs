@@ -158,12 +158,20 @@ pub(crate) fn serialize_request_body(body: &Value, adapter: &str) -> Result<Stri
 
 /// Replay malformed ask_user calls with an empty object. The tool rejects it
 /// before showing a prompt and returns a correction to the model.
-fn decode_tool_arguments(name: &str, raw: &str) -> Result<Value, serde_json::Error> {
+/// All other tool calls must decode to a JSON object.
+pub(super) fn decode_tool_arguments_object(name: &str, raw: &str) -> Result<Value, String> {
     if name == "ask_user" && serde_json::from_str::<crate::interaction::AskUserInput>(raw).is_err()
     {
         return Ok(serde_json::json!({}));
     }
-    serde_json::from_str(raw)
+    let value: Value = serde_json::from_str(raw)
+        .map_err(|error| format!("invalid JSON arguments for tool `{name}`: {error}"))?;
+    if !value.is_object() {
+        return Err(format!(
+            "tool `{name}` arguments must be a JSON object"
+        ));
+    }
+    Ok(value)
 }
 
 #[cfg(test)]
@@ -358,13 +366,16 @@ impl<R: Read> Read for CancelAwareReader<'_, R> {
     }
 }
 
+pub(super) fn is_stream_idle_timeout(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(|source| source.downcast_ref::<StreamIdleTimedOut>().is_some())
+}
+
 pub(super) fn is_stream_poll_timeout(error: &io::Error) -> bool {
     // DV-7：空闲超时错误带 StreamIdleTimedOut 标记——它不是可继续
     // 轮询的常态，必须逃离适配器的 continue 臂。
-    if error
-        .get_ref()
-        .is_some_and(|source| source.downcast_ref::<StreamIdleTimedOut>().is_some())
-    {
+    if is_stream_idle_timeout(error) {
         return false;
     }
     matches!(
@@ -565,7 +576,7 @@ fn parse_kimi_quota(value: &serde_json::Value) -> Option<String> {
 // Model，失败实例绝不复用。取消语义遵循 INV-R2：取消返回携带
 // `FinishReason::Cancelled` 的正常响应，绝不降格为 ModelError。
 
-/// HTTP status → 领域错误分类。401/403 先于其余 4xx 判定。
+/// HTTP status → 领域错误分类。401/403 与 402 先于其余 4xx 判定。
 fn quota_error_kind(body: &str, kind: ModelErrorKind) -> ModelErrorKind {
     if matches!(kind, ModelErrorKind::RateLimited | ModelErrorKind::Client)
         && serde_json::from_str::<serde_json::Value>(body)
@@ -573,7 +584,7 @@ fn quota_error_kind(body: &str, kind: ModelErrorKind) -> ModelErrorKind {
             .is_some_and(|value| {
                 matches!(
                     value["error"]["code"].as_str(),
-                    Some("insufficient_quota" | "quota_exhausted")
+                    Some("insufficient_quota" | "quota_exhausted" | "insufficient_balance")
                 )
             })
     {
@@ -586,11 +597,25 @@ fn quota_error_kind(body: &str, kind: ModelErrorKind) -> ModelErrorKind {
 pub(crate) fn error_kind_from_status(status: u16) -> ModelErrorKind {
     match status {
         429 => ModelErrorKind::RateLimited,
+        402 => ModelErrorKind::QuotaExhausted,
         401 | 403 => ModelErrorKind::Authentication,
         400..=499 => ModelErrorKind::Client,
         500..=599 => ModelErrorKind::Server,
         _ => ModelErrorKind::Other,
     }
+}
+
+/// 从响应头提取厂商请求 ID（`request-id` / `x-request-id` / `x-deepseek-request-id`）。
+pub(crate) fn request_id_from_headers(headers: &ureq::http::HeaderMap) -> Option<String> {
+    for name in ["request-id", "x-request-id", "x-deepseek-request-id"] {
+        if let Some(value) = headers.get(name).and_then(|v| v.to_str().ok()) {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_owned());
+            }
+        }
+    }
+    None
 }
 
 /// 从响应头提取 `Retry-After`（delta-seconds 或 HTTP-date 两种标准形态）。
@@ -678,6 +703,8 @@ pub(crate) struct RetryPolicy {
     pub max_attempts: usize,
     /// 第 n 次失败后的退避（下标 n-1）；超出表长时取最后一项。
     pub backoff: Vec<Duration>,
+    /// 退避抖动比例（默认 0.1，即 ±10%，钳制在 `[0.0, 0.5]`；仅作用于退避表，不作用于 `Retry-After`）。
+    pub jitter_ratio: f64,
     /// 单次 `Retry-After` 提示的上限。
     pub retry_after_cap: Duration,
     /// 覆盖全部尝试与退避的总期限；None 表示只受 CancelToken 约束。
@@ -689,6 +716,8 @@ pub(crate) struct RetryPolicy {
     /// 当存在可用故障转移备选时，遇 `RateLimited` 且 `Retry-After >= cutoff`
     /// 立即返回错误以触发快速切换，而非原地等待。
     pub failover_retry_after_cutoff: Option<Duration>,
+    /// 可选的可重试错误集合覆盖；None 时采用默认集合（Transport / Timeout / RateLimited / Server / EmptyResponse / InvalidToolArguments）。
+    pub retryable_kinds: Option<Vec<ModelErrorKind>>,
 }
 
 impl Default for RetryPolicy {
@@ -700,10 +729,12 @@ impl Default for RetryPolicy {
                 Duration::from_secs(2),
                 Duration::from_secs(4),
             ],
+            jitter_ratio: 0.1,
             retry_after_cap: Duration::from_secs(30),
             total_deadline: None,
             total_attempt_cap: None,
             failover_retry_after_cutoff: None,
+            retryable_kinds: None,
         }
     }
 }
@@ -714,10 +745,12 @@ impl RetryPolicy {
         Self {
             max_attempts: 2,
             backoff: vec![Duration::from_secs(1)],
+            jitter_ratio: 0.1,
             retry_after_cap: Duration::from_secs(30),
             total_deadline: None,
             total_attempt_cap: None,
             failover_retry_after_cutoff: Some(Duration::from_secs(15)),
+            retryable_kinds: None,
         }
     }
 }
@@ -725,6 +758,29 @@ impl RetryPolicy {
 pub(crate) type ModelBuildFn = Box<dyn Fn() -> Result<Box<dyn Model>, ModelError>>;
 
 const SLEEP_CHUNK: Duration = Duration::from_millis(250);
+
+/// 对基础退避施加 ±jitter_ratio 均匀抖动（零外部依赖 SplitMix64）。
+fn apply_backoff_jitter(base: Duration, jitter_ratio: f64, attempt: usize) -> Duration {
+    let ratio = jitter_ratio.clamp(0.0, 0.5);
+    if ratio == 0.0 || base.is_zero() {
+        return base;
+    }
+    static JITTER_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let seq = JITTER_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.subsec_nanos() as u64)
+        .unwrap_or(0);
+    let mut state = seq.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ nanos
+        ^ (attempt as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    state = (state ^ (state >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    state = (state ^ (state >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    state ^= state >> 31;
+    let unit = ((state >> 11) as f64 / ((1u64 << 53) as f64)) * 2.0 - 1.0;
+    let factor = (1.0 + ratio * unit).max(0.0);
+    Duration::from_secs_f64((base.as_secs_f64() * factor).max(0.0))
+}
 
 /// 以默认策略包装一个 Model 工厂。每次尝试都通过工厂构造新实例。
 pub(crate) fn retry_model(
@@ -763,6 +819,11 @@ struct RetryModel {
     total_attempts: usize,
 }
 
+enum RetryOutcome {
+    Retry,
+    Cancelled,
+}
+
 impl RetryModel {
     fn new(
         provider: impl Into<String>,
@@ -785,10 +846,18 @@ impl RetryModel {
         }
     }
 
-    fn retryable(kind: ModelErrorKind) -> bool {
+    fn is_retryable(&self, kind: ModelErrorKind) -> bool {
+        if let Some(allowed) = &self.policy.retryable_kinds {
+            return allowed.contains(&kind);
+        }
         matches!(
             kind,
-            ModelErrorKind::Transport | ModelErrorKind::RateLimited | ModelErrorKind::Server
+            ModelErrorKind::Transport
+                | ModelErrorKind::Timeout
+                | ModelErrorKind::RateLimited
+                | ModelErrorKind::Server
+                | ModelErrorKind::EmptyResponse
+                | ModelErrorKind::InvalidToolArguments
         )
     }
 
@@ -806,12 +875,14 @@ impl RetryModel {
         if let Some(hint) = error.retry_hint() {
             return hint.retry_after.min(self.policy.retry_after_cap);
         }
-        self.policy
+        let base = self
+            .policy
             .backoff
             .get(attempt.saturating_sub(1))
             .or_else(|| self.policy.backoff.last())
             .copied()
-            .unwrap_or(Duration::from_secs(1))
+            .unwrap_or(Duration::from_secs(1));
+        apply_backoff_jitter(base, self.policy.jitter_ratio, attempt)
     }
 
     fn exhausted(error: ModelError, attempts: usize, suffix: &str) -> ModelError {
@@ -824,7 +895,44 @@ impl RetryModel {
         if let Some(model_hint) = error.model_hint() {
             annotated = annotated.with_model_hint(model_hint);
         }
+        if let Some(request_id) = error.provider_request_id() {
+            annotated = annotated.with_provider_request_id(request_id);
+        }
         annotated
+    }
+
+    fn handle_attempt_failure(
+        &mut self,
+        error: ModelError,
+        attempt: usize,
+        is_build: bool,
+        cancel: &CancelToken,
+        start: Instant,
+        events: &mut dyn ModelEventSink,
+    ) -> Result<RetryOutcome, ModelError> {
+        if !self.is_retryable(error.kind()) {
+            return Err(error);
+        }
+        if self.should_fast_failover(&error) {
+            let suffix = if is_build { " (build failover)" } else { " (failover)" };
+            return Err(Self::exhausted(error, attempt, suffix));
+        }
+        if attempt >= self.policy.max_attempts {
+            let suffix = if is_build { " (build)" } else { "" };
+            return Err(Self::exhausted(error, attempt, suffix));
+        }
+        let delay = self.delay_for(&error, attempt);
+        if let Some(deadline_at) = self.deadline_at
+            && (self.now)() + delay >= deadline_at
+        {
+            return Err(Self::exhausted(error, attempt, " (deadline exceeded)"));
+        }
+        emit_retry_scheduled(events, self, attempt, &error, delay);
+        if self.sleep_interruptibly(delay, cancel, start) {
+            return Ok(RetryOutcome::Cancelled);
+        }
+        events.emit(ModelEvent::RetryStarted { retry: attempt });
+        Ok(RetryOutcome::Retry)
     }
 
     /// 分段休眠（≤250ms），段间检查取消与总 deadline；返回 true 表示已被
@@ -880,7 +988,7 @@ impl Model for RetryModel {
             .as_ref()
             .map(|guard| guard.token())
             .unwrap_or(request.cancel);
-        let inner_request = ModelRequest {
+        let request = ModelRequest {
             instructions: request.instructions,
             items: request.items,
             tools: request.tools,
@@ -891,7 +999,6 @@ impl Model for RetryModel {
             // 2026-11-18 wire 探针实证）。
             session_id: request.session_id,
         };
-        let request = inner_request;
         loop {
             if request.cancel.is_cancelled() {
                 return Ok(cancelled_response());
@@ -906,63 +1013,35 @@ impl Model for RetryModel {
             attempt += 1;
             self.total_attempts += 1;
             // INV-R6 / CB1-12：构造是本地行为，非瞬态构造失败直接上抛；
-            // 瞬态（Transport/RateLimited/Server）构造失败与 stream 失败
-            // 走同一重试路径——尚未发出任何流事件，重试无重复风险。
+            // 瞬态构造失败与 stream 失败走同一重试路径——尚未发出任何可见输出，重试无重复风险。
             let mut model = match (self.build)() {
                 Ok(model) => model,
-                Err(error) => {
-                    if !Self::retryable(error.kind()) {
-                        return Err(error);
-                    }
-                    if self.should_fast_failover(&error) {
-                        return Err(Self::exhausted(error, attempt, " (build failover)"));
-                    }
-                    if attempt >= self.policy.max_attempts {
-                        return Err(Self::exhausted(error, attempt, " (build)"));
-                    }
-                    let delay = self.delay_for(&error, attempt);
-                    if let Some(deadline_at) = self.deadline_at
-                        && (self.now)() + delay >= deadline_at
-                    {
-                        return Err(Self::exhausted(error, attempt, " (deadline exceeded)"));
-                    }
-                    emit_retry_scheduled(events, self, attempt, &error, delay);
-                    if self.sleep_interruptibly(delay, request.cancel, start) {
-                        return Ok(cancelled_response());
-                    }
-                    events.emit(ModelEvent::RetryStarted { retry: attempt });
-                    continue;
-                }
+                Err(error) => match self
+                    .handle_attempt_failure(error, attempt, true, request.cancel, start, events)?
+                {
+                    RetryOutcome::Retry => continue,
+                    RetryOutcome::Cancelled => return Ok(cancelled_response()),
+                },
             };
             let mut counting = CountingSink::new(events);
             match model.stream(request, &mut counting) {
                 Ok(response) => return Ok(response),
                 Err(error) => {
-                    // INV-R1：已向 sink 发出流事件的失败不可重试——重发会
-                    // 让调用方看到重复的模型输出。
-                    if counting.emitted() > 0 {
+                    // INV-R1：已向 sink 发出可见模型输出的失败不可重试——重发会让调用方看到重复输出。
+                    if counting.visible_emitted() > 0 {
                         return Err(error);
                     }
-                    if !Self::retryable(error.kind()) {
-                        return Err(error);
+                    match self.handle_attempt_failure(
+                        error,
+                        attempt,
+                        false,
+                        request.cancel,
+                        start,
+                        events,
+                    )? {
+                        RetryOutcome::Retry => {}
+                        RetryOutcome::Cancelled => return Ok(cancelled_response()),
                     }
-                    if self.should_fast_failover(&error) {
-                        return Err(Self::exhausted(error, attempt, " (failover)"));
-                    }
-                    if attempt >= self.policy.max_attempts {
-                        return Err(Self::exhausted(error, attempt, ""));
-                    }
-                    let delay = self.delay_for(&error, attempt);
-                    if let Some(deadline_at) = self.deadline_at
-                        && (self.now)() + delay >= deadline_at
-                    {
-                        return Err(Self::exhausted(error, attempt, " (deadline exceeded)"));
-                    }
-                    emit_retry_scheduled(events, self, attempt, &error, delay);
-                    if self.sleep_interruptibly(delay, request.cancel, start) {
-                        return Ok(cancelled_response());
-                    }
-                    events.emit(ModelEvent::RetryStarted { retry: attempt });
                 }
             }
         }
@@ -1074,22 +1153,35 @@ impl Drop for DeadlineGuard {
 /// 向调用方发出过流事件"。
 struct CountingSink<'a> {
     inner: &'a mut dyn ModelEventSink,
-    count: usize,
+    visible_count: usize,
 }
 
 impl<'a> CountingSink<'a> {
     fn new(inner: &'a mut dyn ModelEventSink) -> Self {
-        Self { inner, count: 0 }
+        Self {
+            inner,
+            visible_count: 0,
+        }
     }
 
-    fn emitted(&self) -> usize {
-        self.count
+    fn visible_emitted(&self) -> usize {
+        self.visible_count
     }
 }
 
 impl ModelEventSink for CountingSink<'_> {
     fn emit(&mut self, event: ModelEvent) {
-        self.count += 1;
+        if matches!(
+            event,
+            ModelEvent::TextDelta { .. }
+                | ModelEvent::RefusalDelta { .. }
+                | ModelEvent::ReasoningDelta { .. }
+                | ModelEvent::ReasoningSummaryDelta { .. }
+                | ModelEvent::ToolCallCompleted { .. }
+                | ModelEvent::ResponseCompleted { .. }
+        ) {
+            self.visible_count += 1;
+        }
         self.inner.emit(event);
     }
 }
@@ -2868,5 +2960,160 @@ mod tests {
         ) -> Result<ModelResponse, ModelError> {
             Err(self.error.clone())
         }
+    }
+
+    #[test]
+    fn quota_error_kind_recognizes_insufficient_balance_and_request_id_headers() {
+        assert_eq!(
+            quota_error_kind(
+                r#"{"error":{"code":"insufficient_balance"}}"#,
+                ModelErrorKind::Client
+            ),
+            ModelErrorKind::QuotaExhausted
+        );
+        let mut headers = ureq::http::HeaderMap::new();
+        headers.insert("x-deepseek-request-id", "  ds-req-9  ".parse().unwrap());
+        assert_eq!(request_id_from_headers(&headers).as_deref(), Some("ds-req-9"));
+        headers.insert("x-request-id", "x-req-2".parse().unwrap());
+        assert_eq!(request_id_from_headers(&headers).as_deref(), Some("x-req-2"));
+        headers.insert("request-id", "req-1".parse().unwrap());
+        assert_eq!(request_id_from_headers(&headers).as_deref(), Some("req-1"));
+    }
+
+    #[test]
+    fn decode_tool_arguments_object_requires_json_object_except_ask_user() {
+        assert!(decode_tool_arguments_object("shell", r#"{"cmd":"ls"}"#).is_ok());
+        assert!(decode_tool_arguments_object("shell", r#"[1, 2, 3]"#).is_err());
+        assert!(decode_tool_arguments_object("shell", r#""plain""#).is_err());
+        assert!(decode_tool_arguments_object("shell", r#"{"broken":"#).is_err());
+        assert_eq!(
+            decode_tool_arguments_object("ask_user", "not-json").unwrap(),
+            serde_json::json!({})
+        );
+    }
+
+    #[test]
+    fn backoff_jitter_stays_within_bounds_and_does_not_alter_retry_after() {
+        let base = Duration::from_secs(10);
+        for attempt in 1..=32 {
+            let jittered = apply_backoff_jitter(base, 0.1, attempt);
+            assert!(
+                jittered >= Duration::from_secs(9) && jittered <= Duration::from_secs(11),
+                "jittered delay {jittered:?} out of ±10% range"
+            );
+        }
+        assert_eq!(apply_backoff_jitter(base, 0.0, 1), base);
+    }
+
+    #[test]
+    fn retry_recovers_empty_response_and_invalid_tool_args_after_non_visible_events() {
+        struct NonVisibleThenError {
+            attempts: Arc<AtomicUsize>,
+            error_kind: ModelErrorKind,
+        }
+        impl Model for NonVisibleThenError {
+            fn provider(&self) -> &str {
+                "test"
+            }
+            fn model_id(&self) -> &str {
+                "test-1"
+            }
+            fn stream(
+                &mut self,
+                _: ModelRequest<'_>,
+                events: &mut dyn ModelEventSink,
+            ) -> Result<ModelResponse, ModelError> {
+                let n = self.attempts.fetch_add(1, Ordering::SeqCst);
+                events.emit(ModelEvent::ResponseStarted { response_id: None });
+                if n == 0 {
+                    events.emit(ModelEvent::ToolCallStarted {
+                        call_id: "c1".into(),
+                        name: Some("shell".into()),
+                    });
+                    events.emit(ModelEvent::ToolArgumentsDelta {
+                        call_id: "c1".into(),
+                        delta: "{broken".into(),
+                    });
+                    events.emit(ModelEvent::Usage(crate::model::Usage::default()));
+                    return Err(ModelError::with_kind(self.error_kind, "transient anomaly"));
+                }
+                events.emit(ModelEvent::ResponseCompleted {
+                    finish_reason: FinishReason::Completed,
+                });
+                Ok(ModelResponse {
+                    text: "recovered".into(),
+                    tool_calls: Vec::new(),
+                    finish_reason: FinishReason::Completed,
+                    usage: None,
+                    provider_response_id: None,
+                    provider_state: Vec::new(),
+                    reasoning: None,
+                })
+            }
+        }
+
+        for kind in [
+            ModelErrorKind::EmptyResponse,
+            ModelErrorKind::InvalidToolArguments,
+            ModelErrorKind::Timeout,
+        ] {
+            let attempts = Arc::new(AtomicUsize::new(0));
+            let counter = Arc::clone(&attempts);
+            let time = FakeTime::new();
+            let mut model = RetryModel::new(
+                "test",
+                "test-1",
+                Box::new(move || {
+                    Ok(Box::new(NonVisibleThenError {
+                        attempts: Arc::clone(&counter),
+                        error_kind: kind,
+                    }))
+                }),
+                RetryPolicy {
+                    backoff: vec![Duration::from_millis(1)],
+                    ..RetryPolicy::default()
+                },
+                time.sleeper(),
+                time.clock(),
+            );
+            let scope = RequestScope::new(CancelToken::new());
+            let response = model
+                .stream(scope.request(), &mut Vec::new())
+                .expect("should retry and succeed");
+            assert_eq!(response.text, "recovered");
+            assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        }
+    }
+
+    #[test]
+    fn retry_policy_retryable_kinds_override_and_exhausted_request_id() {
+        let error = ModelError::server("upstream 502")
+            .with_provider_request_id("req-xyz-42");
+        let annotated = RetryModel::exhausted(error, 4, "");
+        assert_eq!(annotated.provider_request_id(), Some("req-xyz-42"));
+
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&attempts);
+        let time = FakeTime::new();
+        let mut model = RetryModel::new(
+            "test",
+            "test-1",
+            Box::new(move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+                Ok(Box::new(ErrorOnceModel {
+                    error: ModelError::empty_response("empty"),
+                }))
+            }),
+            RetryPolicy {
+                retryable_kinds: Some(vec![ModelErrorKind::RateLimited]),
+                ..RetryPolicy::default()
+            },
+            time.sleeper(),
+            time.clock(),
+        );
+        let scope = RequestScope::new(CancelToken::new());
+        let err = model.stream(scope.request(), &mut Vec::new()).unwrap_err();
+        assert_eq!(err.kind(), ModelErrorKind::EmptyResponse);
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
     }
 }

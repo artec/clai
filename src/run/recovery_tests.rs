@@ -101,14 +101,19 @@ fn journey(delivered: bool, progress: bool, kind: ModelErrorKind) -> (bool, usiz
 }
 
 #[test]
-fn configured_window_provider_overflow_is_reported_without_probe_or_retry() {
-    // A context error is not permission to change the user-selected window.
+fn configured_window_provider_overflow_recovers_once_without_guessing_window() {
+    // Context overflow triggers one forced compaction recovery when progress is made
+    // and nothing has been delivered yet; zero progress or delivered output stops immediately.
     assert_eq!(
         journey(false, true, ModelErrorKind::ContextCapacity),
-        (false, 1, 0)
+        (true, 2, 1)
     );
     assert_eq!(
         journey(false, false, ModelErrorKind::ContextCapacity),
+        (false, 1, 1)
+    );
+    assert_eq!(
+        journey(true, true, ModelErrorKind::ContextCapacity),
         (false, 1, 0)
     );
     assert_eq!(
@@ -404,4 +409,86 @@ fn failover_records_cancel_without_switching() {
             .iter()
             .any(|e| matches!(e, RunEvent::ModelFailover { .. }))
     );
+}
+
+#[test]
+fn context_capacity_recovery_retries_at_most_once_and_sets_hint() {
+    struct AlwaysOverflowModel {
+        calls: usize,
+    }
+    impl Model for AlwaysOverflowModel {
+        fn provider(&self) -> &str {
+            "offline"
+        }
+        fn model_id(&self) -> &str {
+            "overflow"
+        }
+        fn stream(
+            &mut self,
+            _: ModelRequest<'_>,
+            _: &mut dyn ModelEventSink,
+        ) -> Result<ModelResponse, ModelError> {
+            self.calls += 1;
+            Err(ModelError::with_kind(
+                ModelErrorKind::ContextCapacity,
+                "context length exceeded",
+            ))
+        }
+    }
+    let tools = ToolRegistry::new();
+    let project = Project::new(".");
+    let mut model = AlwaysOverflowModel { calls: 0 };
+    let recover_calls = Arc::new(AtomicUsize::new(0));
+    let err = Run::new(&mut model, &tools, &AllowAll, &project)
+        .with_context_manager(Some(Box::new(Maintenance {
+            calls: recover_calls.clone(),
+            progress: true,
+        })))
+        .execute_with_items(
+            vec![
+                ModelItem::user_text("history ".repeat(2000)),
+                ModelItem::user_text("more ".repeat(1000)),
+                ModelItem::user_text("keep"),
+            ],
+            crate::message::MessageContent::text("keep"),
+            None,
+            &mut Vec::new(),
+        )
+        .expect_err("second overflow must surface");
+    assert_eq!(model.calls, 2);
+    assert_eq!(recover_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(err.model_kind, Some(ModelErrorKind::ContextCapacity));
+    assert_eq!(err.model_hint, Some(crate::model::ModelErrorHint::ContextCapacity));
+}
+
+#[test]
+fn content_refused_surfaces_kind_and_hint() {
+    struct RefusalModel;
+    impl Model for RefusalModel {
+        fn provider(&self) -> &str {
+            "offline"
+        }
+        fn model_id(&self) -> &str {
+            "refusal"
+        }
+        fn stream(
+            &mut self,
+            _: ModelRequest<'_>,
+            sink: &mut dyn ModelEventSink,
+        ) -> Result<ModelResponse, ModelError> {
+            sink.emit(ModelEvent::TextDelta {
+                delta: "partial refusal".into(),
+            });
+            Err(ModelError::content_refused("policy refusal")
+                .with_model_hint(crate::model::ModelErrorHint::ContentRefused))
+        }
+    }
+    let tools = ToolRegistry::new();
+    let project = Project::new(".");
+    let mut model = RefusalModel;
+    let err = Run::new(&mut model, &tools, &AllowAll, &project)
+        .execute("hi", &mut Vec::new())
+        .expect_err("refusal must fail the run");
+    assert_eq!(err.model_kind, Some(ModelErrorKind::ContentRefused));
+    assert_eq!(err.model_hint, Some(crate::model::ModelErrorHint::ContentRefused));
 }

@@ -1642,10 +1642,11 @@ function onSettled(ctl) {
         break;
       default: console.warn('[clat] unknown settled outcome:', outcome.type);
     }
-    // GFB：失败终态的定向提示行——不依赖哪条腿先立终态卡（verdict 去重
+    // 失败终态的定向提示行——不依赖哪条腿先立终态卡（verdict 去重
     // 与提示行独立；settled 帧自带 hint 码，重复帧已被 fresh 门拦下）。
-    if (outcome.type === 'failed' && outcome.hint === 'gateway_first_byte') {
-      addNoticeLine(gatewayFirstByteHintText());
+    if (outcome.type === 'failed' && outcome.hint) {
+      const hintText = turnHintText(outcome.hint);
+      if (hintText) addNoticeLine(hintText);
     }
     if (outcome.type === 'completed' && rpcId && context.isActive() && !dom.transcript.closest('.hidden,[hidden]') && state.utilitySettings?.automatic_followups !== false && builtinReady('builtin.utility_model')) void loadRoundFollowups(rpcId);
     accountUnfinishedWork(outcome.type, rpcId ? `settled:${rpcId}` : `live:${outcome.type}`);
@@ -2108,17 +2109,32 @@ function addTurnEndNotice(event) {
   const completed = event.reason === 'completed';
   const line = addNoticeLine(CLATI18n.msg("web.line_turn_value_value",{value1:(event.turn),value2:(turnEndText(event.reason))},"turn {value1} · {value2}"), event.type, completed);
   if (!completed) line.classList.add(event.reason?.error ? 'is-error' : 'is-warning');
-  // GFB：失败终态自带的定向提示码 → 紧随终态行的可行动建议（未知码不渲染）。
-  if (event.reason?.hint === 'gateway_first_byte') {
-    addNoticeLine(gatewayFirstByteHintText());
+  // 失败终态自带的定向提示码 → 紧随终态行的可行动建议（未知码不渲染）。
+  if (event.reason?.hint) {
+    const hintText = turnHintText(event.reason.hint);
+    if (hintText) addNoticeLine(hintText);
   }
   return line;
 }
 
-/// GFB（2026-12-15）：网关在等待首个响应字节时掐断连接的定向建议
-///（provider 侧结构化判定，码表见 ModelErrorHint；与 TUI 同句）。
-function gatewayFirstByteHintText() {
-  return CLATI18n.msg("web.turn_hint_gateway_first_byte", {}, "The gateway closed the connection while waiting for the first response byte: at peak times a large uncached context can be cut before the first byte arrives, and retries will fail the same way. Start a new session on this vendor, or compact the context before switching.");
+/// 失败终态结构化提示码（ModelErrorHint）→ 可行动建议文本；未知码返回 null。
+function turnHintText(code) {
+  switch (code) {
+    case 'gateway_first_byte':
+      return CLATI18n.msg("web.turn_hint_gateway_first_byte", {}, "The gateway closed the connection while waiting for the first response byte: at peak times a large uncached context can be cut before the first byte arrives, and retries will fail the same way. Start a new session on this vendor, or compact the context before switching.");
+    case 'content_refused':
+      return CLATI18n.msg("web.turn_hint_content_refused", {}, "The model refused to answer due to its safety policy. Rephrase your request or adjust the prompt; the refused response was not saved to conversation history.");
+    case 'quota_exhausted':
+      return CLATI18n.msg("web.turn_hint_quota_exhausted", {}, "Your provider account has insufficient balance or exhausted its quota. Top up your account or switch to another configured model or provider.");
+    case 'empty_response':
+      return CLATI18n.msg("web.turn_hint_empty_response", {}, "The model returned an empty response with no text or tool calls even after automatic retries. Try sending your message again or switching models.");
+    case 'invalid_tool_arguments':
+      return CLATI18n.msg("web.turn_hint_invalid_tool_arguments", {}, "The model produced malformed tool arguments that could not be parsed as a JSON object even after automatic retries. Try rephrasing your request or switching models.");
+    case 'context_capacity':
+      return CLATI18n.msg("web.turn_hint_context_capacity", {}, "The conversation still exceeds the model's context window even after automatic compaction. Start a new session, run /compact, or switch to a model with a larger context window.");
+    default:
+      return null;
+  }
 }
 
 function syncEmptyState() {

@@ -73,10 +73,15 @@ pub(super) fn check(
         .map_err(|error| match error.kind() {
             ModelErrorKind::Authentication => "setup.authentication",
             ModelErrorKind::RateLimited | ModelErrorKind::QuotaExhausted => "setup.rate_limited",
-            ModelErrorKind::Transport => "setup.network",
+            ModelErrorKind::Transport | ModelErrorKind::Timeout | ModelErrorKind::StreamClosed => {
+                "setup.network"
+            }
             ModelErrorKind::Client => "setup.request_rejected",
             ModelErrorKind::Request => "setup.invalid",
-            ModelErrorKind::Decode => "setup.protocol_error",
+            ModelErrorKind::Decode
+            | ModelErrorKind::MalformedResponse
+            | ModelErrorKind::InvalidToolArguments => "setup.protocol_error",
+            ModelErrorKind::EmptyResponse => "setup.empty_response",
             ModelErrorKind::Cancelled => "setup.cancelled",
             _ => "setup.check_failed",
         })?;

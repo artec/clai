@@ -281,6 +281,8 @@ pub(crate) struct ProcessOutput {
     pub verification_receipt: Option<serde_json::Value>,
     pub direct: bool,
     pub verification_witness: serde_json::Value,
+    pub verification_failed: bool,
+    pub verification_zero: bool,
     pub command_outcome: CommandOutcome,
     pub session_id: u64,
     pub command: String,
@@ -1038,6 +1040,7 @@ struct ProcessEntryInit {
 struct EntryState {
     screen: Option<terminal::TerminalScreen>,
     failures: failures::Failures,
+    verification_history: verification::History,
     verification: Option<receipt::Receipt>,
     stdout: ByteRing,
     stderr: ByteRing,
@@ -1085,6 +1088,7 @@ impl ProcessEntry {
             state: Mutex::new(EntryState {
                 screen: init.tty.then(terminal::TerminalScreen::new),
                 failures: failures::Failures::default(),
+                verification_history: verification::History::default(),
                 verification: init.verification.and_then(receipt::Receipt::new),
                 stdout: ByteRing::new(init.stdout_capacity),
                 stderr: ByteRing::new(init.stderr_capacity),
@@ -1111,6 +1115,7 @@ impl ProcessEntry {
         let size = if self.tty { self.terminal_size() } else { None };
         let mut state = self.state.lock().expect("process entry lock");
         state.failures.append(stream, bytes);
+        state.verification_history.append(stream, bytes);
         if let Some(receipt) = &mut state.verification {
             receipt.append(stream, bytes);
         }
@@ -1396,6 +1401,8 @@ impl ProcessEntry {
                 || stderr_ring_lossy
                 || pty_ring_lossy,
         );
+        output.verification_failed = state.verification_history.failed();
+        output.verification_zero = state.verification_history.zero();
         output.verification_receipt = state
             .verification
             .as_ref()
@@ -1432,6 +1439,8 @@ impl ProcessEntry {
             verification_receipt: None,
             direct: self.direct,
             verification_witness: verification::unknown(),
+            verification_failed: false,
+            verification_zero: false,
             command_outcome: classify_tool_error("pending result"),
             session_id: self.id,
             command: self.command.clone(),

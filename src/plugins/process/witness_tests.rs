@@ -118,6 +118,37 @@ fn verification_witness_compat_and_execution_refusal_keep_distinct_scopes() {
 
 #[test]
 #[cfg(unix)]
+fn verification_guidance_survives_earlier_running_poll() {
+    let f = super::outcome_tests::Fixture::new();
+    let start = f.exec_pipe(&format!("echo '{RED}'; read answer; true"));
+    assert_eq!(start["running"], true);
+    assert_eq!(
+        start["verification_witness"]["observations"][0]["status"],
+        "failed",
+        "{start}"
+    );
+    assert!(start.get("verification_guidance").is_none());
+    let mut done = f.poll(&start["session_id"], "go\n");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while done["running"] == true && std::time::Instant::now() < deadline {
+        done = f.poll(&done["session_id"], "");
+    }
+    assert_eq!(done["running"], false, "{done}");
+    assert_eq!(done["exit_code"], 0, "{done}");
+    assert_eq!(done["stdout"], "", "{done}");
+    assert_eq!(
+        done["verification_guidance"]["status"],
+        "failure_observed",
+        "{done}"
+    );
+    assert_eq!(
+        done["verification_guidance"]["target_exit_code"],
+        Value::Null
+    );
+}
+
+#[test]
+#[cfg(unix)]
 fn verification_witness_poll_boundary_cannot_turn_a_line_suffix_into_a_summary() {
     let f = super::outcome_tests::Fixture::new();
     let start = f.exec_pipe(&format!(

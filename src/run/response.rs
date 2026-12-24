@@ -25,9 +25,10 @@ impl Run<'_> {
         // 无正文无思考的工具调用步同样落一条 Assistant 边界项，与 session::adapter 回放严格同构，
         // 确保 Chat Completions 连续多步工具调用按步切分、绝不合并重写前序 assistant.tool_calls
         // 而导致每步前缀缓存全量失效（INV-CACHE4）。
-        if !response.text.is_empty()
-            || response.reasoning.is_some()
-            || !response.tool_calls.is_empty()
+        if !matches!(response.finish_reason, FinishReason::Refusal)
+            && (!response.text.is_empty()
+                || response.reasoning.is_some()
+                || !response.tool_calls.is_empty())
         {
             state.items.push(ModelItem::assistant_with_reasoning(
                 response.text.clone(),
@@ -46,7 +47,7 @@ impl Run<'_> {
             return Ok(None);
         }
         match &response.finish_reason {
-            FinishReason::Completed | FinishReason::Refusal => {
+            FinishReason::Completed => {
                 // Seal and empty-check remain atomic with concurrent steering pushes.
                 if !self.steering.seal_if_empty() {
                     return Ok(None);
@@ -59,6 +60,17 @@ impl Run<'_> {
                     ));
                 }
                 Ok(Some(state.complete(events, response.text.clone())))
+            }
+            FinishReason::Refusal => {
+                let message = if response.text.trim().is_empty() {
+                    "model refused to answer".to_owned()
+                } else {
+                    format!("model refused to answer: {}", response.text)
+                };
+                let mut failure = state.fail(events, &self.steering, message);
+                failure.model_kind = Some(crate::model::ModelErrorKind::ContentRefused);
+                failure.model_hint = Some(crate::model::ModelErrorHint::ContentRefused);
+                Err(failure)
             }
             FinishReason::Cancelled => Ok(Some(state.cancel(
                 events,

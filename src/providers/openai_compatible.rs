@@ -233,6 +233,7 @@ impl OpenAiCompatibleModel {
         let status = response.status();
         let kind = super::error_kind_from_status(status.as_u16());
         let hint = super::retry_hint_from_headers(response.headers());
+        let request_id = super::request_id_from_headers(response.headers());
         // FP-02：错误体有界读取（截断保留 + 尾标）——异常端点的巨型
         // 错误体不能在诊断消息成形前灌满内存。
         let text = match super::read_error_body_capped_cancellable(
@@ -255,6 +256,12 @@ impl OpenAiCompatibleModel {
         );
         if let Some(hint) = hint {
             error = error.with_retry_hint(hint);
+        }
+        if let Some(request_id) = request_id {
+            error = error.with_provider_request_id(request_id);
+        }
+        if kind == crate::model::ModelErrorKind::QuotaExhausted {
+            error = error.with_model_hint(crate::model::ModelErrorHint::QuotaExhausted);
         }
         Err(error)
     }
@@ -750,6 +757,11 @@ fn consume_sse<R: BufRead>(
                 Err(error) if is_stream_poll_timeout(&error) => {
                     continue;
                 }
+                Err(error) if super::is_stream_idle_timeout(&error) => {
+                    return Err(ModelError::timeout(format!(
+                        "compatible stream idle timeout: {error}"
+                    )));
+                }
                 Err(error) => {
                     return Err(ModelError::transport(format!(
                         "failed to read compatible stream: {error}"
@@ -917,6 +929,16 @@ fn finish(
     events: &mut dyn ModelEventSink,
 ) -> Result<ModelResponse, ModelError> {
     let cancelled = matches!(accumulator.finish_reason, Some(FinishReason::Cancelled));
+    let max_tokens = matches!(accumulator.finish_reason, Some(FinishReason::MaxTokens));
+    if matches!(accumulator.finish_reason, Some(FinishReason::Refusal)) {
+        let message = if accumulator.text.trim().is_empty() {
+            "model refused to answer".to_owned()
+        } else {
+            accumulator.text
+        };
+        return Err(ModelError::content_refused(message)
+            .with_model_hint(crate::model::ModelErrorHint::ContentRefused));
+    }
     let mut calls = Vec::new();
     if !cancelled {
         for (_, builder) in accumulator.tool_calls {
@@ -928,12 +950,16 @@ fn finish(
             } else {
                 builder.arguments.trim()
             };
-            let arguments = super::decode_tool_arguments(&builder.name, raw).map_err(|error| {
-                ModelError::decode(format!(
-                    "compatible provider returned invalid JSON arguments for `{}`: {error}",
-                    builder.name
-                ))
-            })?;
+            let arguments = match super::decode_tool_arguments_object(&builder.name, raw) {
+                Ok(arguments) => arguments,
+                Err(_) if max_tokens => continue,
+                Err(detail) => {
+                    return Err(ModelError::invalid_tool_arguments(format!(
+                        "compatible provider returned {detail}"
+                    ))
+                    .with_model_hint(crate::model::ModelErrorHint::InvalidToolArguments));
+                }
+            };
             let call = ToolCall {
                 id: if builder.id.is_empty() {
                     format!("call-{}", calls.len() + 1)
@@ -953,6 +979,16 @@ fn finish(
     } else {
         FinishReason::ToolCalls
     });
+    if reason == FinishReason::Completed
+        && accumulator.text.is_empty()
+        && accumulator.reasoning.is_empty()
+        && calls.is_empty()
+    {
+        return Err(
+            ModelError::empty_response("compatible provider returned an empty response")
+                .with_model_hint(crate::model::ModelErrorHint::EmptyResponse),
+        );
+    }
     events.emit(ModelEvent::ResponseCompleted {
         finish_reason: reason.clone(),
     });
@@ -2710,13 +2746,14 @@ mod tests {
             "data: [DONE]\n\n"
         );
         let mut events = Vec::new();
-        let response = consume_sse(
+        let error = consume_sse(
             BufReader::new(partial_zero.as_bytes()),
             &mut events,
             &CancelToken::new(),
             usize::MAX,
         )
-        .unwrap();
+        .expect_err("empty stop response returns EmptyResponse");
+        assert_eq!(error.kind(), crate::model::ModelErrorKind::EmptyResponse);
         let usage_events: Vec<&Usage> = events
             .iter()
             .filter_map(|event| match event {
@@ -2727,7 +2764,6 @@ mod tests {
         assert_eq!(usage_events.len(), 1, "partial-zero usage still speaks");
         assert_eq!(usage_events[0].input_tokens, 9);
         assert_eq!(usage_events[0].output_tokens, 0);
-        assert_eq!(response.usage.as_ref(), Some(usage_events[0]));
     }
 
     /// FP-02（①层，前置红）：无换行的巨型 SSE 行必须在字节帽内失败。
@@ -3313,5 +3349,54 @@ mod phase8_errors {
         );
         let error = result.expect_err("capacity failure must propagate");
         assert_ne!(error.kind(), crate::model::ModelErrorKind::Server);
+    }
+
+    #[test]
+    fn compatible_content_filter_returns_content_refused_without_response_completed() {
+        let stream = concat!(
+            "data: {\"id\":\"ref-1\",\"choices\":[{\"delta\":{\"content\":\"cannot help\"},\"finish_reason\":\"content_filter\"}],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":2,\"total_tokens\":7}}\n\n",
+            "data: [DONE]\n\n"
+        );
+        let mut events = Vec::new();
+        let error = consume_sse(
+            BufReader::new(stream.as_bytes()),
+            &mut events,
+            &CancelToken::new(),
+            usize::MAX,
+        )
+        .expect_err("content_filter must return ContentRefused");
+        assert_eq!(error.kind(), crate::model::ModelErrorKind::ContentRefused);
+        assert_eq!(
+            error.model_hint(),
+            Some(crate::model::ModelErrorHint::ContentRefused)
+        );
+        assert!(events.iter().any(|e| matches!(e, ModelEvent::Usage(_))));
+        assert!(!events.iter().any(|e| matches!(e, ModelEvent::ResponseCompleted { .. })));
+    }
+
+    #[test]
+    fn compatible_non_object_tool_arguments_return_invalid_tool_arguments() {
+        let stream = concat!(
+            "data: {\"id\":\"bad-1\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"function\":{\"name\":\"read_file\",\"arguments\":\"[1,2]\"}}]}}]}",
+            "\n\n",
+            "data: {\"id\":\"bad-1\",\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+            "data: [DONE]\n\n"
+        );
+        let mut events = Vec::new();
+        let error = consume_sse(
+            BufReader::new(stream.as_bytes()),
+            &mut events,
+            &CancelToken::new(),
+            usize::MAX,
+        )
+        .expect_err("non-object JSON arguments must fail");
+        assert_eq!(
+            error.kind(),
+            crate::model::ModelErrorKind::InvalidToolArguments
+        );
+        assert_eq!(
+            error.model_hint(),
+            Some(crate::model::ModelErrorHint::InvalidToolArguments)
+        );
     }
 }

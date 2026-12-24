@@ -213,7 +213,7 @@ impl RequestContextManager for ActiveContext {
 }
 
 impl ActiveContext {
-    fn report_summary(&self, result: &Result<(usize, Option<PresentedText>), String>) {
+    pub(super) fn report_summary(&self, result: &Result<(usize, Option<PresentedText>), String>) {
         let (note, succeeded): (PresentedText, bool) = match result {
             Ok((count, _)) if *count > 0 => (
                 UiMessage::new("command.compacted_active")

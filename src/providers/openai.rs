@@ -210,6 +210,7 @@ impl OpenAiModel {
         let status = response.status();
         let kind = super::error_kind_from_status(status.as_u16());
         let hint = super::retry_hint_from_headers(response.headers());
+        let request_id = super::request_id_from_headers(response.headers());
         // FP-02：错误体有界读取（截断保留 + 尾标）。
         let body = match super::read_error_body_capped_cancellable(
             response.body_mut().as_reader(),
@@ -231,6 +232,12 @@ impl OpenAiModel {
         );
         if let Some(hint) = hint {
             error = error.with_retry_hint(hint);
+        }
+        if let Some(request_id) = request_id {
+            error = error.with_provider_request_id(request_id);
+        }
+        if kind == crate::model::ModelErrorKind::QuotaExhausted {
+            error = error.with_model_hint(crate::model::ModelErrorHint::QuotaExhausted);
         }
         Err(error)
     }
@@ -519,6 +526,11 @@ fn consume_sse<R: BufRead>(
                 Err(error) if is_stream_poll_timeout(&error) => {
                     continue;
                 }
+                Err(error) if super::is_stream_idle_timeout(&error) => {
+                    return Err(ModelError::timeout(format!(
+                        "OpenAI stream idle timeout: {error}"
+                    )));
+                }
                 Err(error) => {
                     return Err(ModelError::transport(format!(
                         "failed to read OpenAI stream: {error}"
@@ -577,6 +589,15 @@ impl OpenAiAccumulator {
                 FinishReason::Unknown("stream ended without terminal response event".into())
             }
         });
+        if matches!(finish_reason, FinishReason::Refusal) {
+            let message = if self.refusal.trim().is_empty() {
+                "OpenAI refused to answer".to_owned()
+            } else {
+                self.refusal
+            };
+            return Err(ModelError::content_refused(message)
+                .with_model_hint(crate::model::ModelErrorHint::ContentRefused));
+        }
 
         let text = if self.text.is_empty() {
             self.refusal
@@ -677,10 +698,9 @@ fn dispatch_sse_data(
             let name = required_string(&value, "name", &event_type)?;
             let raw_arguments = required_string(&value, "arguments", &event_type)?;
             let arguments =
-                super::decode_tool_arguments(&name, &raw_arguments).map_err(|error| {
-                    ModelError::decode(format!(
-                        "OpenAI returned invalid JSON arguments for tool `{name}`: {error}"
-                    ))
+                super::decode_tool_arguments_object(&name, &raw_arguments).map_err(|error| {
+                    ModelError::invalid_tool_arguments(format!("OpenAI returned {error}"))
+                        .with_model_hint(crate::model::ModelErrorHint::InvalidToolArguments)
                 })?;
             let call = ToolCall {
                 id: call_id,
@@ -712,10 +732,23 @@ fn dispatch_sse_data(
             if let Some(usage) = &accumulator.usage {
                 events.emit(ModelEvent::Usage(usage.clone()));
             }
+            if !accumulator.refusal.is_empty() && accumulator.tool_calls.is_empty() {
+                return Err(
+                    ModelError::content_refused(accumulator.refusal.clone())
+                        .with_model_hint(crate::model::ModelErrorHint::ContentRefused),
+                );
+            }
+            if accumulator.text.is_empty()
+                && accumulator.tool_calls.is_empty()
+                && accumulator.provider_state.is_empty()
+            {
+                return Err(
+                    ModelError::empty_response("OpenAI returned an empty response")
+                        .with_model_hint(crate::model::ModelErrorHint::EmptyResponse),
+                );
+            }
             let reason = if !accumulator.tool_calls.is_empty() {
                 FinishReason::ToolCalls
-            } else if !accumulator.refusal.is_empty() {
-                FinishReason::Refusal
             } else {
                 FinishReason::Completed
             };
@@ -1581,6 +1614,7 @@ mod tests {
 #[cfg(test)]
 mod phase8_errors {
     use super::*;
+    use std::io::Cursor;
     #[test]
     fn phase8_responses_null_error_field_keeps_valid_stream_content() {
         let mut accumulator = OpenAiAccumulator::default();
@@ -1641,5 +1675,63 @@ mod phase8_errors {
         assert_eq!(outputs.len(), 2);
         assert_eq!(outputs[0]["output"], "[no recorded result]");
         assert_eq!(outputs[1]["output"], "ok");
+    }
+
+    #[test]
+    fn openai_refusal_and_empty_completed_return_structured_errors() {
+        let refusal_stream = concat!(
+            "data: {\"type\":\"response.refusal.delta\",\"delta\":\"policy refusal\"}\n\n",
+            "data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":4,\"output_tokens\":2}}}\n\n"
+        );
+        let mut events = Vec::new();
+        let err = consume_sse(
+            Cursor::new(refusal_stream.as_bytes()),
+            &mut events,
+            &CancelToken::new(),
+            usize::MAX,
+        )
+        .expect_err("refusal must return ContentRefused");
+        assert_eq!(err.kind(), crate::model::ModelErrorKind::ContentRefused);
+        assert_eq!(
+            err.model_hint(),
+            Some(crate::model::ModelErrorHint::ContentRefused)
+        );
+        assert!(events.iter().any(|e| matches!(e, ModelEvent::Usage(_))));
+        assert!(!events.iter().any(|e| matches!(e, ModelEvent::ResponseCompleted { .. })));
+
+        let empty_stream = "data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":3,\"output_tokens\":0}}}\n\n";
+        let mut empty_events = Vec::new();
+        let empty_err = consume_sse(
+            Cursor::new(empty_stream.as_bytes()),
+            &mut empty_events,
+            &CancelToken::new(),
+            usize::MAX,
+        )
+        .expect_err("empty response.completed must return EmptyResponse");
+        assert_eq!(empty_err.kind(), crate::model::ModelErrorKind::EmptyResponse);
+        assert_eq!(
+            empty_err.model_hint(),
+            Some(crate::model::ModelErrorHint::EmptyResponse)
+        );
+    }
+
+    #[test]
+    fn openai_non_object_tool_arguments_return_invalid_tool_arguments() {
+        let stream = concat!(
+            "data: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"function_call\",\"call_id\":\"call_arr\",\"name\":\"read_file\"}}\n\n",
+            "data: {\"type\":\"response.function_call_arguments.done\",\"call_id\":\"call_arr\",\"name\":\"read_file\",\"arguments\":\"[1,2]\"}\n\n"
+        );
+        let err = consume_sse(
+            Cursor::new(stream.as_bytes()),
+            &mut Vec::new(),
+            &CancelToken::new(),
+            usize::MAX,
+        )
+        .expect_err("non-object JSON arguments must fail");
+        assert_eq!(err.kind(), crate::model::ModelErrorKind::InvalidToolArguments);
+        assert_eq!(
+            err.model_hint(),
+            Some(crate::model::ModelErrorHint::InvalidToolArguments)
+        );
     }
 }

@@ -2,6 +2,8 @@
 use super::*;
 
 pub(super) fn one_shot(output: ProcessOutput, cwd: String, evidence: Option<Value>) -> Value {
+    let verification_failed = output.verification_failed;
+    let verification_zero = output.verification_zero;
     let mut value = if output.direct {
         process_output_json(output)
     } else {
@@ -14,7 +16,7 @@ pub(super) fn one_shot(output: ProcessOutput, cwd: String, evidence: Option<Valu
     if let Some(receipt) = value.get("verification_receipt").cloned() {
         value = bounded_view(value, receipt);
     }
-    with_guidance(value)
+    with_guidance_observed(value, verification_failed, verification_zero)
 }
 
 pub(super) fn process_error_output(error: &ToolError) -> Value {
@@ -99,6 +101,8 @@ pub(super) fn process_journal_output(output: &Value) -> Value {
 pub(super) fn process_output_json(output: ProcessOutput) -> Value {
     let receipt = output.verification_receipt.clone();
     let failure_context = output.failure_context.clone();
+    let verification_failed = output.verification_failed;
+    let verification_zero = output.verification_zero;
     let mut value = json!({
         "verification_witness": output.verification_witness,
         "command_outcome": output.command_outcome.json(),
@@ -136,7 +140,7 @@ pub(super) fn process_output_json(output: ProcessOutput) -> Value {
     });
     match receipt {
         Some(receipt) => bounded_view(value, receipt),
-        None => with_guidance(value),
+        None => with_guidance_observed(value, verification_failed, verification_zero),
     }
 }
 
@@ -238,13 +242,22 @@ fn fits(value: &Value) -> bool {
 
 /// Passive signatures can contradict a wrapper's success. Keep that distinction
 /// visible before generic pruning; never synthesize an exit or execute a retry.
-pub(super) fn with_guidance(mut value: Value) -> Value {
+#[cfg(test)]
+pub(super) fn with_guidance(value: Value) -> Value {
+    with_guidance_observed(value, false, false)
+}
+
+fn with_guidance_observed(
+    mut value: Value,
+    failed_observed: bool,
+    zero_observed: bool,
+) -> Value {
     // PTY handles must survive noisy incremental output so a subsequent
     // terminal_snapshot can read current cells through the same ownership path.
     let preserve = value.get("failure_context").is_some()
         || value.get("evidence").is_some()
         || value["tty"] == true;
-    value = passive_guidance(value);
+    value = passive_guidance(value, failed_observed, zero_observed);
     if preserve {
         bounded_evidence(value)
     } else {
@@ -252,7 +265,7 @@ pub(super) fn with_guidance(mut value: Value) -> Value {
     }
 }
 
-fn passive_guidance(mut value: Value) -> Value {
+fn passive_guidance(mut value: Value, failed_observed: bool, zero_observed: bool) -> Value {
     if value.get("verification_receipt").is_some() {
         return bounded_evidence(value);
     }
@@ -264,13 +277,14 @@ fn passive_guidance(mut value: Value) -> Value {
     {
         return value;
     }
-    let Some(rows) = value["verification_witness"]["observations"].as_array() else {
-        return value;
-    };
-    let failed = rows
-        .iter()
-        .any(|row| matches!(row["status"].as_str(), Some("failed" | "compile_failed")));
-    let zero = rows.iter().any(|row| row["status"] == "zero_matches");
+    let mut failed = failed_observed;
+    let mut zero = zero_observed;
+    if let Some(rows) = value["verification_witness"]["observations"].as_array() {
+        failed |= rows
+            .iter()
+            .any(|row| matches!(row["status"].as_str(), Some("failed" | "compile_failed")));
+        zero |= rows.iter().any(|row| row["status"] == "zero_matches");
+    }
     if !failed && !zero {
         return value;
     }

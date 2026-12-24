@@ -597,8 +597,9 @@ fn tencent_reset_at(package: &tokenplan_quota::PersonalPackage) -> Option<u64> {
         .and_then(tokenplan_quota::beijing_time_to_epoch_ms)
 }
 
-/// 窗口长度是开通到到期的整天数。live 套餐恰为 30 天；短一截的套餐按
-/// 自己的跨度标，缺一端就不发明窗口。
+/// 窗口长度是开通到到期的整天数。腾讯 Token Plan 按自然月续期，实际跨度
+/// 可能是 28–31 天，统一归到 720 小时（每月），与其它厂商的月度窗口同口径；
+/// 短一截的套餐按自己的跨度标，缺一端就不发明窗口。
 fn tencent_window_hours(package: &tokenplan_quota::PersonalPackage) -> Option<u64> {
     let start = package
         .start_time
@@ -608,6 +609,9 @@ fn tencent_window_hours(package: &tokenplan_quota::PersonalPackage) -> Option<u6
     let span = end.checked_sub(start).filter(|span| *span > 0)?;
     let day = 86_400_000u64;
     let days = span.saturating_add(day / 2) / day;
+    if (28..=31).contains(&days) {
+        return Some(720);
+    }
     (days > 0).then_some(days.saturating_mul(24))
 }
 
@@ -1173,6 +1177,23 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(tencent_window_hours(&month), Some(720));
+        for (start_time, expire_time) in [
+            ("2026-12-23 13:28:10", "2027-01-23 13:28:10"), // 31 days
+            ("2026-02-23 00:00:00", "2026-03-23 00:00:00"), // 28 days
+            ("2028-02-23 00:00:00", "2028-03-23 00:00:00"), // 29 days
+            ("2027-04-23 00:00:00", "2027-05-23 00:00:00"), // 30 days
+        ] {
+            let calendar_month = PersonalPackage {
+                start_time: Some(start_time.into()),
+                expire_time: Some(expire_time.into()),
+                ..Default::default()
+            };
+            assert_eq!(
+                tencent_window_hours(&calendar_month),
+                Some(720),
+                "calendar month {start_time} → {expire_time} must use the monthly window"
+            );
+        }
         let week = PersonalPackage {
             start_time: Some("2026-12-16 13:12:43".into()),
             expire_time: Some("2026-12-23 13:12:43".into()),

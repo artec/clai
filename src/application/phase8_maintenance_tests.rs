@@ -132,7 +132,7 @@ fn phase8_pressure_pruning_preserves_raw_evidence_and_never_reexecutes_the_tool(
     exercise_pruner(false);
 }
 #[test]
-fn phase8_provider_overflow_returns_error_without_compaction_or_retry() {
+fn phase8_provider_overflow_prunes_and_retries_once() {
     exercise_pruner(true);
 }
 fn exercise_pruner(overflow: bool) {
@@ -164,13 +164,11 @@ fn exercise_pruner(overflow: bool) {
         },
     );
     let result = super::tests::run(&mut app, "Inspect the offline evidence.");
-    assert_eq!(observed.calls.load(Ordering::SeqCst), 2);
-    if overflow {
-        let error = result.unwrap_err();
-        assert!(error.error.contains("context capacity"), "{}", error.error);
-    } else {
-        result.unwrap();
-    }
+    assert_eq!(
+        observed.calls.load(Ordering::SeqCst),
+        if overflow { 3 } else { 2 }
+    );
+    result.expect("pruned request must succeed");
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     let live = app.sessions.surface_nodes().unwrap();
     app.close().unwrap();
@@ -180,16 +178,16 @@ fn exercise_pruner(overflow: bool) {
             .iter()
             .filter(|e| e.event_type == "assistant/attempt")
             .count(),
-        0,
-        "server capacity errors do not authorize a retry"
+        usize::from(overflow),
+        "provider overflow records one failed attempt before the pruned retry; pressure compaction records none"
     );
     assert_eq!(
         events
             .iter()
             .filter(|e| e.event_type == "compaction/prune")
             .count(),
-        usize::from(!overflow),
-        "only configured pre-request pressure can prune"
+        1,
+        "pre-request pressure and provider overflow recovery each prune once"
     );
     let results = events
         .iter()

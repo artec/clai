@@ -2194,13 +2194,26 @@ fn turn_end_notice_message(reason: &ReplayTurnEnd) -> UiMessage {
 /// GFB（2026-12-15）：终态携带的定向提示码 → 额外一行可行动建议
 ///（`tui.turn_hint_*`）。错误行照常先行（原始诊断保持可见），提示行
 /// 紧随其后；未知码返回 None（呈现层不猜测，沿用通用错误通知）。
+/// 将结构化提示码（`ModelErrorHint::as_str()`）映射为可行动的本地化提示行。
+/// 未知码返回 `None`（呈现层不猜测，沿用通用错误通知）。
+pub(crate) fn turn_hint_message(code: &str) -> Option<UiMessage> {
+    let key = match code {
+        "gateway_first_byte" => "tui.turn_hint_gateway_first_byte",
+        "content_refused" => "tui.turn_hint_content_refused",
+        "quota_exhausted" => "tui.turn_hint_quota_exhausted",
+        "empty_response" => "tui.turn_hint_empty_response",
+        "invalid_tool_arguments" => "tui.turn_hint_invalid_tool_arguments",
+        "context_capacity" => "tui.turn_hint_context_capacity",
+        _ => return None,
+    };
+    Some(UiMessage::new(key))
+}
+
 fn turn_end_hint_message(reason: &ReplayTurnEnd) -> Option<UiMessage> {
     match reason {
         ReplayTurnEnd::Error {
             hint: Some(code), ..
-        } if code == "gateway_first_byte" => {
-            Some(UiMessage::new("tui.turn_hint_gateway_first_byte"))
-        }
+        } => turn_hint_message(code),
         _ => None,
     }
 }
@@ -2236,10 +2249,8 @@ pub(crate) fn settled_outcome_notice(payload: &serde_json::Value) -> UiMessage {
 /// [`turn_end_hint_message`] 同码表；未知码 None）。
 pub(crate) fn settled_outcome_hint(payload: &serde_json::Value) -> Option<UiMessage> {
     let outcome = &payload["outcome"];
-    if outcome["type"].as_str() == Some("failed")
-        && outcome["hint"].as_str() == Some("gateway_first_byte")
-    {
-        return Some(UiMessage::new("tui.turn_hint_gateway_first_byte"));
+    if outcome["type"].as_str() == Some("failed") {
+        return outcome["hint"].as_str().and_then(turn_hint_message);
     }
     None
 }
@@ -3513,10 +3524,30 @@ mod tests {
     /// 与无码保持通用错误通知（呈现层不猜测）。settled 腿同码表。
     #[test]
     fn turn_end_hint_selects_only_the_known_gateway_first_byte_code() {
-        let hinted = ReplayTurnEnd::Error {
-            message: "cut".into(),
-            hint: Some("gateway_first_byte".into()),
-        };
+        for code in [
+            "gateway_first_byte",
+            "content_refused",
+            "quota_exhausted",
+            "empty_response",
+            "invalid_tool_arguments",
+            "context_capacity",
+        ] {
+            let hinted = ReplayTurnEnd::Error {
+                message: "cut".into(),
+                hint: Some(code.into()),
+            };
+            assert!(
+                turn_end_hint_message(&hinted).is_some(),
+                "known hint `{code}` must produce a hint line"
+            );
+            let settled = serde_json::json!({
+                "outcome": {"type": "failed", "error": "cut", "hint": code}
+            });
+            assert!(
+                settled_outcome_hint(&settled).is_some(),
+                "settled hint `{code}` must produce a hint line"
+            );
+        }
         let plain = ReplayTurnEnd::Error {
             message: "cut".into(),
             hint: None,
@@ -3525,13 +3556,8 @@ mod tests {
             message: "cut".into(),
             hint: Some("mystery".into()),
         };
-        assert!(turn_end_hint_message(&hinted).is_some());
         assert!(turn_end_hint_message(&plain).is_none());
         assert!(turn_end_hint_message(&unknown).is_none());
-        let settled = serde_json::json!({
-            "outcome": {"type": "failed", "error": "cut", "hint": "gateway_first_byte"}
-        });
-        assert!(settled_outcome_hint(&settled).is_some());
         let no_hint = serde_json::json!({"outcome": {"type": "failed", "error": "cut"}});
         assert!(settled_outcome_hint(&no_hint).is_none());
     }
