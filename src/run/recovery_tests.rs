@@ -534,7 +534,13 @@ fn failover_pre_switch_compaction_succeeds_or_surfaces_hint_on_failure() {
                 return None;
             }
             self.switched = true;
-            let mut target = make_target("primary", "narrow", "server", None, self.backup_calls.clone());
+            let mut target = make_target(
+                "primary",
+                "narrow",
+                "server",
+                None,
+                self.backup_calls.clone(),
+            );
             target.config.model = "narrow".into();
             target.config.max_context_tokens = Some(self.window);
             target.config.output_limit = Some(512);
@@ -581,7 +587,11 @@ fn failover_pre_switch_compaction_succeeds_or_surfaces_hint_on_failure() {
     assert_eq!(ok.text, "backup ok");
     assert_eq!(recover_calls.load(Ordering::SeqCst), 1);
     assert_eq!(backup_calls.load(Ordering::SeqCst), 1);
-    assert!(events.iter().any(|e| matches!(e, RunEvent::ModelFailover { to_model, .. } if to_model == "narrow")));
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, RunEvent::ModelFailover { to_model, .. } if to_model == "narrow"))
+    );
 
     // 场景 2：压缩无进展 → 不切换模型、不发 ModelFailover，返回 PreSwitchCompactionFailed。
     let backup_calls_fail = Arc::new(AtomicUsize::new(0));
@@ -620,5 +630,194 @@ fn failover_pre_switch_compaction_succeeds_or_surfaces_hint_on_failure() {
         err.model_hint,
         Some(crate::model::ModelErrorHint::PreSwitchCompactionFailed)
     );
-    assert!(!fail_events.iter().any(|e| matches!(e, RunEvent::ModelFailover { .. })));
+    assert!(
+        !fail_events
+            .iter()
+            .any(|e| matches!(e, RunEvent::ModelFailover { .. }))
+    );
+}
+
+#[test]
+fn pre_switch_failure_aborts_without_commit_and_counts_request_overhead() {
+    struct TrackedPreSwitchFailover {
+        committed: Arc<AtomicUsize>,
+        aborted: Arc<AtomicUsize>,
+        switched: bool,
+    }
+    impl ModelFailover for TrackedPreSwitchFailover {
+        fn select_initial(
+            &mut self,
+            _: Option<&str>,
+            _: &[ModelItem],
+            _: &[crate::tool::ToolDefinition],
+            _: &ModelOptions,
+            _: &crate::tool::ToolAccessPolicy,
+        ) -> Option<FailoverTarget> {
+            None
+        }
+        fn failover_on_error(
+            &mut self,
+            error: &ModelError,
+            delivered: bool,
+            _: Option<&str>,
+            _: &[ModelItem],
+            _: &[crate::tool::ToolDefinition],
+            _: &ModelOptions,
+            _: &crate::tool::ToolAccessPolicy,
+        ) -> Option<FailoverTarget> {
+            if self.switched || delivered || error.kind() != ModelErrorKind::Timeout {
+                return None;
+            }
+            self.switched = true;
+            let mut target = make_target(
+                "primary",
+                "narrow",
+                "transport",
+                None,
+                Arc::new(AtomicUsize::new(0)),
+            );
+            target.config.model = "narrow".into();
+            target.config.max_context_tokens = Some(1024);
+            target.config.output_limit = Some(256);
+            target.context_window = Some(1024);
+            target.needs_pre_switch_compaction = true;
+            Some(target)
+        }
+        fn record_success(&mut self) {}
+        fn record_cancelled(&mut self) {}
+        fn commit_pre_switch(&mut self) -> Result<(), String> {
+            self.committed.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+        fn abort_pre_switch(&mut self) {
+            self.aborted.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    struct OverheadNoShrinkManager;
+    impl RequestContextManager for OverheadNoShrinkManager {
+        fn maintain(
+            &mut self,
+            _: &mut Vec<ModelItem>,
+            _: &mut Usage,
+            _: Option<&str>,
+            _: &[crate::tool::ToolDefinition],
+            _: &ModelOptions,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+        fn recover_for_target(
+            &mut self,
+            _: &crate::ModelConfig,
+            items: &mut Vec<ModelItem>,
+            _: &mut Usage,
+            _: Option<&str>,
+            _: &[crate::tool::ToolDefinition],
+            _: &ModelOptions,
+        ) -> Result<bool, String> {
+            // 仅删掉一条历史返回进展，但保留一个超大 request_tail overhead 仍应超出 1024-256 窗口。
+            if items.len() > 1 {
+                items.remove(0);
+                return Ok(true);
+            }
+            Ok(false)
+        }
+    }
+
+    let dir = std::env::temp_dir().join("clat-pre-switch-abort-test");
+    let _ = std::fs::create_dir_all(&dir);
+    let project = Project::new(&dir);
+    let tools = ToolRegistry::new();
+    let committed = Arc::new(AtomicUsize::new(0));
+    let aborted = Arc::new(AtomicUsize::new(0));
+    let mut primary = FixedModel {
+        id: "primary",
+        fail: Some(ModelErrorKind::Timeout),
+        emit_delta: false,
+        calls: Arc::new(AtomicUsize::new(0)),
+    };
+    let mut events = Vec::new();
+    let err = Run::new(&mut primary, &tools, &AllowAll, &project)
+        .with_model_options(ModelOptions {
+            request_tail: Some("overhead ".repeat(800)),
+            ..Default::default()
+        })
+        .with_context_manager(Some(Box::new(OverheadNoShrinkManager)))
+        .with_failover(Some(Box::new(TrackedPreSwitchFailover {
+            committed: committed.clone(),
+            aborted: aborted.clone(),
+            switched: false,
+        })))
+        .execute_with_items(
+            vec![ModelItem::user_text("old"), ModelItem::user_text("keep")],
+            crate::message::MessageContent::text("keep"),
+            None,
+            &mut events,
+        )
+        .expect_err("overhead exceeding narrow target capacity must reject pre-switch");
+    assert_eq!(
+        err.model_hint,
+        Some(crate::model::ModelErrorHint::PreSwitchCompactionFailed)
+    );
+    assert_eq!(committed.load(Ordering::SeqCst), 0);
+    assert_eq!(aborted.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn refusal_response_with_tool_calls_never_executes_tools_or_emits_model_responded() {
+    struct RefusalWithToolModel;
+    impl Model for RefusalWithToolModel {
+        fn provider(&self) -> &str {
+            "test"
+        }
+        fn model_id(&self) -> &str {
+            "refusal-model"
+        }
+        fn stream(
+            &mut self,
+            _: ModelRequest<'_>,
+            _: &mut dyn ModelEventSink,
+        ) -> Result<ModelResponse, ModelError> {
+            Ok(ModelResponse {
+                text: "I cannot comply".into(),
+                tool_calls: vec![crate::tool::ToolCall {
+                    id: "c1".into(),
+                    name: "read_file".into(),
+                    arguments: serde_json::json!({"path": "a.rs"}),
+                }],
+                finish_reason: FinishReason::Refusal,
+                usage: None,
+                provider_response_id: None,
+                provider_state: Vec::new(),
+                reasoning: None,
+            })
+        }
+    }
+
+    let dir = std::env::temp_dir().join("clat-refusal-no-tool-test");
+    let _ = std::fs::create_dir_all(&dir);
+    let project = Project::new(&dir);
+    let tools = ToolRegistry::new();
+    let mut model = RefusalWithToolModel;
+    let mut events = Vec::new();
+    let err = Run::new(&mut model, &tools, &AllowAll, &project)
+        .execute_with_items(
+            vec![ModelItem::user_text("hi")],
+            crate::message::MessageContent::text("hi"),
+            None,
+            &mut events,
+        )
+        .expect_err("refusal must fail run even with tool calls");
+    assert_eq!(err.model_kind, Some(ModelErrorKind::ContentRefused));
+    assert_eq!(
+        err.model_hint,
+        Some(crate::model::ModelErrorHint::ContentRefused)
+    );
+    assert!(
+        !events.iter().any(|e| matches!(
+            e,
+            RunEvent::ModelResponded { .. } | RunEvent::ToolRequested { .. }
+        )),
+        "refusal must not emit ModelResponded or dispatch tool calls"
+    );
 }

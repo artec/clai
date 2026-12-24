@@ -259,12 +259,16 @@ ModelResponded {
                 ..
             } => "model_responded";
 record {
-                $this.replay_state = provider_replay
-                    .as_ref()
-                    .filter(|replay| !replay.is_null())
-                    .cloned();
-                $this.assistant_message(finish_reason);
-                $this.message_emitted = true;
+                if matches!(finish_reason, crate::model::FinishReason::Refusal) {
+                    $this.record_refusal_attempt(None);
+                } else {
+                    $this.replay_state = provider_replay
+                        .as_ref()
+                        .filter(|replay| !replay.is_null())
+                        .cloned();
+                    $this.assistant_message(finish_reason);
+                    $this.message_emitted = true;
+                }
             }
 wire { {
             let mut fields = vec![

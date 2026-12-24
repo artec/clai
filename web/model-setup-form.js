@@ -13,14 +13,14 @@ function createModelSetupForm() {
   const preset = setupField(element, 'model', 'select');
   const custom = el('div', 'setup-custom'), name = setupField(custom, 'profile_name'); name.maxLength = 128;
   const protocol = setupField(custom, 'protocol', 'select');
-  for (const [id, label] of [['open_ai_compatible','OpenAI Compatible'],['open_ai_responses','OpenAI Responses']]) {
+  for (const [id, label] of [['open_ai_compatible','OpenAI Compatible'],['open_ai_responses','OpenAI Responses'],['deepseek_messages','DeepSeek Messages']]) {
     const option = el('option', '', label); option.value = id; protocol.append(option);
   }
   const endpoint = setupField(custom, 'endpoint', 'url'), model = setupField(custom, 'model'); model.maxLength = 256;
   const advanced = el('details', 'setup-advanced'); advanced.append(el('summary', '', () => setupText('advanced')));
   const path = setupField(advanced, 'request_path'); path.value = '/chat/completions';
   const headers = setupField(advanced, 'extra_headers'), body = setupField(advanced, 'extra_body');
-  protocol.onchange = () => { path.value = protocol.value === 'open_ai_responses' ? '/responses' : '/chat/completions'; };
+  protocol.onchange = () => { path.value = protocol.value === 'open_ai_responses' ? '/responses' : protocol.value === 'deepseek_messages' ? '/v1/messages' : '/chat/completions'; };
   custom.append(advanced); element.append(custom);
   const key = setupField(element, 'api_key', 'password'); key.maxLength = 8192;
   const links = el('div', 'setup-links'); element.append(links);

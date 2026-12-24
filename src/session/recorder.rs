@@ -546,26 +546,54 @@ impl SessionRecorder {
     /// the final flush fails, the withheld success is replaced by a
     /// `RunFailed` carrying the journal error so the event stream and the
     /// completion channel agree.
-    pub(crate) fn finish(&mut self, reason: TurnEndReason) -> (Option<String>, Vec<RunEvent>) {
-        // PR-03：安全拒答绝不写入正式 assistant/message，仅记录 assistant/attempt。
-        let refused = matches!(
-            &reason,
-            TurnEndReason::Error { error }
-                if error.get("hint").and_then(Value::as_str) == Some("content_refused")
-        );
-        if refused {
-            self.text.clear();
-            self.reasoning.clear();
+    /// PR-03（INV-DSF3）：安全拒答绝不写入正式 `assistant/message`，先保留已计费 usage
+    /// 并对账 run 账本，再以 `content_refused` 失败块记入 `assistant/attempt`。
+    pub(crate) fn record_refusal_attempt(&mut self, request_id: Option<&str>) {
+        self.text.clear();
+        self.reasoning.clear();
+        self.completed_calls.clear();
+        let usage = self.stream_usage.take();
+        if let Some(usage) = &usage {
             self.assistant_stream.push(
                 crate::session::event::now_ms(),
-                serde_json::json!({
-                    "type": "finish",
-                    "reason": {
-                        "kind": "error",
-                        "failure": {"message": "model refused to answer", "code": "content_refused"}
-                    }
-                }),
+                serde_json::json!({"type": "usage", "usage": usage_value(usage)}),
             );
+        }
+        let mut failure = serde_json::json!({
+            "message": "model refused to answer",
+            "code": "content_refused",
+        });
+        if let Some(id) = request_id.filter(|id| !id.trim().is_empty()) {
+            failure["requestId"] = serde_json::json!(id);
+        }
+        self.assistant_stream.push(
+            crate::session::event::now_ms(),
+            serde_json::json!({
+                "type": "finish",
+                "reason": {
+                    "kind": "error",
+                    "failure": failure,
+                }
+            }),
+        );
+        let actual = usage.map(|u| u.input_tokens.saturating_add(u.output_tokens));
+        if actual.is_none()
+            && let Some(ledger) = &self.budget.ledger
+        {
+            ledger.commit_pending();
+        }
+        for event in self.budget.crossing_events(actual, 0) {
+            self.append_quietly(event);
+        }
+    }
+
+    pub(crate) fn finish(&mut self, reason: TurnEndReason) -> (Option<String>, Vec<RunEvent>) {
+        // PR-03：安全拒答绝不写入正式 assistant/message，仅记录 assistant/attempt 并保留计费 usage。
+        if let TurnEndReason::Error { error } = &reason
+            && error.get("hint").and_then(Value::as_str) == Some("content_refused")
+        {
+            let request_id = error.get("requestId").and_then(Value::as_str);
+            self.record_refusal_attempt(request_id);
         }
         // B2（DSH 0.1.1-rc.1 对齐）：aborted 终态的部分产出前缀定稿为
         // `interrupted: true` 的 assistant/message（恢复合成收尾不经过
@@ -3172,6 +3200,63 @@ mod tests {
         assert!(
             events.iter().all(|(kind, _)| kind != "tool/result"),
             "无前置 assistant/message 时不得写出孤儿 tool/result"
+        );
+    }
+
+    /// 判别 INV-DSF3 + PR-05：安全拒答必须保留已计费 usage 与 provider requestId
+    /// 写入 `assistant/attempt`，绝不写入 `assistant/message`（含 ModelResponded 防御腿）。
+    #[test]
+    fn content_refused_records_usage_and_request_id_in_attempt_without_assistant_message() {
+        let (mut recorder, journal, _seen) = recorder();
+        recorder.emit(RunEvent::ModelRequested {
+            turn: 1,
+            provider: "deepseek-messages".into(),
+            model: "deepseek-flash".into(),
+        });
+        recorder.emit(RunEvent::ModelStream {
+            turn: 1,
+            event: ModelEvent::TextDelta {
+                delta: "refused partial".into(),
+            },
+        });
+        recorder.emit(RunEvent::ModelStream {
+            turn: 1,
+            event: ModelEvent::Usage(crate::model::Usage {
+                input_tokens: 120,
+                output_tokens: 15,
+                cached_input_tokens: Some(80),
+                reasoning_tokens: None,
+            }),
+        });
+        let _ = recorder.finish(TurnEndReason::Error {
+            error: json!({
+                "message": "model refused to answer",
+                "hint": "content_refused",
+                "requestId": "req-refuse-99",
+            }),
+        });
+        let events = journal.events();
+        assert!(
+            events.iter().all(|(kind, _)| kind != "assistant/message"),
+            "refusal must never produce durable assistant/message"
+        );
+        let (_, attempt) = events
+            .iter()
+            .find(|(kind, _)| kind == "assistant/attempt")
+            .expect("refusal must record assistant/attempt");
+        let stream_text = serde_json::to_string(&attempt["stream"]).unwrap();
+        assert!(
+            stream_text.contains("\"inputTokens\":120")
+                && stream_text.contains("\"outputTokens\":15"),
+            "refusal attempt must preserve billed usage: {stream_text}"
+        );
+        assert!(
+            stream_text.contains("req-refuse-99"),
+            "refusal attempt must preserve provider requestId: {stream_text}"
+        );
+        assert!(
+            stream_text.contains("content_refused"),
+            "refusal attempt must record content_refused code: {stream_text}"
         );
     }
 }

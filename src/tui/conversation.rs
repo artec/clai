@@ -834,6 +834,29 @@ impl ConversationModel {
         }
     }
 
+    /// INV-DSF3：安全拒答终态撤回未定稿的流式 assistant 拒绝气泡，
+    /// 防止拒绝内容留在对话界面伪装成正式回答。
+    pub(crate) fn discard_open_assistant(&mut self) -> bool {
+        if !self.assistant_open {
+            return false;
+        }
+        let is_unsettled_assistant = self.items.last().is_some_and(|(item, _)| {
+            matches!(
+                item,
+                ConversationItem::Assistant { tool_calls, .. } if tool_calls.is_empty()
+            )
+        });
+        if !is_unsettled_assistant {
+            return false;
+        }
+        let idx = self.items.len() - 1;
+        self.items.pop();
+        self.assistant_open = false;
+        self.invalidate_reflow_tail(idx);
+        self.invalidate_rendered();
+        true
+    }
+
     pub(crate) fn open_tool_card(&mut self, call_id: String, tool: String, arguments: Value) {
         self.last_call_id = Some(call_id.clone());
         self.push_item(ConversationItem::ToolCard {
@@ -4101,5 +4124,14 @@ mod tests {
             },
         });
         assert_eq!(model.block_plain(assistant), "said-this\nonly-thought");
+        assert!(
+            model.discard_open_assistant(),
+            "open assistant without tool calls must be retractable on refusal"
+        );
+        assert!(
+            !model.discard_open_assistant(),
+            "second discard must be a no-op"
+        );
+        assert_eq!(model.block_len(), assistant);
     }
 }

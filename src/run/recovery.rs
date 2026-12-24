@@ -41,6 +41,7 @@ impl Run<'_> {
             if !partial.is_empty() && error.kind() != ModelErrorKind::ContentRefused {
                 state.items.push(ModelItem::assistant_text(partial));
             }
+            let mut recovery_error = None;
             if eligible {
                 match self.recover_request(&error, &input, state) {
                     Ok(Some(next)) => {
@@ -52,11 +53,7 @@ impl Run<'_> {
                     }
                     Ok(None) => {}
                     Err(recovery) => {
-                        return Err(state.fail(
-                            events,
-                            &self.steering,
-                            format!("model error: {error}; context maintenance failed: {recovery}"),
-                        ));
+                        recovery_error = Some(recovery);
                     }
                 }
             }
@@ -64,11 +61,18 @@ impl Run<'_> {
                 input = self.apply_failover_target(target, input, state, events)?;
                 continue;
             }
-            let mut failure = state.fail(events, &self.steering, format!("model error: {error}"));
+            let message = match recovery_error {
+                Some(recovery) => {
+                    format!("model error: {error}; context maintenance failed: {recovery}")
+                }
+                None => format!("model error: {error}"),
+            };
+            let mut failure = state.fail(events, &self.steering, message);
             failure.model_kind = Some(error.kind());
             failure.model_hint = error
                 .model_hint()
                 .or_else(|| is_context_capacity.then_some(ModelErrorHint::ContextCapacity));
+            failure.set_provider_request_id(error.provider_request_id().map(str::to_owned));
             return Err(failure);
         }
     }
@@ -140,13 +144,32 @@ impl Run<'_> {
         events: &mut dyn EventSink,
     ) -> Result<RequestInputs, RunError> {
         if target.needs_pre_switch_compaction {
-            self.compact_before_failover(&target, &input, state, events)?;
+            if let Err(failure) = self.compact_before_failover(&target, &input, state, events) {
+                if let Some(failover) = &mut self.failover {
+                    failover.abort_pre_switch();
+                }
+                return Err(failure);
+            }
+            if let Some(failover) = &mut self.failover
+                && let Err(error) = failover.commit_pre_switch()
+            {
+                return Err(self.pre_switch_compaction_failure(
+                    state,
+                    events,
+                    &target.config.model,
+                    &error,
+                ));
+            }
         }
         self.owned_model = Some(target.model);
         self.model_options = target.model_options;
         self.capabilities = target.capabilities;
         self.context_window = target.context_window;
         self.runtime_context.model = Some(target.serving_model);
+        // INV-DSF1 / INV-DSF9：故障转移离开 DeepSeek 家族时剥离 L2 latest-reminder，避免泄漏到非 DeepSeek 模型。
+        if target.config.model_family != Some(crate::model::ModelFamily::DeepSeek) {
+            self.runtime_context.latest_reminder = None;
+        }
         if let Some(access) = target.tool_access {
             self.tool_access = access;
         }
@@ -170,7 +193,7 @@ impl Run<'_> {
             .map_err(|error| state.fail(events, &self.steering, error))
     }
 
-    /// PR-12：切往更窄上下文窗口的目标模型前，先对历史执行强制压缩并校验压缩后仍可装入目标窗口。
+    /// PR-12：切往更窄上下文窗口的目标模型前，先按目标模型预算执行强制压缩并校验含开销后的真实估算能装入目标窗口。
     fn compact_before_failover(
         &mut self,
         target: &FailoverTarget,
@@ -190,8 +213,8 @@ impl Run<'_> {
                 "no context manager available",
             ));
         };
-        let progress = match manager.recover(
-            ModelErrorKind::ContextCapacity,
+        let progress = match manager.recover_for_target(
+            &target.config,
             &mut state.items,
             &mut state.usage,
             input.instructions.as_deref(),
@@ -220,6 +243,11 @@ impl Run<'_> {
             .tool_definitions
             .as_deref()
             .unwrap_or(&input.definitions);
+        // 必须计入当前请求的稳定前缀与易变尾部开销（target.model_options 尚未挂载 prefix/tail）。
+        let overhead = input
+            .options
+            .request_overhead_tokens()
+            .max(target.model_options.request_overhead_tokens());
         let estimated = crate::model::estimate_request_tokens_for_config(
             &target.config,
             input.instructions.as_deref(),
@@ -227,7 +255,7 @@ impl Run<'_> {
             target_defs,
             None,
         )
-        .saturating_add(target.model_options.request_overhead_tokens());
+        .saturating_add(overhead);
         if target_capacity.is_some_and(|capacity| estimated > capacity) {
             return Err(self.pre_switch_compaction_failure(
                 state,

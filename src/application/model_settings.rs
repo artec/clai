@@ -98,6 +98,8 @@ pub struct ModelRouteView {
     #[serde(default)]
     pub thinking_level: Option<crate::ThinkingLevel>,
     pub protocol: ModelProtocol,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_family: Option<crate::ModelFamily>,
     pub model: String,
     /// 与运行快照 `RunModelSnapshot::vendor` 同源的厂商显示 key：模型选
     /// 择器"当前"行与每轮模型请求行显示同一厂商名；无匹配预设时为
@@ -161,6 +163,8 @@ impl ModelProfileLimits {
 pub struct ModelProfileEdit {
     pub name: String,
     pub protocol: ModelProtocol,
+    #[serde(default)]
+    pub model_family: crate::Override<crate::ModelFamily>,
     pub model: String,
     pub endpoint: String,
     pub request_path: String,
@@ -584,6 +588,11 @@ impl TrustedProjectApplication {
         };
         config.preset = None;
         config.protocol = edit.protocol;
+        match edit.model_family {
+            crate::Override::Inherit => {}
+            crate::Override::Set(family) => config.model_family = Some(family),
+            crate::Override::Clear => config.model_family = None,
+        }
         config.model = edit.model;
         config.endpoint = edit.endpoint;
         config.request_path = edit.request_path;
@@ -627,6 +636,7 @@ fn route_view(config: &ModelConfig, credentials: &ProviderCredentials) -> ModelR
             || config.request_path.contains(['?', '#']),
         image_input: config.capabilities.accepts_image_input(),
         protocol: config.protocol,
+        model_family: config.model_family,
         model: config.model.clone(),
         vendor: super::dto::route_vendor_key(config).map(str::to_owned),
         endpoint: public_url(&config.endpoint),

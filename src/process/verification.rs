@@ -23,8 +23,6 @@ impl History {
             StreamKind::Stderr => 1,
             #[cfg(not(windows))]
             StreamKind::Pty => 2,
-            #[cfg(windows)]
-            StreamKind::Pty => return,
         };
         for &byte in bytes {
             if byte == b'\n' {

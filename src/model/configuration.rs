@@ -249,6 +249,9 @@ pub struct ModelConfig {
     /// PR-12：per-route 压缩阈值覆写（默认空，保持全局 95% 阈值与余量驱动策略不变）。
     #[serde(default, skip_serializing_if = "CompactionOverrides::is_empty")]
     pub compaction: CompactionOverrides,
+    /// PR-05：按路由覆写最大请求尝试次数（含首次；None 走协议/全局默认，旧配置零变化）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_max_attempts: Option<usize>,
 }
 
 /// PR-12：按路由可配置的压缩水位覆写（所有字段可选，缺省回落 CLAT 全局默认策略）。
@@ -555,6 +558,7 @@ impl Default for ModelConfig {
             overrides: ModelOverrides::default(),
             overrides_version: None,
             compaction: CompactionOverrides::default(),
+            retry_max_attempts: None,
         }
     }
 }

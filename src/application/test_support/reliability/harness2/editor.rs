@@ -114,7 +114,7 @@ impl Plugin for EditorPlugin {
 fn config(deepseek: bool) -> crate::ModelConfig {
     let mut config = crate::ModelConfig::default();
     crate::preset_by_id(if deepseek {
-        "deepseek-v4-pro"
+        "deepseek-v4-pro-openai"
     } else {
         "glm-5.3-flash"
     })

@@ -136,11 +136,7 @@ fn extract_system_message_text(data: &Value) -> String {
     }
 }
 
-fn apply_in_history_system_message(
-    projection: &mut InHistoryProjection,
-    seq: u64,
-    data: &Value,
-) {
+fn apply_in_history_system_message(projection: &mut InHistoryProjection, seq: u64, data: &Value) {
     let text = extract_system_message_text(data);
     if text.trim().is_empty() {
         return;
@@ -148,7 +144,9 @@ fn apply_in_history_system_message(
     if projection.protected_system_head.is_none() {
         projection.protected_system_head = Some(text);
     } else {
-        projection.in_history_system_updates.push((seq, text.clone()));
+        projection
+            .in_history_system_updates
+            .push((seq, text.clone()));
         projection.items.push((
             seq,
             ModelItem::user_text(format!("<system-update>\n{text}\n</system-update>")),
@@ -970,8 +968,7 @@ mod tests {
             tool_update: crate::model::ToolUpdateMode::AdditionOnly,
             ..ModelCapabilities::default()
         };
-        let proj =
-            surface_to_model_items_for_capabilities(&events, &surface, &caps).expect("proj");
+        let proj = surface_to_model_items_for_capabilities(&events, &surface, &caps).expect("proj");
         assert!(proj.tool_set_reset);
         assert!(proj.added_tools.is_empty());
     }

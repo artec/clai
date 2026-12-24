@@ -7,13 +7,13 @@
 use super::{CancelAwareReader, STREAM_BODY_POLL_TIMEOUT, is_stream_poll_timeout};
 use crate::ModelConfig;
 use crate::model::{
-    CancelToken, ContentPart, FinishReason, ImageRequestPolicy, Model, ModelError, ModelErrorHint,
-    ModelErrorKind, ModelEvent, ModelEventSink, ModelItem, ModelRequest, ModelResponse,
-    ProviderState, Usage,
+    AnchoredRuntimeUpdate, CancelToken, ContentPart, FinishReason, ImageRequestPolicy, Model,
+    ModelError, ModelErrorHint, ModelErrorKind, ModelEvent, ModelEventSink, ModelItem,
+    ModelRequest, ModelResponse, ProviderState, Usage,
 };
 use crate::tool::{ToolCall, ToolDefinition};
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::time::Duration;
 use ureq::http::Response;
@@ -24,6 +24,7 @@ const RECV_RESPONSE_TIMEOUT: Duration = Duration::from_secs(60);
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 const MID_CONVERSATION_TOOLS_BETA: &str = "mid-conversation-tool-changes-2026-07-01";
 const DEFAULT_MAX_TOKENS: u32 = 8192;
+const MAX_REQUEST_IMAGE_BUDGET_BYTES: usize = 64 * 1024 * 1024;
 
 pub struct DeepSeekMessagesModel {
     agent: Agent,
@@ -87,7 +88,7 @@ impl DeepSeekMessagesModel {
         &self,
         url: &str,
         body: &Value,
-        addition_only_tools: bool,
+        has_tool_change_blocks: bool,
         cancel: &CancelToken,
     ) -> Result<Option<Response<Body>>, ModelError> {
         let encoded = super::serialize_request_body(body, "DeepSeek Messages")?;
@@ -112,15 +113,15 @@ impl DeepSeekMessagesModel {
         } else if !self.config.extra_headers.is_null() {
             return Err(ModelError::request("extra headers must be a JSON object"));
         }
-        if addition_only_tools && !has_custom_beta {
+        // 对齐 DSH adapter.ts：仅当消息体实际携带 tool_addition / tool_removal 块时发送该 beta 头。
+        if has_tool_change_blocks && !has_custom_beta {
             request = request.header("anthropic-beta", MID_CONVERSATION_TOOLS_BETA);
         }
 
-        if let Some(value) = &self.runtime_value {
-            let header = self.config.auth_header.trim();
-            if !header.is_empty() {
-                request = request.header(header, &format!("{}{}", self.config.auth_prefix, value));
-            }
+        if let Some(value) = &self.runtime_value
+            && let Some((header, header_value)) = resolve_auth_header(&self.config, value)
+        {
+            request = request.header(header, &header_value);
         }
 
         if let Some(remaining) = cancel.remaining() {
@@ -133,9 +134,19 @@ impl DeepSeekMessagesModel {
                 .build();
         }
 
+        let send_started = std::time::Instant::now();
         let response = match super::race_send_with_cancel(move || request.send(encoded), cancel) {
             super::CancelRaceOutcome::Completed(result) => result.map_err(|error| {
-                ModelError::transport(format!("DeepSeek Messages request failed: {error}"))
+                let mut failure = if matches!(error, ureq::Error::Timeout(_)) {
+                    ModelError::timeout(format!("DeepSeek Messages request timed out: {error}"))
+                } else {
+                    ModelError::transport(format!("DeepSeek Messages request failed: {error}"))
+                };
+                if super::openai_compatible::gateway_first_byte_cut(send_started.elapsed(), &error)
+                {
+                    failure = failure.with_model_hint(ModelErrorHint::GatewayFirstByte);
+                }
+                failure
             })?,
             super::CancelRaceOutcome::Cancelled => return Ok(None),
             super::CancelRaceOutcome::HelperLost => {
@@ -200,9 +211,8 @@ impl Model for DeepSeekMessagesModel {
         let url = join_endpoint(&self.config.endpoint, &self.config.request_path);
         super::outbound_guard::authorize(&url).map_err(ModelError::transport)?;
         let body = build_request_body(&self.config, &request)?;
-        let addition_only_tools =
-            self.config.capabilities.supports_addition_only_tools() && !request.tools.is_empty();
-        let Some(mut response) = self.send(&url, &body, addition_only_tools, request.cancel)?
+        let has_tool_change_blocks = body_has_mid_conversation_tool_changes(&body);
+        let Some(mut response) = self.send(&url, &body, has_tool_change_blocks, request.cancel)?
         else {
             events.emit(ModelEvent::ResponseCompleted {
                 finish_reason: FinishReason::Cancelled,
@@ -243,6 +253,39 @@ pub(crate) fn join_endpoint(endpoint: &str, path: &str) -> String {
     }
 }
 
+/// DeepSeek / Anthropic Messages 官方使用 `x-api-key` 认证（对齐 DSH）。
+/// 仅当 `config` 仍保持通用的 `Authorization` + `Bearer ` 默认值时自动切换为 `x-api-key`；
+/// 用户在自定义代理上显式配置的非默认认证头保持原样透传。
+fn resolve_auth_header<'a>(config: &'a ModelConfig, value: &str) -> Option<(&'a str, String)> {
+    let header = config.auth_header.trim();
+    if header.is_empty() {
+        return None;
+    }
+    if header.eq_ignore_ascii_case("Authorization") && config.auth_prefix == "Bearer " {
+        return Some(("x-api-key", value.to_owned()));
+    }
+    Some((header, format!("{}{}", config.auth_prefix, value)))
+}
+
+fn body_has_mid_conversation_tool_changes(body: &Value) -> bool {
+    body.get("messages")
+        .and_then(Value::as_array)
+        .is_some_and(|messages| {
+            messages.iter().any(|msg| {
+                msg.get("content")
+                    .and_then(Value::as_array)
+                    .is_some_and(|blocks| {
+                        blocks.iter().any(|block| {
+                            matches!(
+                                block.get("type").and_then(Value::as_str),
+                                Some("tool_addition" | "tool_removal")
+                            )
+                        })
+                    })
+            })
+        })
+}
+
 fn build_request_body(
     config: &ModelConfig,
     request: &ModelRequest<'_>,
@@ -269,6 +312,14 @@ fn build_request_body(
     }
     apply_extra_body(&mut body, &config.extra_body);
     apply_extra_body(&mut body, &request.options.provider_options);
+    if body
+        .get("thinking")
+        .and_then(|v| v.get("type"))
+        .and_then(Value::as_str)
+        == Some("disabled")
+    {
+        body.remove("output_config");
+    }
 
     let messages = map_messages(
         request.items,
@@ -276,6 +327,7 @@ fn build_request_body(
         &request.options.runtime_updates,
         request.options.request_tail.as_deref(),
         &config.image_policy,
+        config.capabilities.supports_in_history_system_updates(),
     )?;
     body.insert("messages".into(), Value::Array(messages));
     Ok(Value::Object(body))
@@ -285,6 +337,7 @@ fn apply_extra_body(body: &mut Map<String, Value>, extra: &Value) {
     let Some(map) = extra.as_object() else {
         return;
     };
+    let has_explicit_output_config = map.get("output_config").is_some_and(|v| !v.is_null());
     for (key, value) in map {
         if value.is_null() {
             body.remove(key);
@@ -294,10 +347,16 @@ fn apply_extra_body(body: &mut Map<String, Value>, extra: &Value) {
             // OpenAI-compatible keys that Anthropic Messages rejects or maps differently.
             "stream_options" | "parallel_tool_calls" | "model" | "stream" | "messages" => {}
             "reasoning_effort" => {
-                if !body.contains_key("output_config")
-                    && let Some(effort) = value.as_str()
-                {
-                    body.insert("output_config".into(), json!({ "effort": effort }));
+                if let Some(effort) = value.as_str() {
+                    if effort.eq_ignore_ascii_case("off") || effort.eq_ignore_ascii_case("none") {
+                        body.insert("thinking".into(), json!({ "type": "disabled" }));
+                        body.remove("output_config");
+                    } else if !has_explicit_output_config {
+                        body.insert(
+                            "output_config".into(),
+                            json!({ "effort": effort.to_ascii_lowercase() }),
+                        );
+                    }
                 }
             }
             _ => {
@@ -315,14 +374,76 @@ fn wire_tool(tool: &ToolDefinition) -> Value {
     })
 }
 
+/// 识别没有配对 `ToolResult` 的悬空 `ToolCall` 索引，补齐诚实占位避免 Messages API 400。
+fn dangling_call_indices(items: &[ModelItem]) -> HashSet<usize> {
+    let mut pending = HashMap::<&str, usize>::new();
+    let mut dangling = HashSet::new();
+    for (index, item) in items.iter().enumerate() {
+        match item {
+            ModelItem::ToolCall(call) => {
+                if let Some(previous) = pending.insert(call.id.as_str(), index) {
+                    dangling.insert(previous);
+                }
+            }
+            ModelItem::ToolResult(result) => {
+                pending.remove(result.call_id.as_str());
+            }
+            ModelItem::User { .. } => {
+                dangling.extend(pending.drain().map(|(_, idx)| idx));
+            }
+            _ => {}
+        }
+    }
+    dangling.extend(pending.into_values());
+    dangling
+}
+
+fn emit_anchored_updates(
+    messages: &mut Vec<(&'static str, Vec<Value>)>,
+    pending_system: &mut Vec<Value>,
+    updates: &[AnchoredRuntimeUpdate],
+    at_index: usize,
+    in_history: bool,
+) {
+    for update in updates
+        .iter()
+        .filter(|u| u.after_items == at_index && !u.text.trim().is_empty())
+    {
+        let block = json!({"type": "text", "text": update.text});
+        if in_history {
+            pending_system.push(block);
+        } else {
+            push_role_blocks(messages, "user", vec![block]);
+        }
+    }
+    flush_in_history_updates(messages, pending_system);
+}
+
+/// 对齐 DSH serialize.ts：历史内 `role: system` 更新仅在紧前消息为 `user`（含 `tool_result`）
+/// 时输出，绝不在开篇无 user 或紧随 assistant 时非法发出。
+fn flush_in_history_updates(
+    messages: &mut Vec<(&'static str, Vec<Value>)>,
+    pending_system: &mut Vec<Value>,
+) {
+    if pending_system.is_empty() {
+        return;
+    }
+    if messages.last().is_some_and(|(role, _)| *role == "user") {
+        let blocks = std::mem::take(pending_system);
+        messages.push(("system", blocks));
+    }
+}
+
 fn map_messages(
     items: &[ModelItem],
     request_prefix: Option<&str>,
-    runtime_updates: &[String],
+    runtime_updates: &[AnchoredRuntimeUpdate],
     request_tail: Option<&str>,
     image_policy: &ImageRequestPolicy,
+    in_history: bool,
 ) -> Result<Vec<Value>, ModelError> {
     let mut messages: Vec<(&'static str, Vec<Value>)> = Vec::new();
+    let mut pending_system: Vec<Value> = Vec::new();
     if let Some(prefix) = request_prefix.filter(|s| !s.trim().is_empty()) {
         push_role_blocks(
             &mut messages,
@@ -330,15 +451,50 @@ fn map_messages(
             vec![json!({"type": "text", "text": prefix})],
         );
     }
-    for item in items {
-        push_item_blocks(&mut messages, item, image_policy)?;
-    }
-    for update in runtime_updates.iter().filter(|s| !s.trim().is_empty()) {
-        push_role_blocks(
+    let protected_start = items
+        .iter()
+        .rposition(|item| matches!(item, ModelItem::User { .. }))
+        .unwrap_or(items.len());
+    let dangling = dangling_call_indices(items);
+    for (index, item) in items.iter().enumerate() {
+        emit_anchored_updates(
             &mut messages,
-            "user",
-            vec![json!({"type": "text", "text": update})],
+            &mut pending_system,
+            runtime_updates,
+            index,
+            in_history,
         );
+        let failure_mode = if index >= protected_start {
+            ImageFailureMode::RejectCurrent
+        } else {
+            ImageFailureMode::DegradeHistory
+        };
+        push_item_blocks(
+            &mut messages,
+            &mut pending_system,
+            item,
+            dangling.contains(&index),
+            image_policy,
+            failure_mode,
+        )?;
+    }
+    emit_anchored_updates(
+        &mut messages,
+        &mut pending_system,
+        runtime_updates,
+        items.len(),
+        in_history,
+    );
+    for update in runtime_updates
+        .iter()
+        .filter(|u| u.after_items > items.len() && !u.text.trim().is_empty())
+    {
+        let block = json!({"type": "text", "text": update.text});
+        if in_history {
+            pending_system.push(block);
+        } else {
+            push_role_blocks(&mut messages, "user", vec![block]);
+        }
     }
     if let Some(tail) = request_tail.filter(|s| !s.trim().is_empty()) {
         push_role_blocks(
@@ -347,25 +503,49 @@ fn map_messages(
             vec![json!({"type": "text", "text": tail})],
         );
     }
-    Ok(messages
-        .into_iter()
-        .map(|(role, content)| json!({"role": role, "content": content}))
-        .collect())
+    flush_in_history_updates(&mut messages, &mut pending_system);
+    if !pending_system.is_empty() {
+        push_role_blocks(&mut messages, "user", std::mem::take(&mut pending_system));
+    }
+    Ok(messages.into_iter().map(finalize_wire_message).collect())
+}
+
+/// Anthropic / DeepSeek Messages 要求合并后的 `user` 消息中所有 `tool_result` 排在
+/// 其余文本/图片块之前（对齐 DSH serialize.ts:147）。
+fn finalize_wire_message((role, mut content): (&'static str, Vec<Value>)) -> Value {
+    if role == "user" && content.len() > 1 {
+        let (mut results, mut others): (Vec<Value>, Vec<Value>) = content
+            .into_iter()
+            .partition(|b| b.get("type").and_then(Value::as_str) == Some("tool_result"));
+        results.append(&mut others);
+        content = results;
+    }
+    json!({"role": role, "content": content})
+}
+
+#[derive(Clone, Copy)]
+enum ImageFailureMode {
+    DegradeHistory,
+    RejectCurrent,
 }
 
 fn push_item_blocks(
     messages: &mut Vec<(&'static str, Vec<Value>)>,
+    pending_system: &mut Vec<Value>,
     item: &ModelItem,
+    is_dangling_call: bool,
     image_policy: &ImageRequestPolicy,
+    failure_mode: ImageFailureMode,
 ) -> Result<(), ModelError> {
     match item {
         ModelItem::User { content } => {
-            let blocks = map_content_parts(content, image_policy)?;
+            let blocks = map_content_parts(content, image_policy, failure_mode)?;
             if !blocks.is_empty() {
                 push_role_blocks(messages, "user", blocks);
             }
         }
         ModelItem::Assistant { content, reasoning } => {
+            flush_in_history_updates(messages, pending_system);
             let mut blocks = Vec::new();
             if let Some(thought) = reasoning.as_deref().filter(|s| !s.is_empty()) {
                 blocks.push(json!({"type": "thinking", "thinking": thought}));
@@ -382,6 +562,7 @@ fn push_item_blocks(
             }
         }
         ModelItem::ToolCall(call) => {
+            flush_in_history_updates(messages, pending_system);
             let block = json!({
                 "type": "tool_use",
                 "id": call.id,
@@ -389,9 +570,20 @@ fn push_item_blocks(
                 "input": call.arguments,
             });
             push_role_blocks(messages, "assistant", vec![block]);
+            if is_dangling_call {
+                push_role_blocks(
+                    messages,
+                    "user",
+                    vec![json!({
+                        "type": "tool_result",
+                        "tool_use_id": call.id,
+                        "content": [{"type": "text", "text": "[no recorded result]"}],
+                    })],
+                );
+            }
         }
         ModelItem::ToolResult(result) => {
-            let content = map_tool_result_blocks(result, image_policy)?;
+            let content = map_tool_result_blocks(result, image_policy, failure_mode)?;
             let mut block = json!({
                 "type": "tool_result",
                 "tool_use_id": result.call_id,
@@ -402,9 +594,35 @@ fn push_item_blocks(
             }
             push_role_blocks(messages, "user", vec![block]);
         }
+        ModelItem::ProviderState(state) if state.provider == "deepseek-messages" => {
+            if let Some(sig) = state.data.get("signature").and_then(Value::as_str)
+                && !sig.is_empty()
+            {
+                attach_thinking_signature(messages, sig);
+            }
+        }
         ModelItem::ProviderState(_) => {}
     }
     Ok(())
+}
+
+/// 将 `deepseek-messages` 的签名回放附着到紧前一条助手消息中最近未签名的 `thinking` 块。
+fn attach_thinking_signature(messages: &mut [(&'static str, Vec<Value>)], signature: &str) {
+    let Some((role, blocks)) = messages.last_mut() else {
+        return;
+    };
+    if *role != "assistant" {
+        return;
+    }
+    for block in blocks.iter_mut() {
+        if block.get("type").and_then(Value::as_str) == Some("thinking")
+            && block.get("signature").is_none()
+            && let Some(obj) = block.as_object_mut()
+        {
+            obj.insert("signature".into(), Value::String(signature.to_owned()));
+            return;
+        }
+    }
 }
 
 fn push_role_blocks(
@@ -421,11 +639,29 @@ fn push_role_blocks(
     }
 }
 
+fn unavailable_image_block(
+    blocks: &mut Vec<Value>,
+    note: impl Into<String>,
+    failure_mode: ImageFailureMode,
+) -> Result<(), ModelError> {
+    let note = note.into();
+    if matches!(failure_mode, ImageFailureMode::RejectCurrent) {
+        return Err(ModelError::request(format!(
+            "current request image was not projected: {note}"
+        )));
+    }
+    blocks.push(json!({"type": "text", "text": note}));
+    Ok(())
+}
+
 fn map_content_parts(
     parts: &[ContentPart],
     policy: &ImageRequestPolicy,
+    failure_mode: ImageFailureMode,
 ) -> Result<Vec<Value>, ModelError> {
     let mut blocks = Vec::new();
+    let mut images_sent = 0usize;
+    let mut base64_total = 0usize;
     for part in parts {
         match part {
             ContentPart::Text(text) if !text.is_empty() => {
@@ -433,18 +669,72 @@ fn map_content_parts(
             }
             ContentPart::Text(_) => {}
             ContentPart::Image { path, media_type } => {
-                if let Some(block) = encode_image_block(path, media_type, policy)? {
-                    blocks.push(block);
-                }
+                push_image_part(
+                    &mut blocks,
+                    path,
+                    media_type,
+                    policy,
+                    failure_mode,
+                    &mut images_sent,
+                    &mut base64_total,
+                )?;
             }
         }
     }
     Ok(blocks)
 }
 
+fn push_image_part(
+    blocks: &mut Vec<Value>,
+    path: &str,
+    media_type: &str,
+    policy: &ImageRequestPolicy,
+    failure_mode: ImageFailureMode,
+    images_sent: &mut usize,
+    base64_total: &mut usize,
+) -> Result<(), ModelError> {
+    if *images_sent >= policy.max_images {
+        return unavailable_image_block(
+            blocks,
+            format!(
+                "[image unavailable: this provider accepts at most {} images per message]",
+                policy.max_images
+            ),
+            failure_mode,
+        );
+    }
+    let Some(data) = super::openai_compatible::read_verified_image_base64(path, media_type, policy)
+    else {
+        return unavailable_image_block(
+            blocks,
+            "[image unavailable: the referenced attachment could not be read]",
+            failure_mode,
+        );
+    };
+    *base64_total = base64_total.saturating_add(data.len());
+    if *base64_total > MAX_REQUEST_IMAGE_BUDGET_BYTES {
+        return unavailable_image_block(
+            blocks,
+            "[image unavailable: the message's images exceed the request image budget]",
+            failure_mode,
+        );
+    }
+    *images_sent += 1;
+    blocks.push(json!({
+        "type": "image",
+        "source": {
+            "type": "base64",
+            "media_type": media_type,
+            "data": data,
+        }
+    }));
+    Ok(())
+}
+
 fn map_tool_result_blocks(
     result: &crate::tool::ToolResult,
     policy: &ImageRequestPolicy,
+    failure_mode: ImageFailureMode,
 ) -> Result<Vec<Value>, ModelError> {
     let mut blocks = Vec::new();
     let text = match &result.output {
@@ -454,11 +744,19 @@ fn map_tool_result_blocks(
     if !text.is_empty() {
         blocks.push(json!({"type": "text", "text": text}));
     }
+    let mut images_sent = 0usize;
+    let mut base64_total = 0usize;
     for part in &result.image_parts {
-        if let ContentPart::Image { path, media_type } = part
-            && let Some(block) = encode_image_block(path, media_type, policy)?
-        {
-            blocks.push(block);
+        if let ContentPart::Image { path, media_type } = part {
+            push_image_part(
+                &mut blocks,
+                path,
+                media_type,
+                policy,
+                failure_mode,
+                &mut images_sent,
+                &mut base64_total,
+            )?;
         }
     }
     if blocks.is_empty() {
@@ -467,59 +765,15 @@ fn map_tool_result_blocks(
     Ok(blocks)
 }
 
-fn encode_image_block(
-    path: &str,
-    media_type: &str,
-    policy: &ImageRequestPolicy,
-) -> Result<Option<Value>, ModelError> {
-    let Ok(bytes) = std::fs::read(path) else {
-        return Ok(None);
-    };
-    if bytes.len() as u64 > policy.max_bytes {
-        return Err(ModelError::with_kind(
-            ModelErrorKind::ImageCapacity,
-            format!("image exceeds {} byte policy limit", policy.max_bytes),
-        ));
-    }
-    Ok(Some(json!({
-        "type": "image",
-        "source": {
-            "type": "base64",
-            "media_type": media_type,
-            "data": base64_encode(&bytes),
-        }
-    })))
-}
-
-fn base64_encode(bytes: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
-        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
-        out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
-        out.push(if chunk.len() > 1 {
-            TABLE[((n >> 6) & 0x3f) as usize] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            TABLE[(n & 0x3f) as usize] as char
-        } else {
-            '='
-        });
-    }
-    out
-}
-
 pub(crate) fn classify_messages_error(status: Option<u16>, body: &str) -> ModelError {
     let parsed: Option<Value> = serde_json::from_str(body).ok();
     let error_obj = parsed.as_ref().and_then(|v| v.get("error"));
     let err_type = error_obj
         .and_then(|e| e.get("type"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let err_code = error_obj
+        .and_then(|e| e.get("code"))
         .and_then(Value::as_str)
         .unwrap_or("");
     let message = error_obj
@@ -536,11 +790,21 @@ pub(crate) fn classify_messages_error(status: Option<u16>, body: &str) -> ModelE
         Some(code) => super::error_kind_from_status(code),
         None => ModelErrorKind::Server,
     };
+    let quota_code = matches!(
+        err_code,
+        "insufficient_quota" | "quota_exhausted" | "insufficient_balance"
+    ) || matches!(
+        err_type,
+        "insufficient_quota" | "quota_exhausted" | "insufficient_balance"
+    );
     let kind = if matches!(err_type, "authentication_error" | "permission_error")
         || matches!(status, Some(401 | 403))
     {
         ModelErrorKind::Authentication
-    } else if super::quota_error_kind(body, base_kind) == ModelErrorKind::QuotaExhausted {
+    } else if status == Some(402)
+        || quota_code
+        || super::quota_error_kind(body, base_kind) == ModelErrorKind::QuotaExhausted
+    {
         ModelErrorKind::QuotaExhausted
     } else if err_type == "rate_limit_error" || status == Some(429) {
         ModelErrorKind::RateLimited
@@ -559,8 +823,14 @@ pub(crate) fn classify_messages_error(status: Option<u16>, body: &str) -> ModelE
     };
 
     let mut error = ModelError::with_kind(kind, message);
-    if kind == ModelErrorKind::QuotaExhausted {
-        error = error.with_model_hint(ModelErrorHint::QuotaExhausted);
+    match kind {
+        ModelErrorKind::QuotaExhausted => {
+            error = error.with_model_hint(ModelErrorHint::QuotaExhausted);
+        }
+        ModelErrorKind::ContextCapacity => {
+            error = error.with_model_hint(ModelErrorHint::ContextCapacity);
+        }
+        _ => {}
     }
     error
 }
@@ -625,11 +895,14 @@ impl RawUsage {
             .input_tokens
             .saturating_add(self.cache_read_input_tokens)
             .saturating_add(self.cache_creation_input_tokens);
+        let input_tokens = super::clamp_usage_field(Some(total_input)).unwrap_or(0);
+        let cached = super::clamp_usage_field(Some(self.cache_read_input_tokens))
+            .unwrap_or(0)
+            .min(input_tokens);
         Some(Usage {
-            input_tokens: super::clamp_usage_field(Some(total_input)).unwrap_or(0),
+            input_tokens,
             output_tokens: super::clamp_usage_field(Some(self.output_tokens)).unwrap_or(0),
-            cached_input_tokens: (self.cache_read_input_tokens > 0)
-                .then_some(self.cache_read_input_tokens),
+            cached_input_tokens: (cached > 0).then_some(cached),
             reasoning_tokens: None,
         })
     }
@@ -726,13 +999,27 @@ fn dispatch_sse_data(
     match event_type {
         "error" => Err(classify_messages_error(None, data)),
         "message_start" => handle_message_start(&value, acc, events),
-        "content_block_start" => handle_block_start(&value, acc, events, byte_budget),
-        "content_block_delta" => handle_block_delta(&value, acc, events, byte_budget),
-        "content_block_stop" => handle_block_stop(&value, acc),
-        "message_delta" => handle_message_delta(&value, acc),
-        "message_stop" => {
-            acc.stopped = true;
-            Ok(())
+        "content_block_start"
+        | "content_block_delta"
+        | "content_block_stop"
+        | "message_delta"
+        | "message_stop" => {
+            if !acc.started {
+                return Err(ModelError::malformed_response(
+                    "DeepSeek Messages event precedes message_start",
+                ));
+            }
+            match event_type {
+                "content_block_start" => handle_block_start(&value, acc, events, byte_budget),
+                "content_block_delta" => handle_block_delta(&value, acc, events, byte_budget),
+                "content_block_stop" => handle_block_stop(&value, acc),
+                "message_delta" => handle_message_delta(&value, acc),
+                "message_stop" => {
+                    acc.stopped = true;
+                    Ok(())
+                }
+                _ => unreachable!(),
+            }
         }
         _ => Ok(()),
     }
@@ -743,6 +1030,11 @@ fn handle_message_start(
     acc: &mut MessagesAccumulator,
     events: &mut dyn ModelEventSink,
 ) -> Result<(), ModelError> {
+    if acc.started {
+        return Err(ModelError::malformed_response(
+            "DeepSeek Messages duplicate message_start",
+        ));
+    }
     acc.started = true;
     if let Some(message) = value.get("message") {
         if let Some(id) = message.get("id").and_then(Value::as_str) {
@@ -769,6 +1061,11 @@ fn handle_block_start(
         .and_then(Value::as_u64)
         .ok_or_else(|| ModelError::malformed_response("content_block_start missing index"))?
         as usize;
+    if acc.blocks.contains_key(&index) || acc.finish_reason.is_some() {
+        return Err(ModelError::malformed_response(
+            "DeepSeek Messages block starts after settlement or repeats index",
+        ));
+    }
     let block = value
         .get("content_block")
         .ok_or_else(|| ModelError::malformed_response("content_block_start missing block"))?;
@@ -860,6 +1157,17 @@ fn start_tool_use_block(
     })
 }
 
+fn delta_byte_len(delta_type: &str, delta: &Value) -> usize {
+    let field = match delta_type {
+        "text_delta" => "text",
+        "thinking_delta" => "thinking",
+        "signature_delta" => "signature",
+        "input_json_delta" => "partial_json",
+        _ => return 0,
+    };
+    delta.get(field).and_then(Value::as_str).map_or(0, str::len)
+}
+
 fn handle_block_delta(
     value: &Value,
     acc: &mut MessagesAccumulator,
@@ -875,30 +1183,16 @@ fn handle_block_delta(
         .get("delta")
         .ok_or_else(|| ModelError::malformed_response("content_block_delta missing delta"))?;
     let delta_type = delta.get("type").and_then(Value::as_str).unwrap_or("");
-    let piece_len = match delta_type {
-        "text_delta" => delta
-            .get("text")
-            .and_then(Value::as_str)
-            .map_or(0, str::len),
-        "thinking_delta" => delta
-            .get("thinking")
-            .and_then(Value::as_str)
-            .map_or(0, str::len),
-        "signature_delta" => delta
-            .get("signature")
-            .and_then(Value::as_str)
-            .map_or(0, str::len),
-        "input_json_delta" => delta
-            .get("partial_json")
-            .and_then(Value::as_str)
-            .map_or(0, str::len),
-        _ => 0,
-    };
-    charge_bytes(acc, piece_len, byte_budget)?;
+    charge_bytes(acc, delta_byte_len(delta_type, delta), byte_budget)?;
     let block = acc
         .blocks
         .get_mut(&index)
         .ok_or_else(|| ModelError::malformed_response("content_block_delta for unknown index"))?;
+    if block.closed {
+        return Err(ModelError::malformed_response(
+            "DeepSeek Messages content_block_delta for closed block",
+        ));
+    }
     match delta_type {
         "text_delta" if block.kind == BlockKind::Text => {
             if let Some(text) = delta.get("text").and_then(Value::as_str) {
@@ -949,6 +1243,11 @@ fn handle_block_stop(value: &Value, acc: &mut MessagesAccumulator) -> Result<(),
         .blocks
         .get_mut(&index)
         .ok_or_else(|| ModelError::malformed_response("content_block_stop for unknown index"))?;
+    if block.closed {
+        return Err(ModelError::malformed_response(
+            "DeepSeek Messages duplicate content_block_stop",
+        ));
+    }
     block.closed = true;
     Ok(())
 }
@@ -1032,11 +1331,15 @@ fn collect_stream_blocks(
             }
             BlockKind::ToolUse => {
                 if let Some(call) = decode_tool_block(block, max_tokens)? {
-                    events.emit(ModelEvent::ToolCallCompleted { call: call.clone() });
                     out.tool_calls.push(call);
                 }
             }
         }
+    }
+    // 先校验全部工具参数再统一发出 ToolCallCompleted，避免多工具响应中首个工具
+    // 过早触发 CountingSink 阻断后续非法参数的自动重试。
+    for call in &out.tool_calls {
+        events.emit(ModelEvent::ToolCallCompleted { call: call.clone() });
     }
     Ok(out)
 }
@@ -1088,13 +1391,14 @@ fn finish_stream(
             ModelError::content_refused(reason).with_model_hint(ModelErrorHint::ContentRefused)
         );
     }
+    if acc.finish_reason.is_none() || acc.blocks.values().any(|b| !b.closed) {
+        return Err(ModelError::malformed_response(
+            "DeepSeek Messages message_stop without settled blocks and stop_reason",
+        ));
+    }
     let max_tokens = matches!(acc.finish_reason, Some(FinishReason::MaxTokens));
     let collected = collect_stream_blocks(acc.blocks, max_tokens, events)?;
-    let finish_reason = acc.finish_reason.unwrap_or(if collected.tool_calls.is_empty() {
-        FinishReason::Completed
-    } else {
-        FinishReason::ToolCalls
-    });
+    let finish_reason = acc.finish_reason.expect("checked above");
     if finish_reason == FinishReason::Completed
         && collected.text.is_empty()
         && collected.reasoning.is_empty()
@@ -1278,13 +1582,15 @@ mod tests {
 
     #[test]
     fn request_body_maps_reasoning_effort_and_strips_openai_stream_options() {
-        let mut config = ModelConfig::default();
-        config.model = "deepseek-flash".into();
-        config.extra_body = json!({
-            "thinking": { "type": "enabled" },
-            "reasoning_effort": "max",
-            "stream_options": { "include_usage": true }
-        });
+        let config = ModelConfig {
+            model: "deepseek-flash".into(),
+            extra_body: json!({
+                "thinking": { "type": "enabled" },
+                "reasoning_effort": "max",
+                "stream_options": { "include_usage": true }
+            }),
+            ..ModelConfig::default()
+        };
         let items = [ModelItem::user_text("hello")];
         let options = crate::model::ModelOptions::default();
         let cancel = CancelToken::new();
@@ -1303,6 +1609,257 @@ mod tests {
         assert_eq!(body["output_config"], json!({"effort": "max"}));
         assert!(body.get("stream_options").is_none());
         assert!(body.get("reasoning_effort").is_none());
+    }
+
+    #[test]
+    fn auth_header_uses_x_api_key_by_default_and_preserves_custom_header() {
+        let default_cfg = ModelConfig::default();
+        assert_eq!(
+            resolve_auth_header(&default_cfg, "sk-test"),
+            Some(("x-api-key", "sk-test".to_owned()))
+        );
+        let custom_cfg = ModelConfig {
+            auth_header: "X-Proxy-Auth".into(),
+            auth_prefix: "Token ".into(),
+            ..ModelConfig::default()
+        };
+        assert_eq!(
+            resolve_auth_header(&custom_cfg, "abc"),
+            Some(("X-Proxy-Auth", "Token abc".to_owned()))
+        );
+    }
+
+    #[test]
+    fn provider_options_override_reasoning_effort_and_off_clears_output_config() {
+        let config = ModelConfig {
+            model: "deepseek-flash".into(),
+            extra_body: json!({
+                "thinking": { "type": "enabled" },
+                "reasoning_effort": "max"
+            }),
+            ..ModelConfig::default()
+        };
+        let items = [ModelItem::user_text("hi")];
+        let cancel = CancelToken::new();
+        let low_opts = crate::model::ModelOptions {
+            provider_options: json!({"reasoning_effort": "low"}),
+            ..Default::default()
+        };
+        let body_low = build_request_body(
+            &config,
+            &ModelRequest {
+                instructions: None,
+                items: &items,
+                tools: &[],
+                options: &low_opts,
+                cancel: &cancel,
+                session_id: None,
+            },
+        )
+        .expect("low override");
+        assert_eq!(body_low["output_config"], json!({"effort": "low"}));
+
+        let off_opts = crate::model::ModelOptions {
+            provider_options: json!({"reasoning_effort": "off"}),
+            ..Default::default()
+        };
+        let body_off = build_request_body(
+            &config,
+            &ModelRequest {
+                instructions: None,
+                items: &items,
+                tools: &[],
+                options: &off_opts,
+                cancel: &cancel,
+                session_id: None,
+            },
+        )
+        .expect("off override");
+        assert_eq!(body_off["thinking"], json!({"type": "disabled"}));
+        assert!(body_off.get("output_config").is_none());
+    }
+
+    #[test]
+    fn map_messages_replays_signature_patches_dangling_tools_and_orders_tool_results_first() {
+        let config = ModelConfig {
+            model: "deepseek-flash".into(),
+            ..ModelConfig::default()
+        };
+        let items = [
+            ModelItem::user_text("u1"),
+            ModelItem::assistant_with_reasoning("ok", Some("thought".into())),
+            ModelItem::ProviderState(ProviderState {
+                provider: "deepseek-messages".into(),
+                data: json!({"signature": "sig-99"}),
+            }),
+            ModelItem::ToolCall(ToolCall {
+                id: "call-dangling".into(),
+                name: "read_file".into(),
+                arguments: json!({"path": "a.rs"}),
+            }),
+            ModelItem::user_text("u2"),
+            ModelItem::ToolCall(ToolCall {
+                id: "call-ok".into(),
+                name: "read_file".into(),
+                arguments: json!({"path": "b.rs"}),
+            }),
+            ModelItem::ToolResult(crate::tool::ToolResult {
+                call_id: "call-ok".into(),
+                tool_name: "read_file".into(),
+                output: json!("contents"),
+                is_error: false,
+                blocks: Vec::new(),
+                image_parts: Vec::new(),
+            }),
+        ];
+        let options = crate::model::ModelOptions {
+            request_tail: Some("tail note".into()),
+            ..Default::default()
+        };
+        let cancel = CancelToken::new();
+        let body = build_request_body(
+            &config,
+            &ModelRequest {
+                instructions: None,
+                items: &items,
+                tools: &[],
+                options: &options,
+                cancel: &cancel,
+                session_id: None,
+            },
+        )
+        .expect("body");
+        let msgs = body["messages"].as_array().expect("messages");
+        // signature 回放附着在 assistant thinking 块上
+        let thinking = &msgs[1]["content"][0];
+        assert_eq!(thinking["type"], "thinking");
+        assert_eq!(thinking["signature"], "sig-99");
+        // 悬空 call-dangling 之后立即补齐占位 tool_result，且排在 u2 text 之前
+        let after_dangling = msgs[2]["content"].as_array().expect("content");
+        assert_eq!(after_dangling[0]["type"], "tool_result");
+        assert_eq!(after_dangling[0]["tool_use_id"], "call-dangling");
+        assert_eq!(after_dangling[1]["type"], "text");
+        assert_eq!(after_dangling[1]["text"], "u2");
+        // call-ok 的 tool_result 排在 tail text 之前
+        let last_user = msgs.last().unwrap()["content"].as_array().unwrap();
+        assert_eq!(last_user[0]["type"], "tool_result");
+        assert_eq!(last_user[0]["tool_use_id"], "call-ok");
+        assert_eq!(last_user[1]["type"], "text");
+        assert!(!body_has_mid_conversation_tool_changes(&body));
+    }
+
+    #[test]
+    fn sse_rejects_protocol_violations_and_clamps_cache_usage() {
+        let dup_start = concat!(
+            "data: {\"type\":\"message_start\",\"message\":{\"id\":\"m1\"}}\n\n",
+            "data: {\"type\":\"message_start\",\"message\":{\"id\":\"m2\"}}\n\n"
+        );
+        assert_eq!(
+            consume_sse(
+                Cursor::new(dup_start.as_bytes()),
+                &mut Vec::new(),
+                &CancelToken::new(),
+                usize::MAX,
+            )
+            .unwrap_err()
+            .kind(),
+            ModelErrorKind::MalformedResponse
+        );
+
+        let before_start = "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n";
+        assert_eq!(
+            consume_sse(
+                Cursor::new(before_start.as_bytes()),
+                &mut Vec::new(),
+                &CancelToken::new(),
+                usize::MAX,
+            )
+            .unwrap_err()
+            .kind(),
+            ModelErrorKind::MalformedResponse
+        );
+
+        let unclosed_block = concat!(
+            "data: {\"type\":\"message_start\",\"message\":{\"id\":\"m1\"}}\n\n",
+            "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"hi\"}}\n\n",
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n",
+            "data: {\"type\":\"message_stop\"}\n\n"
+        );
+        assert_eq!(
+            consume_sse(
+                Cursor::new(unclosed_block.as_bytes()),
+                &mut Vec::new(),
+                &CancelToken::new(),
+                usize::MAX,
+            )
+            .unwrap_err()
+            .kind(),
+            ModelErrorKind::MalformedResponse
+        );
+
+        let mut raw = RawUsage::default();
+        raw.update(&json!({
+            "input_tokens": 100,
+            "cache_read_input_tokens": u64::MAX,
+            "output_tokens": 10
+        }));
+        let usage = raw.to_usage().expect("usage");
+        assert!(usage.cached_input_tokens.unwrap_or(0) <= usage.input_tokens);
+    }
+
+    #[test]
+    fn missing_image_fails_closed_on_current_turn_and_degrades_on_history() {
+        let config = ModelConfig {
+            model: "deepseek-flash".into(),
+            ..ModelConfig::default()
+        };
+        let missing = ContentPart::Image {
+            path: "/nonexistent/clat-audit-missing-image.png".into(),
+            media_type: "image/png".into(),
+        };
+        let cancel = CancelToken::new();
+        let options = crate::model::ModelOptions::default();
+
+        // 当前轮缺图必须 fail-closed
+        let current_items = [ModelItem::User {
+            content: vec![missing.clone()],
+        }];
+        let err = build_request_body(
+            &config,
+            &ModelRequest {
+                instructions: None,
+                items: &current_items,
+                tools: &[],
+                options: &options,
+                cancel: &cancel,
+                session_id: None,
+            },
+        )
+        .expect_err("current turn unreadable image must fail closed");
+        assert_eq!(err.kind(), ModelErrorKind::Request);
+
+        // 历史轮缺图降级为占位文本，当前纯文本轮照常通过
+        let history_items = [
+            ModelItem::User {
+                content: vec![missing],
+            },
+            ModelItem::assistant_text("ok"),
+            ModelItem::user_text("follow up"),
+        ];
+        let body = build_request_body(
+            &config,
+            &ModelRequest {
+                instructions: None,
+                items: &history_items,
+                tools: &[],
+                options: &options,
+                cancel: &cancel,
+                session_id: None,
+            },
+        )
+        .expect("historical unreadable image degrades to notice");
+        let first_text = body["messages"][0]["content"][0]["text"].as_str().unwrap();
+        assert!(first_text.contains("[image unavailable:"));
     }
 }
 

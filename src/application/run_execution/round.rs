@@ -265,11 +265,15 @@ impl RoundExecution {
                 .force_terminal_failure(error.clone());
         }
         if worker.task_run.is_some() {
-            let error = self
+            let mut recorder = self
                 .recorder
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .prepare_terminal(outcome.cancelled);
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if outcome.is_content_refused() {
+                recorder.record_refusal_attempt(outcome.provider_request_id());
+            }
+            let error = recorder.prepare_terminal(outcome.cancelled);
+            drop(recorder);
             worker.task_terminal = Some(Arc::clone(&self.recorder));
             return (
                 outcome.into_result(
@@ -307,6 +311,23 @@ impl RoundExecution {
     }
 }
 impl ExecutionOutcome {
+    fn is_content_refused(&self) -> bool {
+        matches!(
+            &self.outcome,
+            Some(Err(failure))
+                if failure.error.model_kind == Some(crate::model::ModelErrorKind::ContentRefused)
+                    || failure.error.model_hint()
+                        == Some(crate::model::ModelErrorHint::ContentRefused)
+        )
+    }
+
+    fn provider_request_id(&self) -> Option<&str> {
+        match &self.outcome {
+            Some(Err(failure)) => failure.error.provider_request_id(),
+            _ => None,
+        }
+    }
+
     fn reason(&self) -> TurnEndReason {
         match (
             &self.outcome,
@@ -324,11 +345,13 @@ impl ExecutionOutcome {
             },
             (Some(Ok(_)), None, None) => TurnEndReason::Completed,
             (Some(Err(failure)), None, None) => {
-                // GFB：定向提示码随终态入 journal（reason 自由 JSON，回放
-                // 适配器按 /error/hint 还原）。
+                // GFB / PR-05：定向提示码与厂商诊断 requestId 随终态入 journal（只存 ID，不存密钥/正文）。
                 let mut error = json!({"message":failure.error.to_string()});
                 if let Some(hint) = failure.error.model_hint() {
                     error["hint"] = json!(hint.as_str());
+                }
+                if let Some(request_id) = failure.error.provider_request_id() {
+                    error["requestId"] = json!(request_id);
                 }
                 TurnEndReason::Error { error }
             }

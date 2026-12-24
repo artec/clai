@@ -41,14 +41,34 @@ impl ActiveContext {
         definitions: &[ToolDefinition],
         options: &ModelOptions,
     ) -> Result<bool, String> {
+        let budget_config = self.config.clone();
+        self.recover_context_capacity_for_budget(
+            &budget_config,
+            items,
+            usage,
+            instructions,
+            definitions,
+            options,
+        )
+    }
+
+    pub(super) fn recover_context_capacity_for_budget(
+        &mut self,
+        budget_config: &ModelConfig,
+        items: &mut Vec<ModelItem>,
+        usage: &mut Usage,
+        instructions: Option<&str>,
+        definitions: &[ToolDefinition],
+        options: &ModelOptions,
+    ) -> Result<bool, String> {
         self.boundary()?;
         let pruned = self.prune_results(items)? + self.sweep_tool_groups(items)?;
         self.notify_maintenance(pruned, 0);
         let mut changed = pruned > 0;
         if self.can_summarize() && !self.cancel.is_cancelled() {
-            let budget = crate::model::ContextBudget::resolve(&self.config)?;
+            let budget = crate::model::ContextBudget::resolve(budget_config)?;
             let sessions = self.sessions.clone();
-            let config = self.config.clone();
+            let config = budget_config.clone();
             let tail = options.request_overhead_tokens();
             let cost = |items: &[ModelItem]| {
                 sessions
@@ -57,17 +77,25 @@ impl ActiveContext {
             };
             let current = cost(items);
             let forced_ceiling = current.saturating_mul(3) / 4;
-            let target = budget.map_or(forced_ceiling, |b| b.drain_target.min(forced_ceiling));
+            let target = budget.map_or(forced_ceiling, |b| {
+                b.drain_target.min(forced_ceiling).min(b.capacity)
+            });
             broadcast_to(
                 &self.subscribers,
                 ApplicationEvent::CompactionUpdated(CompactionStatus::Started),
             );
             let result = self.reduce(items, usage, instructions, definitions, &cost, target, true);
             self.report_summary(&result);
-            if result.as_ref().is_ok_and(|(count, _)| *count > 0) {
-                changed = true;
+            match result {
+                Ok((count, _)) => {
+                    if count > 0 {
+                        changed = true;
+                    }
+                }
+                // 若剪枝/工具组清理已实际缩减历史，保留已落盘成果允许调用方以缩减后历史继续校验/重试。
+                Err(_) if changed => {}
+                Err(error) => return Err(error),
             }
-            result?;
         }
         self.history_changed |= changed;
         Ok(changed)

@@ -328,6 +328,7 @@ fn model_profile_read_edit_preserves_exact_endpoint_and_credentials() {
         a.edit_model_profile(ModelProfileEdit {
             name: "roundtrip".into(),
             protocol: crate::ModelProtocol::OpenAiCompatible,
+            model_family: crate::Override::Inherit,
             model: "model".into(),
             endpoint: endpoint.into(),
             request_path: "/chat/completions".into(),
@@ -348,6 +349,7 @@ fn model_profile_read_edit_preserves_exact_endpoint_and_credentials() {
         a.edit_model_profile(ModelProfileEdit {
             name: "roundtrip".into(),
             protocol: view.protocol,
+            model_family: crate::Override::Inherit,
             model: view.model,
             endpoint: view.endpoint,
             request_path: view.request_path,
@@ -463,6 +465,7 @@ fn model_changes_notify_every_project_and_never_return_secrets() {
         let edit = |endpoint: &str, key: Option<&str>| ModelProfileEdit {
             name: "shared".into(),
             protocol: crate::ModelProtocol::OpenAiCompatible,
+            model_family: crate::Override::Inherit,
             model: "model-test".into(),
             endpoint: endpoint.into(),
             request_path: "/chat/completions".into(),
@@ -894,5 +897,44 @@ fn project_handle_keeps_root_exclusive_after_host_is_dropped() {
     .unwrap();
     assert!(blocked, "a surviving project must retain the root lease");
     drop(b);
+    crate::test_support::cleanup_tree(&root);
+}
+
+#[test]
+fn model_profile_family_roundtrip_set_preserve_and_clear() {
+    let (root, mut host, first, _) = fixture("profile-model-family");
+    let project = host.attach(first).unwrap();
+    {
+        let app = project.lock().unwrap();
+        let mut params = serde_json::json!({
+            "name": "third-party-ds",
+            "protocol": "open_ai_compatible",
+            "model": "custom-deepseek-v4",
+            "endpoint": "https://gateway.example.invalid/v1",
+            "request_path": "/chat/completions",
+            "model_family": {"set": "deepseek"}
+        });
+        let save = |value: &serde_json::Value| {
+            app.edit_model_profile(serde_json::from_value(value.clone()).unwrap())
+        };
+        save(&params).unwrap();
+        let view = app.model_profile_view("third-party-ds").unwrap().unwrap();
+        assert_eq!(view.model_family, Some(crate::ModelFamily::DeepSeek));
+
+        // Omitting model_family on an unchanged route preserves the saved value.
+        params.as_object_mut().unwrap().remove("model_family");
+        save(&params).unwrap();
+        let view = app.model_profile_view("third-party-ds").unwrap().unwrap();
+        assert_eq!(view.model_family, Some(crate::ModelFamily::DeepSeek));
+
+        // Explicit "clear" removes model_family.
+        params["model_family"] = serde_json::json!("clear");
+        save(&params).unwrap();
+        let view = app.model_profile_view("third-party-ds").unwrap().unwrap();
+        assert_eq!(view.model_family, None);
+    }
+    drop(project);
+    host.close().unwrap();
+    drop(host);
     crate::test_support::cleanup_tree(&root);
 }

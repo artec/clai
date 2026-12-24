@@ -35,6 +35,26 @@ pub(crate) trait RequestContextManager: Send {
     ) -> Result<bool, String> {
         Ok(false)
     }
+    /// PR-12：面向目标故障转移模型的容量预压缩（按目标模型的窗口与压缩策略计算压透目标）。
+    #[allow(clippy::too_many_arguments)]
+    fn recover_for_target(
+        &mut self,
+        _target_config: &crate::model::ModelConfig,
+        items: &mut Vec<ModelItem>,
+        usage: &mut Usage,
+        instructions: Option<&str>,
+        definitions: &[ToolDefinition],
+        options: &ModelOptions,
+    ) -> Result<bool, String> {
+        self.recover(
+            crate::model::ModelErrorKind::ContextCapacity,
+            items,
+            usage,
+            instructions,
+            definitions,
+            options,
+        )
+    }
     /// Whether the last maintenance call rewrote model-visible history.
     /// Only a durable history change invalidates the Run's read-evidence cache:
     /// reading previously seen bytes again can be essential after compaction.
@@ -126,4 +146,12 @@ pub(crate) trait ModelFailover: Send {
 
     /// 请求被取消时释放可能持有的半开探测权，绝不计为失败。
     fn record_cancelled(&mut self);
+
+    /// PR-12：预压缩成功后原子提交延迟的路由切换（更新 recorder/subagent/plugin_host 与当前路由）。
+    fn commit_pre_switch(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// PR-12：预压缩失败后中止候选切换，释放可能占用的半开探测权而不污染原路由状态。
+    fn abort_pre_switch(&mut self) {}
 }

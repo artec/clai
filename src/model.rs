@@ -7,6 +7,7 @@ mod configuration;
 mod context;
 pub(crate) use context::image_projection_is_over_budget;
 mod context_budget;
+mod deepseek_vision;
 mod request_meter;
 pub(crate) use request_meter::{RequestCalibration, measure_request};
 mod credentials;
@@ -88,6 +89,15 @@ impl ModelItem {
     }
 }
 
+/// 锚定在历史切片位置的追加式运行时上下文更新（PR-09）。
+/// `after_items` 记录首次产生该更新时的历史消息数量，序列化时固定插入该位置，
+/// 后续轮次继续追加历史消息时绝不漂移，保障 KV Cache 前缀逐字节稳定（INV-DSF4）。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AnchoredRuntimeUpdate {
+    pub after_items: usize,
+    pub text: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ModelOptions {
     pub output_limit: Option<u32>,
@@ -101,8 +111,8 @@ pub struct ModelOptions {
     /// 放在 system 之后、首条历史消息之前，保证多步/多轮复用前缀缓存（INV-CACHE2）。
     pub request_prefix: Option<String>,
     /// 追加式运行时上下文更新（PR-09）：仅在 `SystemPromptUpdateMode::InHistory` 路由且
-    /// 稳定前缀发生变化时产生，按顺序追加在历史之后、易变尾部之前，不改写已缓存前缀。
-    pub runtime_updates: Vec<String>,
+    /// 稳定前缀发生变化时产生，按 `after_items` 锚定插入历史，不改写已缓存前缀。
+    pub runtime_updates: Vec<AnchoredRuntimeUpdate>,
     /// 易变尾部上下文（当前 Todo、记忆片段、临时 scratch 路径与 Goal 提示），追加在末尾。
     pub request_tail: Option<String>,
 }

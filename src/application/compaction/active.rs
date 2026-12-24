@@ -116,6 +116,25 @@ impl RequestContextManager for ActiveContext {
         self.recover_capacity(kind, items, usage, instructions, definitions, options)
     }
 
+    fn recover_for_target(
+        &mut self,
+        target_config: &ModelConfig,
+        items: &mut Vec<ModelItem>,
+        usage: &mut Usage,
+        instructions: Option<&str>,
+        definitions: &[ToolDefinition],
+        options: &ModelOptions,
+    ) -> Result<bool, String> {
+        self.recover_context_capacity_for_budget(
+            target_config,
+            items,
+            usage,
+            instructions,
+            definitions,
+            options,
+        )
+    }
+
     fn measure_input(
         &self,
         instructions: Option<&str>,

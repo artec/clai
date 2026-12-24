@@ -73,10 +73,12 @@ impl Run<'_> {
     fn apply_runtime_prefix(
         &mut self,
         snapshot: &crate::plugins::services::RuntimeSnapshot,
+        item_count: usize,
         options: &mut ModelOptions,
     ) {
         let reconciled = self.runtime_prefix_tracker.reconcile(
             snapshot.request_prefix(),
+            item_count,
             self.capabilities.supports_in_history_system_updates(),
         );
         options.request_prefix = reconciled.request_prefix;
@@ -96,7 +98,7 @@ impl Run<'_> {
             .flatten();
         let snapshot = self.runtime_context.snapshot(snapshot);
         let mut options = self.model_options.clone();
-        self.apply_runtime_prefix(&snapshot, &mut options);
+        self.apply_runtime_prefix(&snapshot, state.items.len(), &mut options);
         options.request_tail = snapshot.request_tail(options.request_tail.as_deref());
         if !self.cancel.is_cancelled()
             && let Some(notice) = self.request_notice.as_mut().and_then(|notice| notice())
@@ -127,7 +129,7 @@ impl Run<'_> {
             if manager.take_history_change() {
                 state.repeat.clear();
                 self.runtime_prefix_tracker.reset();
-                self.apply_runtime_prefix(&snapshot, &mut options);
+                self.apply_runtime_prefix(&snapshot, state.items.len(), &mut options);
             }
         }
         if self.cancel.is_cancelled() {
@@ -187,12 +189,7 @@ impl Run<'_> {
             .flatten();
         let snapshot = self.runtime_context.snapshot(snapshot);
         let mut options = self.model_options.clone();
-        let reconciled = self.runtime_prefix_tracker.reconcile(
-            snapshot.request_prefix(),
-            self.capabilities.supports_in_history_system_updates(),
-        );
-        options.request_prefix = reconciled.request_prefix;
-        options.runtime_updates = reconciled.runtime_updates;
+        self.apply_runtime_prefix(&snapshot, state.items.len(), &mut options);
         options.request_tail = snapshot.request_tail(self.base_request_tail.as_deref());
         let definitions = self.tool_definitions.as_deref().map_or_else(
             || self.tools.definitions_for(&self.tool_access),

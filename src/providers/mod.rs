@@ -160,18 +160,34 @@ pub(crate) fn serialize_request_body(body: &Value, adapter: &str) -> Result<Stri
 
 /// Replay malformed ask_user calls with an empty object. The tool rejects it
 /// before showing a prompt and returns a correction to the model.
-/// All other tool calls must decode to a JSON object.
+/// All other tool calls must decode to a JSON object; errors retain the tool
+/// name, failure reason, and a bounded slice of the received arguments (INV-DSF5).
 pub(super) fn decode_tool_arguments_object(name: &str, raw: &str) -> Result<Value, String> {
     if name == "ask_user" && serde_json::from_str::<crate::interaction::AskUserInput>(raw).is_err()
     {
         return Ok(serde_json::json!({}));
     }
-    let value: Value = serde_json::from_str(raw)
-        .map_err(|error| format!("invalid JSON arguments for tool `{name}`: {error}"))?;
+    let preview = bounded_raw_arguments(raw);
+    let value: Value = serde_json::from_str(raw).map_err(|error| {
+        format!(
+            "invalid JSON arguments for tool `{name}`: {error}\n\nReceived arguments:\n{preview}"
+        )
+    })?;
     if !value.is_object() {
-        return Err(format!("tool `{name}` arguments must be a JSON object"));
+        return Err(format!(
+            "tool `{name}` arguments must be a JSON object\n\nReceived arguments:\n{preview}"
+        ));
     }
     Ok(value)
+}
+
+fn bounded_raw_arguments(raw: &str) -> String {
+    const MAX_PREVIEW_BYTES: usize = 512;
+    if raw.len() <= MAX_PREVIEW_BYTES {
+        return raw.to_owned();
+    }
+    let end = raw.floor_char_boundary(MAX_PREVIEW_BYTES);
+    format!("{}...(truncated)", &raw[..end])
 }
 
 #[cfg(test)]
@@ -234,6 +250,11 @@ fn insert_request_prefix(
 }
 
 fn append_request_tail(items: &mut Vec<serde_json::Value>, options: &crate::model::ModelOptions) {
+    for update in &options.runtime_updates {
+        if !update.text.trim().is_empty() {
+            items.push(serde_json::json!({"role":"user","content":update.text}));
+        }
+    }
     if let Some(context) = &options.request_tail {
         items.push(serde_json::json!({"role":"user","content":context}));
     }
@@ -753,6 +774,31 @@ impl RetryPolicy {
             retryable_kinds: None,
         }
     }
+
+    /// 按路由配置解析重试策略（PR-05）：
+    /// - 存在可用故障转移备选时走快切策略；
+    /// - 显式配置 `retry_max_attempts` 时优先使用（钳制在 `1..=10`）；
+    /// - DeepSeek Messages 路由默认首次 + 5 次重试（对齐 DSH `DEFAULT_MAX_RETRIES = 5`）；
+    /// - 其余路由维持既有默认（4 次尝试）零变化（INV-DSF1）。
+    pub(crate) fn for_config(config: &crate::ModelConfig, has_failover: bool) -> Self {
+        if has_failover {
+            return Self::for_failover();
+        }
+        let mut policy = Self::default();
+        if let Some(custom) = config.retry_max_attempts {
+            policy.max_attempts = custom.clamp(1, 10);
+        } else if config.protocol == crate::ModelProtocol::DeepSeekMessages {
+            policy.max_attempts = 6;
+            policy.backoff = vec![
+                Duration::from_millis(500),
+                Duration::from_secs(1),
+                Duration::from_secs(2),
+                Duration::from_secs(4),
+                Duration::from_secs(8),
+            ];
+        }
+        policy
+    }
 }
 
 pub(crate) type ModelBuildFn = Box<dyn Fn() -> Result<Box<dyn Model>, ModelError>>;
@@ -885,8 +931,18 @@ impl RetryModel {
         apply_backoff_jitter(base, self.policy.jitter_ratio, attempt)
     }
 
+    fn emit_retry_failure_message(error: &ModelError) -> String {
+        match error.provider_request_id() {
+            Some(id) => format!("{error} [request_id: {id}]"),
+            None => error.to_string(),
+        }
+    }
+
     fn exhausted(error: ModelError, attempts: usize, suffix: &str) -> ModelError {
-        let message = format!("{} (after {attempts} attempts{suffix})", error);
+        let message = format!(
+            "{} (after {attempts} attempts{suffix})",
+            Self::emit_retry_failure_message(&error)
+        );
         let mut annotated = ModelError::with_kind(error.kind(), message);
         if let Some(hint) = error.retry_hint() {
             annotated = annotated.with_retry_hint(hint);
@@ -1071,7 +1127,7 @@ fn emit_retry_scheduled(
         max_retries: model.policy.max_attempts.saturating_sub(1),
         delay_ms: delay.as_millis() as u64,
         failure: crate::model::RetryFailure {
-            message: error.to_string(),
+            message: RetryModel::emit_retry_failure_message(error),
             code: error_code(error.kind()),
             status: None,
             provider_retry_after_ms: error
@@ -3129,5 +3185,38 @@ mod tests {
         let err = model.stream(scope.request(), &mut Vec::new()).unwrap_err();
         assert_eq!(err.kind(), ModelErrorKind::EmptyResponse);
         assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn retry_policy_for_config_applies_route_overrides_without_changing_generic_default() {
+        let generic = crate::ModelConfig::default();
+        assert_eq!(RetryPolicy::for_config(&generic, false).max_attempts, 4);
+        assert_eq!(RetryPolicy::for_config(&generic, true).max_attempts, 2);
+
+        let messages = crate::ModelConfig {
+            protocol: crate::ModelProtocol::DeepSeekMessages,
+            ..Default::default()
+        };
+        assert_eq!(RetryPolicy::for_config(&messages, false).max_attempts, 6);
+        assert_eq!(RetryPolicy::for_config(&messages, true).max_attempts, 2);
+
+        let custom = crate::ModelConfig {
+            retry_max_attempts: Some(7),
+            ..Default::default()
+        };
+        assert_eq!(RetryPolicy::for_config(&custom, false).max_attempts, 7);
+    }
+
+    #[test]
+    fn decode_tool_arguments_object_includes_bounded_raw_snippet() {
+        let err = decode_tool_arguments_object("read_file", "[1, 2, 3]").unwrap_err();
+        assert!(
+            err.contains("read_file") && err.contains("[1, 2, 3]"),
+            "{err}"
+        );
+        let huge = format!("{{{}", "a".repeat(1024));
+        let truncated = decode_tool_arguments_object("read_file", &huge).unwrap_err();
+        assert!(truncated.contains("...(truncated)"), "{truncated}");
+        assert!(truncated.len() < 800, "error preview must stay bounded");
     }
 }

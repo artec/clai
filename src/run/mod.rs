@@ -443,27 +443,26 @@ pub struct RunOutput {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+struct RunErrorDetail {
+    provider_request_id: Option<String>,
+    turns: usize,
+    usage: Usage,
+    items: Vec<ModelItem>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RunError {
     pub(crate) model_kind: Option<crate::model::ModelErrorKind>,
     /// GFB：定向呈现提示（provider 侧结构化判定，随终态透传；仅呈现，
     /// 不参与重试/恢复判定）。
     pub(crate) model_hint: Option<crate::model::ModelErrorHint>,
     message: String,
-    turns: usize,
-    usage: Usage,
-    items: Vec<ModelItem>,
+    detail: Box<RunErrorDetail>,
 }
 
 impl RunError {
     pub fn new(message: impl Into<String>) -> Self {
-        Self {
-            model_kind: None,
-            model_hint: None,
-            message: message.into(),
-            turns: 0,
-            usage: Usage::default(),
-            items: Vec::new(),
-        }
+        Self::with_state(message, 0, Usage::default(), Vec::new())
     }
 
     fn with_state(
@@ -476,30 +475,42 @@ impl RunError {
             model_kind: None,
             model_hint: None,
             message: message.into(),
-            turns,
-            usage,
-            items,
+            detail: Box::new(RunErrorDetail {
+                provider_request_id: None,
+                turns,
+                usage,
+                items,
+            }),
         }
     }
 
     pub fn turns(&self) -> usize {
-        self.turns
+        self.detail.turns
     }
 
     pub fn usage(&self) -> &Usage {
-        &self.usage
+        &self.detail.usage
     }
 
     pub fn items(&self) -> &[ModelItem] {
-        &self.items
+        &self.detail.items
     }
 
     pub fn model_hint(&self) -> Option<crate::model::ModelErrorHint> {
         self.model_hint
     }
 
+    pub fn provider_request_id(&self) -> Option<&str> {
+        self.detail.provider_request_id.as_deref()
+    }
+
+    pub(crate) fn set_provider_request_id(&mut self, request_id: Option<String>) {
+        self.detail.provider_request_id = request_id;
+    }
+
     pub fn into_parts(self) -> (String, usize, Usage, Vec<ModelItem>) {
-        (self.message, self.turns, self.usage, self.items)
+        let d = *self.detail;
+        (self.message, d.turns, d.usage, d.items)
     }
 }
 

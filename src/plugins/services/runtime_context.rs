@@ -217,24 +217,26 @@ impl RuntimeSnapshot {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct ReconciledRuntimePrefix {
     pub request_prefix: Option<String>,
-    pub runtime_updates: Vec<String>,
+    pub runtime_updates: Vec<crate::model::AnchoredRuntimeUpdate>,
 }
 
 /// 追加式运行时上下文协调器（PR-09）：
 /// - `Head` 路由（`in_history == false`）：透传当前 `request_prefix`，`runtime_updates` 为空，零行为变化；
 /// - `InHistory` 路由（`in_history == true`）：冻结首次捕获的 `request_prefix`，后续权限、项目指令或插件
-///   上下文变化只追加到 `runtime_updates`，保护 KV Cache 稳定前缀不被改写。
+///   上下文变化按当时历史长度 `after_items` 锚定追加到 `runtime_updates`，后续轮次推进时原位不动，
+///   保护 KV Cache 稳定前缀不被改写或漂移。
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RuntimePrefixTracker {
     frozen_prefix: Option<String>,
     last_emitted: Option<String>,
-    updates: Vec<String>,
+    updates: Vec<crate::model::AnchoredRuntimeUpdate>,
 }
 
 impl RuntimePrefixTracker {
     pub(crate) fn reconcile(
         &mut self,
         current_prefix: Option<String>,
+        item_count: usize,
         in_history: bool,
     ) -> ReconciledRuntimePrefix {
         if !in_history {
@@ -242,6 +244,14 @@ impl RuntimePrefixTracker {
                 request_prefix: current_prefix,
                 runtime_updates: Vec::new(),
             };
+        }
+        // 历史被意外缩减短于已记录锚点时，自动重置基线防止锚点越界。
+        if self
+            .updates
+            .last()
+            .is_some_and(|last| last.after_items > item_count)
+        {
+            self.reset();
         }
         if self.frozen_prefix.is_none() {
             self.frozen_prefix = current_prefix.clone();
@@ -252,13 +262,16 @@ impl RuntimePrefixTracker {
             };
         }
         if current_prefix != self.last_emitted {
-            let update = match &current_prefix {
+            let text = match &current_prefix {
                 Some(next) => {
                     format!("<runtime-context-update>\n{next}\n</runtime-context-update>")
                 }
                 None => "<runtime-context-update>\nPrevious runtime context has been retired.\n</runtime-context-update>".to_owned(),
             };
-            self.updates.push(update);
+            self.updates.push(crate::model::AnchoredRuntimeUpdate {
+                after_items: item_count,
+                text,
+            });
             self.last_emitted = current_prefix;
         }
         ReconciledRuntimePrefix {
@@ -515,38 +528,45 @@ mod tests {
     fn runtime_prefix_tracker_freezes_prefix_in_history_and_passes_through_in_head_mode() {
         // Head 模式：透传当前值，runtime_updates 恒为空
         let mut head = RuntimePrefixTracker::default();
-        let h1 = head.reconcile(Some("prefix A".into()), false);
+        let h1 = head.reconcile(Some("prefix A".into()), 1, false);
         assert_eq!(h1.request_prefix.as_deref(), Some("prefix A"));
         assert!(h1.runtime_updates.is_empty());
-        let h2 = head.reconcile(Some("prefix B".into()), false);
+        let h2 = head.reconcile(Some("prefix B".into()), 3, false);
         assert_eq!(h2.request_prefix.as_deref(), Some("prefix B"));
         assert!(h2.runtime_updates.is_empty());
 
-        // InHistory 模式：A -> B 时头部冻结为 A，变化追加至 runtime_updates
+        // InHistory 模式：A -> B 时头部冻结为 A，变化锚定在历史位置 3，后续轮次推进至 5 不漂移
         let mut tracked = RuntimePrefixTracker::default();
-        let r1 = tracked.reconcile(Some("prefix A".into()), true);
+        let r1 = tracked.reconcile(Some("prefix A".into()), 1, true);
         assert_eq!(r1.request_prefix.as_deref(), Some("prefix A"));
         assert!(r1.runtime_updates.is_empty());
 
         // 无变化不重复追加
-        let r1_again = tracked.reconcile(Some("prefix A".into()), true);
+        let r1_again = tracked.reconcile(Some("prefix A".into()), 2, true);
         assert_eq!(r1_again, r1);
 
-        // 变更为 B：前缀仍为 A，追加 B
-        let r2 = tracked.reconcile(Some("prefix B".into()), true);
+        // 变更为 B：前缀仍为 A，锚定在 after_items=3
+        let r2 = tracked.reconcile(Some("prefix B".into()), 3, true);
         assert_eq!(r2.request_prefix.as_deref(), Some("prefix A"));
         assert_eq!(r2.runtime_updates.len(), 1);
-        assert!(r2.runtime_updates[0].contains("prefix B"));
+        assert_eq!(r2.runtime_updates[0].after_items, 3);
+        assert!(r2.runtime_updates[0].text.contains("prefix B"));
 
-        // 退役为 None：前缀仍为 A，追加退役提示
-        let r3 = tracked.reconcile(None, true);
+        // 轮次推进到 5 且前缀无新变化：旧更新锚点保持在 3，不漂移到 5
+        let r2_next = tracked.reconcile(Some("prefix B".into()), 5, true);
+        assert_eq!(r2_next.runtime_updates.len(), 1);
+        assert_eq!(r2_next.runtime_updates[0].after_items, 3);
+
+        // 退役为 None：前缀仍为 A，新更新锚定在 6
+        let r3 = tracked.reconcile(None, 6, true);
         assert_eq!(r3.request_prefix.as_deref(), Some("prefix A"));
         assert_eq!(r3.runtime_updates.len(), 2);
-        assert!(r3.runtime_updates[1].contains("retired"));
+        assert_eq!(r3.runtime_updates[1].after_items, 6);
+        assert!(r3.runtime_updates[1].text.contains("retired"));
 
         // reset 后重新捕获最新基线
         tracked.reset();
-        let r4 = tracked.reconcile(Some("prefix C".into()), true);
+        let r4 = tracked.reconcile(Some("prefix C".into()), 2, true);
         assert_eq!(r4.request_prefix.as_deref(), Some("prefix C"));
         assert!(r4.runtime_updates.is_empty());
     }

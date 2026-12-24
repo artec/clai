@@ -147,11 +147,7 @@ impl AgentRuntime for DefaultAgentRuntime {
         let config = request.config.clone();
         let credentials = request.credentials.clone();
         let has_failover = request.failover.is_some();
-        let policy = if has_failover {
-            crate::providers::RetryPolicy::for_failover()
-        } else {
-            crate::providers::RetryPolicy::default()
-        };
+        let policy = crate::providers::RetryPolicy::for_config(&request.config, has_failover);
         let model = crate::providers::retry_model_with(
             request.config.protocol.to_string(),
             request.config.model.clone(),

@@ -51,8 +51,10 @@ The shipped catalog is the source used by both the picker and runtime:
 
 | Preset | Model id | Endpoint | Context | Max output |
 |---|---|---|---:|---:|
-| DeepSeek V4.1 Flash | `deepseek-flash` | `https://api.deepseek.com` | 1M | 384K |
-| DeepSeek V4.0 Pro | `deepseek-v4-pro` | `https://api.deepseek.com` | 1M | 384K |
+| DeepSeek V4.1 Flash | `deepseek-flash` | `https://api.deepseek.com/anthropic` | 1M | 384K |
+| DeepSeek V4.0 Pro | `deepseek-v4-pro` | `https://api.deepseek.com/anthropic` | 1M | 384K |
+| DeepSeek V4.1 Flash (OpenAI) | `deepseek-flash-openai` | `https://api.deepseek.com` | 1M | 384K |
+| DeepSeek V4.0 Pro (OpenAI) | `deepseek-v4-pro-openai` | `https://api.deepseek.com` | 1M | 384K |
 | GLM 5.4 | `glm-5.4` | `https://open.bigmodel.cn/api/coding/paas/v4` | 1M | 128K |
 | GLM 5.3 | `glm-5.3` | `https://open.bigmodel.cn/api/coding/paas/v4` | 1M | 128K |
 | GLM 5.3 Flash | `glm-5.3-flash` | `https://open.bigmodel.cn/api/coding/paas/v4` | 1M | 128K |
@@ -156,7 +158,7 @@ before overriding those fields.
 
 GLM 5.3 Flash carries probe-verified native image input (including image tool
 results); GLM 5.4 reuses that same vision matrix. The officially-declared vision
-presets — `deepseek-flash`, `qwen4-max`, `qwen3.8-max`, `qwen3.8-flash`,
+presets — `deepseek-flash`, `deepseek-flash-openai`, `qwen4-max`, `qwen3.8-max`, `qwen3.8-flash`,
 `deepseek-v4.1-flash-1214`, `k3.1-pro`,
 `k3.1-pro-highspeed`, `k3.2-flash`,
 `kimi-for-coding`, `hy4`, `hy4-flash`,
@@ -186,7 +188,7 @@ configurations referencing the old ids simply stop resolving to a preset.
 
 Most presets also declare a companion utility model used only for automatic
 session naming, manual prompt suggestions and automatic Web/Desktop next steps: `deepseek-v4-pro` uses
-`deepseek-flash`, `glm-5.3` and `glm-5.4` use `glm-5.3-flash`,
+`deepseek-flash`, `deepseek-v4-pro-openai` uses `deepseek-flash-openai`, `glm-5.3` and `glm-5.4` use `glm-5.3-flash`,
 `qwen4-max`, `qwen3.8-max`, `qwen3.8-flash`, `deepseek-v4.1-flash-1214`,
 `deepseek-v4-pro-0813` and `qwen-glm-5.3` use `qwen3.8-flash`,
 `k3.1-pro`, `k3.1-pro-highspeed` and `k3.2-flash` use `kimi-for-coding`, and

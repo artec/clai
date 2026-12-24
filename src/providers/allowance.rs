@@ -1124,4 +1124,15 @@ mod tests {
             .unwrap();
         assert!(weekly.reset_at.is_none(), "zero remains_time stays absent");
     }
+
+    #[test]
+    fn deepseek_messages_endpoint_resolves_direct_allowance_provider() {
+        let mut config = ModelConfig::default();
+        crate::presets::preset_by_id("deepseek-flash")
+            .expect("deepseek-flash preset")
+            .apply(&mut config);
+        assert_eq!(config.endpoint, "https://api.deepseek.com/anthropic");
+        assert_eq!(direct_allowance_provider(&config), Some("deepseek"));
+        assert_eq!(goal_direct_allowance_provider(&config), Some("deepseek"));
+    }
 }

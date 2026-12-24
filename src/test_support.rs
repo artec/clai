@@ -149,19 +149,25 @@ impl crate::plugin::Plugin for TestProviderPlugin {
         let providers = context
             .require(PROVIDER_SERVICE)
             .map_err(|error| PluginError::new(error.to_string()))?;
-        let lease = providers
-            .register(
-                context.owner(),
-                Arc::new(TestFactory {
-                    behavior: self.behavior.clone(),
-                }),
-            )
-            .map_err(|error| PluginError::new(error.to_string()))?;
-        context.defer(move || {
-            lease
-                .revoke()
-                .map_err(|error| DisposeError::new(error.to_string()))
-        });
+        for protocol in [
+            ModelConfig::default().protocol,
+            ModelProtocol::DeepSeekMessages,
+        ] {
+            let lease = providers
+                .register(
+                    context.owner(),
+                    Arc::new(TestFactory {
+                        protocol,
+                        behavior: self.behavior.clone(),
+                    }),
+                )
+                .map_err(|error| PluginError::new(error.to_string()))?;
+            context.defer(move || {
+                lease
+                    .revoke()
+                    .map_err(|error| DisposeError::new(error.to_string()))
+            });
+        }
         Ok(())
     }
 }
@@ -332,12 +338,13 @@ impl SteerGate {
 }
 
 struct TestFactory {
+    protocol: ModelProtocol,
     behavior: TestBehavior,
 }
 
 impl ModelFactory for TestFactory {
     fn protocol(&self) -> ModelProtocol {
-        ModelConfig::default().protocol
+        self.protocol
     }
 
     fn describe(&self, _credentials: &ProviderCredentials) -> ProviderDescriptor {

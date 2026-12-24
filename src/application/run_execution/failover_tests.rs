@@ -568,3 +568,11 @@ fn circuit_open_skips_primary_and_all_open_picks_shortest_cooldown() {
     app.close().unwrap();
     crate::test_support::cleanup_tree(storage.parent().unwrap());
 }
+
+#[test]
+fn timeout_is_failover_eligible_and_maps_to_transport_reason() {
+    assert!(is_failover_error(ModelErrorKind::Timeout));
+    assert_eq!(failover_reason_code(ModelErrorKind::Timeout), "transport");
+    assert!(!is_failover_error(ModelErrorKind::ContentRefused));
+    assert!(!is_failover_error(ModelErrorKind::ContextCapacity));
+}

@@ -1555,6 +1555,7 @@ fn run_applies_image_projection_before_model_io_and_fails_closed_for_latest_turn
             output_reserve: None,
             max_request_images: 1,
             max_request_image_bytes: u64::MAX,
+            model_family: None,
         }),
         ..ModelOptions::default()
     };
@@ -1779,6 +1780,7 @@ fn offloaded_history_images_do_not_trip_the_modality_preflight() {
             output_reserve: None,
             max_request_images: 0,
             max_request_image_bytes: u64::MAX,
+            model_family: None,
         }),
         ..ModelOptions::default()
     };

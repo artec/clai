@@ -203,8 +203,11 @@ impl OpenAiCompatibleModel {
         let send_started = std::time::Instant::now();
         let response = match super::race_send_with_cancel(move || request.send(encoded), cancel) {
             super::CancelRaceOutcome::Completed(result) => result.map_err(|error| {
-                let mut failure =
-                    ModelError::transport(format!("compatible API request failed: {error}"));
+                let mut failure = if matches!(error, ureq::Error::Timeout(_)) {
+                    ModelError::timeout(format!("compatible API request timed out: {error}"))
+                } else {
+                    ModelError::transport(format!("compatible API request failed: {error}"))
+                };
                 if gateway_first_byte_cut(send_started.elapsed(), &error) {
                     failure =
                         failure.with_model_hint(crate::model::ModelErrorHint::GatewayFirstByte);
@@ -455,6 +458,17 @@ pub(crate) fn image_data_url_for(
     media_type: &str,
     policy: &crate::model::ImageRequestPolicy,
 ) -> Option<String> {
+    let encoded = read_verified_image_base64(path, media_type, policy)?;
+    Some(format!("data:{media_type};base64,{encoded}"))
+}
+
+/// INV-MM1-5 / INV-MM2-6 共享安全图片读取（no-follow 打开、有界读取、内容寻址、
+/// media 白名单与魔数校验）；供 OpenAI 兼容、Responses 与 DeepSeek Messages 共用。
+pub(super) fn read_verified_image_base64(
+    path: &str,
+    media_type: &str,
+    policy: &crate::model::ImageRequestPolicy,
+) -> Option<String> {
     if !policy
         .media_types
         .iter()
@@ -469,7 +483,7 @@ pub(crate) fn image_data_url_for(
     if !crate::media::media_type_matches_bytes(media_type, &bytes) {
         return None;
     }
-    Some(format!("data:{media_type};base64,{}", base64_bytes(&bytes)))
+    Some(base64_bytes(&bytes))
 }
 
 /// 打开最终组件不跟随符号链接，再从句柄**有界**读取（上限 +1 字节：
@@ -535,7 +549,7 @@ fn tool_output_text(result: &ToolResult) -> String {
 /// `Error::Timeout` 变体，连接超时不会误入。
 const FIRST_BYTE_CUT_AFTER: Duration = Duration::from_secs(25);
 
-fn gateway_first_byte_cut(elapsed: Duration, error: &ureq::Error) -> bool {
+pub(super) fn gateway_first_byte_cut(elapsed: Duration, error: &ureq::Error) -> bool {
     elapsed >= FIRST_BYTE_CUT_AFTER
         && matches!(
             error,
@@ -709,6 +723,7 @@ struct ToolCallBuilder {
 #[derive(Default)]
 struct Accumulator {
     text: String,
+    refusal: String,
     reasoning: String,
     tool_calls: BTreeMap<usize, ToolCallBuilder>,
     usage: Option<Usage>,
@@ -833,56 +848,17 @@ fn dispatch(
         return Ok(());
     };
     if let Some(delta) = choice.get("delta") {
-        if let Some(content) = delta.get("content").and_then(Value::as_str) {
-            accumulator.text.push_str(content);
-            events.emit(ModelEvent::TextDelta {
-                delta: content.to_owned(),
-            });
-        }
-        // DeepSeek streams chain-of-thought alongside `content` as
-        // `reasoning_content`; it must be replayed on tool-call turns.
-        if let Some(reasoning) = delta.get("reasoning_content").and_then(Value::as_str) {
-            accumulator.reasoning.push_str(reasoning);
-            events.emit(ModelEvent::ReasoningDelta {
-                delta: reasoning.to_owned(),
-            });
-        }
-        if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
-            for call in calls {
-                let index = call.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
-                let builder = accumulator.tool_calls.entry(index).or_default();
-                if let Some(id) = call.get("id").and_then(Value::as_str) {
-                    builder.id = id.to_owned();
-                }
-                if let Some(name) = call.pointer("/function/name").and_then(Value::as_str) {
-                    builder.name.push_str(name);
-                }
-                if !builder.started && (!builder.id.is_empty() || !builder.name.is_empty()) {
-                    builder.started = true;
-                    events.emit(ModelEvent::ToolCallStarted {
-                        call_id: builder.id.clone(),
-                        name: (!builder.name.is_empty()).then(|| builder.name.clone()),
-                    });
-                }
-                if let Some(arguments) = call.pointer("/function/arguments").and_then(Value::as_str)
-                {
-                    builder.arguments.push_str(arguments);
-                    events.emit(ModelEvent::ToolArgumentsDelta {
-                        call_id: builder.id.clone(),
-                        delta: arguments.to_owned(),
-                    });
-                }
-            }
-        }
+        apply_choice_delta(delta, accumulator, events);
     }
 
     if let Some(reason) = choice.get("finish_reason").and_then(Value::as_str) {
         accumulator.finish_reason = Some(map_finish_reason(reason));
     }
 
-    // FP-02（③层）：整响应累计帽——text + reasoning + tool 名称与参数。
+    // FP-02（③层）：整响应累计帽——text + refusal + reasoning + tool 名称与参数。
     // 与 output_limit 联动的宽松倍率 + 绝对硬顶，合法长回复不误杀。
     let consumed = accumulator.text.len()
+        + accumulator.refusal.len()
         + accumulator.reasoning.len()
         + accumulator
             .tool_calls
@@ -896,6 +872,59 @@ fn dispatch(
         )));
     }
     Ok(())
+}
+
+fn apply_choice_delta(
+    delta: &Value,
+    accumulator: &mut Accumulator,
+    events: &mut dyn ModelEventSink,
+) {
+    if let Some(content) = delta.get("content").and_then(Value::as_str) {
+        accumulator.text.push_str(content);
+        events.emit(ModelEvent::TextDelta {
+            delta: content.to_owned(),
+        });
+    }
+    if let Some(refusal) = delta.get("refusal").and_then(Value::as_str) {
+        accumulator.refusal.push_str(refusal);
+        events.emit(ModelEvent::RefusalDelta {
+            delta: refusal.to_owned(),
+        });
+    }
+    // DeepSeek streams chain-of-thought alongside `content` as
+    // `reasoning_content`; it must be replayed on tool-call turns.
+    if let Some(reasoning) = delta.get("reasoning_content").and_then(Value::as_str) {
+        accumulator.reasoning.push_str(reasoning);
+        events.emit(ModelEvent::ReasoningDelta {
+            delta: reasoning.to_owned(),
+        });
+    }
+    if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
+        for call in calls {
+            let index = call.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let builder = accumulator.tool_calls.entry(index).or_default();
+            if let Some(id) = call.get("id").and_then(Value::as_str) {
+                builder.id = id.to_owned();
+            }
+            if let Some(name) = call.pointer("/function/name").and_then(Value::as_str) {
+                builder.name.push_str(name);
+            }
+            if !builder.started && (!builder.id.is_empty() || !builder.name.is_empty()) {
+                builder.started = true;
+                events.emit(ModelEvent::ToolCallStarted {
+                    call_id: builder.id.clone(),
+                    name: (!builder.name.is_empty()).then(|| builder.name.clone()),
+                });
+            }
+            if let Some(arguments) = call.pointer("/function/arguments").and_then(Value::as_str) {
+                builder.arguments.push_str(arguments);
+                events.emit(ModelEvent::ToolArgumentsDelta {
+                    call_id: builder.id.clone(),
+                    delta: arguments.to_owned(),
+                });
+            }
+        }
+    }
 }
 
 fn record_stream_usage(
@@ -924,55 +953,75 @@ fn record_stream_usage(
     }
 }
 
+fn decode_compatible_tool_calls(
+    tool_calls: BTreeMap<usize, ToolCallBuilder>,
+    cancelled: bool,
+    max_tokens: bool,
+    events: &mut dyn ModelEventSink,
+) -> Result<Vec<ToolCall>, ModelError> {
+    if cancelled {
+        return Ok(Vec::new());
+    }
+    // 先校验全部工具参数，全部合法后再统一发出 ToolCallCompleted，
+    // 防止多工具响应中首个工具过早触发 CountingSink 而屏蔽后续非法参数的重试。
+    let mut calls = Vec::new();
+    for (_, builder) in tool_calls {
+        if builder.name.is_empty() {
+            continue;
+        }
+        let raw = if builder.arguments.trim().is_empty() {
+            "{}"
+        } else {
+            builder.arguments.trim()
+        };
+        let arguments = match super::decode_tool_arguments_object(&builder.name, raw) {
+            Ok(arguments) => arguments,
+            Err(_) if max_tokens => continue,
+            Err(detail) => {
+                return Err(ModelError::invalid_tool_arguments(format!(
+                    "compatible provider returned {detail}"
+                ))
+                .with_model_hint(crate::model::ModelErrorHint::InvalidToolArguments));
+            }
+        };
+        calls.push(ToolCall {
+            id: if builder.id.is_empty() {
+                format!("call-{}", calls.len() + 1)
+            } else {
+                builder.id
+            },
+            name: builder.name,
+            arguments,
+        });
+    }
+    for call in &calls {
+        events.emit(ModelEvent::ToolCallCompleted { call: call.clone() });
+    }
+    Ok(calls)
+}
+
 fn finish(
     accumulator: Accumulator,
     events: &mut dyn ModelEventSink,
 ) -> Result<ModelResponse, ModelError> {
     let cancelled = matches!(accumulator.finish_reason, Some(FinishReason::Cancelled));
     let max_tokens = matches!(accumulator.finish_reason, Some(FinishReason::MaxTokens));
-    if matches!(accumulator.finish_reason, Some(FinishReason::Refusal)) {
-        let message = if accumulator.text.trim().is_empty() {
-            "model refused to answer".to_owned()
-        } else {
+    let refusal_only = !accumulator.refusal.trim().is_empty()
+        && accumulator.text.trim().is_empty()
+        && accumulator.tool_calls.is_empty();
+    if matches!(accumulator.finish_reason, Some(FinishReason::Refusal)) || refusal_only {
+        let message = if !accumulator.refusal.trim().is_empty() {
+            accumulator.refusal
+        } else if !accumulator.text.trim().is_empty() {
             accumulator.text
+        } else {
+            "model refused to answer".to_owned()
         };
         return Err(ModelError::content_refused(message)
             .with_model_hint(crate::model::ModelErrorHint::ContentRefused));
     }
-    let mut calls = Vec::new();
-    if !cancelled {
-        for (_, builder) in accumulator.tool_calls {
-            if builder.name.is_empty() {
-                continue;
-            }
-            let raw = if builder.arguments.trim().is_empty() {
-                "{}"
-            } else {
-                builder.arguments.trim()
-            };
-            let arguments = match super::decode_tool_arguments_object(&builder.name, raw) {
-                Ok(arguments) => arguments,
-                Err(_) if max_tokens => continue,
-                Err(detail) => {
-                    return Err(ModelError::invalid_tool_arguments(format!(
-                        "compatible provider returned {detail}"
-                    ))
-                    .with_model_hint(crate::model::ModelErrorHint::InvalidToolArguments));
-                }
-            };
-            let call = ToolCall {
-                id: if builder.id.is_empty() {
-                    format!("call-{}", calls.len() + 1)
-                } else {
-                    builder.id
-                },
-                name: builder.name,
-                arguments,
-            };
-            events.emit(ModelEvent::ToolCallCompleted { call: call.clone() });
-            calls.push(call);
-        }
-    }
+    let calls =
+        decode_compatible_tool_calls(accumulator.tool_calls, cancelled, max_tokens, events)?;
 
     let reason = accumulator.finish_reason.unwrap_or(if calls.is_empty() {
         FinishReason::Completed
@@ -3401,6 +3450,63 @@ mod phase8_errors {
         assert_eq!(
             error.model_hint(),
             Some(crate::model::ModelErrorHint::InvalidToolArguments)
+        );
+        assert!(
+            error.to_string().contains("[1,2]"),
+            "error must include received raw arguments (INV-DSF5): {error}"
+        );
+    }
+
+    #[test]
+    fn compatible_delta_refusal_classifies_as_content_refused_not_empty() {
+        let stream = concat!(
+            "data: {\"id\":\"ref-1\",\"choices\":[{\"delta\":{\"refusal\":\"cannot assist\"}}]}\n\n",
+            "data: {\"id\":\"ref-1\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n"
+        );
+        let mut events = Vec::new();
+        let error = consume_sse(
+            BufReader::new(stream.as_bytes()),
+            &mut events,
+            &CancelToken::new(),
+            usize::MAX,
+        )
+        .expect_err("delta.refusal must fail as ContentRefused");
+        assert_eq!(error.kind(), crate::model::ModelErrorKind::ContentRefused);
+        assert_eq!(
+            error.model_hint(),
+            Some(crate::model::ModelErrorHint::ContentRefused)
+        );
+        assert!(error.to_string().contains("cannot assist"));
+    }
+
+    #[test]
+    fn compatible_multi_tool_validates_all_before_emitting_completed() {
+        let stream = concat!(
+            "data: {\"id\":\"m-1\",\"choices\":[{\"delta\":{\"tool_calls\":[",
+            "{\"index\":0,\"id\":\"c1\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"a.rs\\\"}\"}},",
+            "{\"index\":1,\"id\":\"c2\",\"function\":{\"name\":\"read_file\",\"arguments\":\"not-json\"}}",
+            "]}}]}\n\n",
+            "data: {\"id\":\"m-1\",\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+            "data: [DONE]\n\n"
+        );
+        let mut events = Vec::new();
+        let error = consume_sse(
+            BufReader::new(stream.as_bytes()),
+            &mut events,
+            &CancelToken::new(),
+            usize::MAX,
+        )
+        .expect_err("second invalid tool must fail");
+        assert_eq!(
+            error.kind(),
+            crate::model::ModelErrorKind::InvalidToolArguments
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, ModelEvent::ToolCallCompleted { .. })),
+            "must not emit ToolCallCompleted for tool 1 before tool 2 passes validation"
         );
     }
 }

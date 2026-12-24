@@ -1385,6 +1385,11 @@ impl App {
             native.cancel_inflight = None;
         }
         self.phases.finish();
+        if payload["outcome"]["type"].as_str() == Some("failed")
+            && payload["outcome"]["hint"].as_str() == Some("content_refused")
+        {
+            self.conversation.discard_open_assistant();
+        }
         // RUNERR-1：settled 帧的完整 outcome（含 failed 的真实原因）进转
         // 录，与 standalone/回放同词汇——不再只剩 `failed`。终态卡携带
         // prompt_rpc_id 主键（F3/CF-R3-2 的去重记忆）。

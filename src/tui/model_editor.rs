@@ -44,6 +44,7 @@ enum RowKind {
     ApiKey,
     Advanced,
     Protocol,
+    ModelFamily,
     RequestPath,
     AuthHeader,
     AuthPrefix,
@@ -143,6 +144,7 @@ pub(crate) struct ModelEditor {
     plan_tiers: Vec<(&'static str, String)>,
     remote: bool,
     remote_key_edited: bool,
+    remote_family_edited: bool,
     remote_limits: bool,
     remote_tuning: Option<Value>,
     remote_auth: Option<Value>,
@@ -175,6 +177,7 @@ pub(crate) struct ModelEditor {
     capabilities: ModelCapabilities,
     image_policy: ImageRequestPolicy,
     compaction: crate::CompactionOverrides,
+    retry_max_attempts: Option<usize>,
     parallel_tool_calls: bool,
     /// W2b tombstones are UI state in their own right. Buffers continue to
     /// show the last/effective value, while Ctrl+D marks a managed field as
@@ -207,6 +210,7 @@ impl ModelEditor {
             plan_tiers: plan_tiers.to_vec(),
             remote: false,
             remote_key_edited: false,
+            remote_family_edited: false,
             remote_limits: false,
             remote_tuning: None,
             remote_auth: None,
@@ -242,6 +246,7 @@ impl ModelEditor {
             capabilities: config.capabilities.clone(),
             image_policy: config.image_policy.clone(),
             compaction: config.compaction,
+            retry_max_attempts: config.retry_max_attempts,
             parallel_tool_calls: config.parallel_tool_calls,
             clear_overrides: clear_only_overrides(config.overrides),
             credentials,
@@ -566,6 +571,10 @@ impl ModelEditor {
                 self.locale.text("web.protocol").into(),
                 format!("{}  ←/→", self.protocol),
             ),
+            ModelFamily => (
+                self.locale.text("tui.model_family").into(),
+                self.model_family_row_value(),
+            ),
             RequestPath => (
                 self.locale.text("tui.request_path").into(),
                 self.request_path.clone(),
@@ -596,13 +605,7 @@ impl ModelEditor {
             ),
             Parallel => (
                 self.locale.text("tui.parallel_tool_calls").into(),
-                if self.override_is_clear(Parallel) {
-                    self.locale.text("tui.cleared_field_omitted").into()
-                } else if self.parallel_tool_calls {
-                    "on".into()
-                } else {
-                    "off".into()
-                },
+                self.parallel_row_value(),
             ),
             Save => (self.locale.text("tui.save").into(), "Ctrl+S".into()),
             Cancel => (self.locale.text("tui.cancel").into(), "Esc".into()),
@@ -754,6 +757,24 @@ impl ModelEditor {
         }
     }
 
+    fn model_family_row_value(&self) -> String {
+        let name = match self.model_family {
+            Some(ModelFamily::DeepSeek) => "DeepSeek",
+            None => self.locale.text("tui.model_family_none"),
+        };
+        format!("{name}  ←/→")
+    }
+
+    fn parallel_row_value(&self) -> String {
+        if self.override_is_clear(RowKind::Parallel) {
+            self.locale.text("tui.cleared_field_omitted").into()
+        } else if self.parallel_tool_calls {
+            "on".into()
+        } else {
+            "off".into()
+        }
+    }
+
     fn credential_label(&self, index: usize) -> String {
         self.provider_descriptors
             .iter()
@@ -785,6 +806,7 @@ impl ModelEditor {
             if self.show_advanced {
                 rows.extend([
                     Protocol,
+                    ModelFamily,
                     RequestPath,
                     AuthHeader,
                     AuthPrefix,
@@ -801,6 +823,7 @@ impl ModelEditor {
         if self.show_advanced {
             rows.extend([
                 Protocol,
+                ModelFamily,
                 RequestPath,
                 AuthHeader,
                 AuthPrefix,
@@ -1065,6 +1088,10 @@ impl ModelEditor {
                 self.set_protocol(self.protocol.next());
                 EditorAction::Continue
             }
+            RowKind::ModelFamily => {
+                self.cycle_model_family();
+                EditorAction::Continue
+            }
             RowKind::Advanced => {
                 self.toggle_advanced();
                 EditorAction::Continue
@@ -1122,6 +1149,7 @@ impl ModelEditor {
                     };
                     self.set_protocol(protocol);
                 }
+                RowKind::ModelFamily => self.cycle_model_family(),
                 _ => {}
             }
             return;
@@ -1136,8 +1164,19 @@ impl ModelEditor {
                 };
                 self.set_protocol(protocol);
             }
+            RowKind::ModelFamily => self.cycle_model_family(),
             _ => {}
         }
+    }
+
+    fn cycle_model_family(&mut self) {
+        self.model_family = match self.model_family {
+            None => Some(ModelFamily::DeepSeek),
+            Some(ModelFamily::DeepSeek) => None,
+        };
+        self.preset = None;
+        self.remote_family_edited = true;
+        self.error = None;
     }
 
     /// B9：枚举档位循环（档案模式）。循环只换档位不开弹窗；停在
@@ -1442,6 +1481,7 @@ impl ModelEditor {
                 overrides,
                 overrides_version: Some(1),
                 compaction: self.compaction,
+                retry_max_attempts: self.retry_max_attempts,
             },
             self.credentials.clone(),
         ))

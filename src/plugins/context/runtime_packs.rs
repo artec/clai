@@ -8,10 +8,6 @@
 use std::path::Path;
 use std::time::Duration;
 
-/// Default minimum interval between durable time-context refreshes (10 minutes,
-/// matching DSH `packages/context/time-context`).
-pub(crate) const DEFAULT_TIME_REFRESH_INTERVAL: Duration = Duration::from_secs(600);
-
 /// Renders the current working directory line in DSH's JSON-escaped form:
 /// `Current working directory: "/path/to/project".`
 pub(crate) fn working_directory_context(root: &Path) -> String {
@@ -88,43 +84,6 @@ pub(crate) fn time_context_now() -> String {
     time_context_for(&now, None)
 }
 
-/// Refresh-interval gate for durable/periodic time-context emissions.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct TimeContextThrottle {
-    interval: Duration,
-    last_emitted_ms: Option<i64>,
-}
-
-impl Default for TimeContextThrottle {
-    fn default() -> Self {
-        Self::new(DEFAULT_TIME_REFRESH_INTERVAL)
-    }
-}
-
-impl TimeContextThrottle {
-    pub(crate) const fn new(interval: Duration) -> Self {
-        Self {
-            interval,
-            last_emitted_ms: None,
-        }
-    }
-
-    /// Returns `true` when enough wall-clock time has elapsed (or `interval == 0`
-    /// or no reading has been emitted yet), updating the last-emitted watermark.
-    pub(crate) fn should_emit(&mut self, now_ms: i64) -> bool {
-        let interval_ms = i64::try_from(self.interval.as_millis()).unwrap_or(i64::MAX);
-        if interval_ms > 0
-            && let Some(last) = self.last_emitted_ms
-            && now_ms >= last
-            && now_ms - last < interval_ms
-        {
-            return false;
-        }
-        self.last_emitted_ms = Some(now_ms);
-        true
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,7 +91,10 @@ mod tests {
     #[test]
     fn working_directory_context_escapes_paths_like_dsh() {
         let simple = working_directory_context(Path::new("/Users/dev/project"));
-        assert_eq!(simple, r#"Current working directory: "/Users/dev/project"."#);
+        assert_eq!(
+            simple,
+            r#"Current working directory: "/Users/dev/project"."#
+        );
 
         let spaced = working_directory_context(Path::new(r#"/tmp/my "quoted" dir"#));
         assert_eq!(
@@ -181,17 +143,5 @@ mod tests {
             format_elapsed_duration(Duration::from_secs(90_061)),
             "1d 1h 1m 1s"
         );
-    }
-
-    #[test]
-    fn throttle_respects_refresh_interval_and_zero_interval() {
-        let mut throttled = TimeContextThrottle::default();
-        assert!(throttled.should_emit(1_000));
-        assert!(!throttled.should_emit(1_000 + 599_999));
-        assert!(throttled.should_emit(1_000 + 600_000));
-
-        let mut immediate = TimeContextThrottle::new(Duration::ZERO);
-        assert!(immediate.should_emit(1_000));
-        assert!(immediate.should_emit(1_000));
     }
 }

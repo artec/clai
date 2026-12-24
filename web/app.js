@@ -1328,6 +1328,7 @@ function handleLive(event) {
   if (!event || !event.type) return;
   switch (event.type) {
     case 'run_started': {
+      state.lastFailedAssistantNode = null;
       resetRewindAction();
       const previousPencil = lastUserBubble()?.querySelector('.message-rewind-pencil');
       if (previousPencil) previousPencil.hidden = true;
@@ -1482,6 +1483,8 @@ function finishRun(event) {
     state.run.assistant.finishReasoning();
     state.run.assistant.finishBody();
   }
+  state.lastFailedAssistantNode =
+    event.type === 'run_failed' && state.run && state.run.assistant ? state.run.assistant.node : null;
   state.runActive = false;
   state.turnTarget = null;
   state.turnRevision++;
@@ -1635,6 +1638,16 @@ function onSettled(ctl) {
         }
         break;
       case 'failed':
+        // INV-DSF3：安全拒答时撤回已流式展示的拒绝回复节点，不得当最终回答保留。
+        if (outcome.hint === 'content_refused') {
+          const refusedNode = state.lastFailedAssistantNode || (state.run && state.run.assistant && state.run.assistant.node) || null;
+          if (refusedNode) {
+            refusedNode.remove();
+            const liveIdx = liveMessageNodes.indexOf(refusedNode);
+            if (liveIdx !== -1) liveMessageNodes.splice(liveIdx, 1);
+          }
+          state.lastFailedAssistantNode = null;
+        }
         refreshStoppedMessageEditor();
         if (noteRunOutcome('failed')) {
           addVerdict('failed', CLATI18n.msg("web.line_failed_value",{value1:((outcome.error || CLATI18n.msg("web.unknown_error", {}, "unknown error")))},"failed — {value1}"));
@@ -4140,12 +4153,27 @@ const modelSetup = createModelSetup();
 document.getElementById('goal-handoff-settings').addEventListener('click', () => void editGoalHandoffSettings());
 document.getElementById('model-activation-settings').addEventListener('click', () => void editModelActivationSettings());
 
+function defaultPathForProtocol(protocol) {
+  if (protocol === 'open_ai_responses') return '/responses';
+  if (protocol === 'deepseek_messages') return '/v1/messages';
+  return '/chat/completions';
+}
+
 modelField('profile-editor').addEventListener('input', () => { modelProfileGeneration++; });
 modelField('profile-editor').addEventListener('change', () => { modelProfileGeneration++; });
+modelField('profile-protocol').addEventListener('change', () => {
+  const pathInput = modelField('profile-path');
+  const current = pathInput.value.trim();
+  if (!current || current === '/chat/completions' || current === '/responses' || current === '/v1/messages') {
+    pathInput.value = defaultPathForProtocol(modelField('profile-protocol').value);
+  }
+});
 modelField('profile-new').addEventListener('click', () => {
   modelProfileGeneration++;
   for (const field of ['name', 'model', 'endpoint', 'key']) modelField('profile-' + field).value = '';
   modelField('profile-protocol').value = 'open_ai_compatible';
+  modelField('profile-family').value = '';
+  modelField('profile-family').dataset.initialFamily = '';
   modelField('profile-path').value = '/chat/completions';
   modelField('profile-clear-key').checked = false;
   resetProfileKeyField();
@@ -4328,6 +4356,9 @@ async function loadModelProfile(name) {
   for (const [field, key] of [['protocol', 'protocol'], ['model', 'model'], ['endpoint', 'endpoint'], ['path', 'request_path']]) {
     modelField('profile-' + field).value = view[key];
   }
+  const familyValue = view.model_family || '';
+  modelField('profile-family').value = familyValue;
+  modelField('profile-family').dataset.initialFamily = familyValue;
   modelField('profile-key').value = '';
   modelField('profile-clear-key').checked = false;
   resetProfileKeyField();
@@ -4352,6 +4383,14 @@ modelField('profile-save').addEventListener('click', (event) => modelAction(even
   const params = {};
   for (const [field, key] of [['name', 'name'], ['protocol', 'protocol'], ['model', 'model'], ['endpoint', 'endpoint'], ['path', 'request_path']]) {
     params[key] = modelField('profile-' + field).value.trim();
+  }
+  const familySelect = modelField('profile-family');
+  if (familySelect) {
+    const nextFamily = familySelect.value.trim();
+    const initialFamily = familySelect.dataset.initialFamily || '';
+    if (nextFamily !== initialFamily) {
+      params.model_family = nextFamily ? { set: nextFamily } : 'clear';
+    }
   }
   if (modelField('profile-clear-key').checked) params.api_key = '';
   else if (modelField('profile-key').value) params.api_key = modelField('profile-key').value;

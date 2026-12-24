@@ -34,6 +34,76 @@ const DESCRIPTOR: PluginDescriptor = PluginDescriptor {
 /// Platform segment matching DSH `packages/context/latest-reminder/src/reminder.ts`.
 const REMINDER_PLATFORM: &str = "Web";
 
+/// DSH 8 语星期表（行序：Zh / En / Ja / Es / Fr / De / Ru / Pt；列序：周一至周日）。
+const REMINDER_WEEKDAYS: [[&str; 7]; 8] = [
+    [
+        "星期一",
+        "星期二",
+        "星期三",
+        "星期四",
+        "星期五",
+        "星期六",
+        "星期日",
+    ],
+    [
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+    ],
+    [
+        "月曜日",
+        "火曜日",
+        "水曜日",
+        "木曜日",
+        "金曜日",
+        "土曜日",
+        "日曜日",
+    ],
+    [
+        "Lunes",
+        "Martes",
+        "Miércoles",
+        "Jueves",
+        "Viernes",
+        "Sábado",
+        "Domingo",
+    ],
+    [
+        "Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche",
+    ],
+    [
+        "Montag",
+        "Dienstag",
+        "Mittwoch",
+        "Donnerstag",
+        "Freitag",
+        "Samstag",
+        "Sonntag",
+    ],
+    [
+        "Понедельник",
+        "Вторник",
+        "Среда",
+        "Четверг",
+        "Пятница",
+        "Суббота",
+        "Воскресенье",
+    ],
+    [
+        "Segunda-feira",
+        "Terça-feira",
+        "Quarta-feira",
+        "Quinta-feira",
+        "Sexta-feira",
+        "Sábado",
+        "Domingo",
+    ],
+];
+
 /// DeepSeek model-family prompt & tool discipline guidance (PR-14, L2).
 ///
 /// Strictly isolated behind `builtin.deepseek` and active only when
@@ -62,9 +132,17 @@ pub(crate) enum ReminderLanguage {
 }
 
 impl ReminderLanguage {
-    /// Selects the reminder language from a BCP 47 / POSIX locale tag,
-    /// falling back to English when unrecognized.
-    pub(crate) fn from_locale(locale: &str) -> Self {
+    /// 从系统原始 locale 列表按序匹配 DSH 支持的 8 种提醒语言（避免先经三语 UI 折损为英文）。
+    pub(crate) fn from_locales(locales: impl IntoIterator<Item = String>) -> Self {
+        for tag in locales {
+            if let Some(matched) = Self::parse_supported(&tag) {
+                return matched;
+            }
+        }
+        Self::En
+    }
+
+    fn parse_supported(locale: &str) -> Option<Self> {
         let primary = locale
             .trim()
             .split(['.', '@', '-', '_'])
@@ -72,16 +150,23 @@ impl ReminderLanguage {
             .unwrap_or("")
             .to_ascii_lowercase();
         match primary.as_str() {
-            "zh" => Self::Zh,
-            "en" => Self::En,
-            "ja" => Self::Ja,
-            "es" => Self::Es,
-            "fr" => Self::Fr,
-            "de" => Self::De,
-            "ru" => Self::Ru,
-            "pt" => Self::Pt,
-            _ => Self::En,
+            "zh" => Some(Self::Zh),
+            "en" => Some(Self::En),
+            "ja" => Some(Self::Ja),
+            "es" => Some(Self::Es),
+            "fr" => Some(Self::Fr),
+            "de" => Some(Self::De),
+            "ru" => Some(Self::Ru),
+            "pt" => Some(Self::Pt),
+            _ => None,
         }
+    }
+
+    /// Selects the reminder language from a BCP 47 / POSIX locale tag,
+    /// falling back to English when unrecognized.
+    #[cfg(test)]
+    pub(crate) fn from_locale(locale: &str) -> Self {
+        Self::parse_supported(locale).unwrap_or(Self::En)
     }
 
     fn language_name(self) -> &'static str {
@@ -98,26 +183,17 @@ impl ReminderLanguage {
     }
 
     fn weekday_name(self, weekday: jiff::civil::Weekday) -> &'static str {
-        let index = match weekday {
-            jiff::civil::Weekday::Monday => 0,
-            jiff::civil::Weekday::Tuesday => 1,
-            jiff::civil::Weekday::Wednesday => 2,
-            jiff::civil::Weekday::Thursday => 3,
-            jiff::civil::Weekday::Friday => 4,
-            jiff::civil::Weekday::Saturday => 5,
-            jiff::civil::Weekday::Sunday => 6,
+        let lang = match self {
+            Self::Zh => 0,
+            Self::En => 1,
+            Self::Ja => 2,
+            Self::Es => 3,
+            Self::Fr => 4,
+            Self::De => 5,
+            Self::Ru => 6,
+            Self::Pt => 7,
         };
-        let table: [&str; 7] = match self {
-            Self::Zh => ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"],
-            Self::En => ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
-            Self::Ja => ["月曜日", "火曜日", "水曜日", "木曜日", "金曜日", "土曜日", "日曜日"],
-            Self::Es => ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"],
-            Self::Fr => ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"],
-            Self::De => ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"],
-            Self::Ru => ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье"],
-            Self::Pt => ["Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira", "Sábado", "Domingo"],
-        };
-        table[index]
+        REMINDER_WEEKDAYS[lang][weekday.to_monday_zero_offset() as usize]
     }
 }
 
@@ -153,6 +229,7 @@ impl DeepSeekFamilyService {
     /// PR-13 (L2): renders the DeepSeek training-format `latest-reminder`
     /// block for an explicit instant and locale tag. Returns `None` for
     /// non-DeepSeek routes (INV-DSF1, INV-DSF9).
+    #[cfg(test)]
     pub(crate) fn latest_reminder_for(
         &self,
         config: &ModelConfig,
@@ -167,13 +244,15 @@ impl DeepSeekFamilyService {
     }
 
     /// PR-13 (L2): captures current local time and renders `latest-reminder`
-    /// for DeepSeek routes only.
-    pub(crate) fn latest_reminder(&self, config: &ModelConfig, locale: &str) -> Option<String> {
+    /// using the host's raw system locale list (preserving all 8 DSH reminder languages).
+    pub(crate) fn latest_reminder_system(&self, config: &ModelConfig) -> Option<String> {
         if !self.is_active_for(config) {
             return None;
         }
         let now = jiff::Zoned::now();
-        self.latest_reminder_for(config, &now, locale)
+        let language = ReminderLanguage::from_locales(sys_locale::get_locales());
+        let line = render_reminder_line(&now, language);
+        Some(format!("<latest-reminder>\n{line}\n</latest-reminder>"))
     }
 
     /// PR-14 (L2): returns concise DeepSeek-family prompt/tool guidance when
@@ -216,8 +295,8 @@ mod tests {
         for id in [
             "deepseek-flash",
             "deepseek-v4-pro",
-            "deepseek-flash-messages",
-            "deepseek-v4-pro-messages",
+            "deepseek-flash-openai",
+            "deepseek-v4-pro-openai",
             "deepseek-v4.1-flash-1214",
             "deepseek-v4-pro-0813",
             "hy-deepseek-v4.1-flash-1214",

@@ -392,6 +392,7 @@ mod tests {
         app.edit_model_profile(ModelProfileEdit {
             name: "Local".into(),
             protocol: crate::ModelProtocol::OpenAiCompatible,
+            model_family: crate::Override::Inherit,
             model: "local-test".into(),
             endpoint: "http://127.0.0.1:9/v1".into(),
             request_path: "/chat/completions".into(),

@@ -237,6 +237,7 @@ fn image_projection_text_history_does_not_repeat_request_estimation() {
             output_reserve: None,
             max_request_images: 12,
             max_request_image_bytes: 20_000_000,
+            model_family: None,
         }),
         ..ModelOptions::default()
     };
@@ -290,6 +291,7 @@ fn image_projection_cannot_implicitly_offload_any_turn() {
             output_reserve: None,
             max_request_images: 1,
             max_request_image_bytes: u64::MAX,
+            model_family: None,
         }),
         ..ModelOptions::default()
     };
@@ -345,6 +347,7 @@ fn image_projection_capacity_rejects_without_durable_offload() {
             output_reserve: None,
             max_request_images: ImageProjectionBudget::MAX_REQUEST_IMAGES,
             max_request_image_bytes: ImageProjectionBudget::MAX_REQUEST_IMAGE_BYTES,
+            model_family: None,
         }),
         ..ModelOptions::default()
     };
@@ -1311,15 +1314,74 @@ fn compatible_protocol_excludes_provider_state_from_token_estimate() {
 }
 
 #[test]
+fn deepseek_messages_protocol_counts_replayed_thinking_and_signature_tokens() {
+    let mut messages_cfg = ModelConfig::default();
+    crate::presets::preset_by_id("deepseek-flash")
+        .expect("deepseek-flash preset")
+        .apply(&mut messages_cfg);
+    let responses_cfg = ModelConfig {
+        protocol: ModelProtocol::OpenAiResponses,
+        ..Default::default()
+    };
+
+    let reasoning_text = "step ".repeat(400);
+    let with_reasoning = vec![
+        ModelItem::user_text("hi"),
+        ModelItem::Assistant {
+            content: vec![ContentPart::Text("ok".into())],
+            reasoning: Some(reasoning_text),
+        },
+        ModelItem::ProviderState(ProviderState {
+            provider: "deepseek-messages".into(),
+            data: json!({"signature": "s".repeat(400)}),
+        }),
+        ModelItem::ProviderState(ProviderState {
+            provider: "openai".into(),
+            data: json!({"encrypted_content": "e".repeat(4000)}),
+        }),
+    ];
+    let without_reasoning = vec![
+        ModelItem::user_text("hi"),
+        ModelItem::Assistant {
+            content: vec![ContentPart::Text("ok".into())],
+            reasoning: None,
+        },
+    ];
+
+    let msg_with = estimate_items_tokens_for_config(&messages_cfg, &with_reasoning, false, None);
+    let msg_without =
+        estimate_items_tokens_for_config(&messages_cfg, &without_reasoning, false, None);
+    let resp_with = estimate_items_tokens_for_config(&responses_cfg, &with_reasoning, false, None);
+
+    assert!(
+        msg_with > msg_without + 500,
+        "DeepSeekMessages 必须计入回放的 thinking 与 deepseek-messages 签名：with={msg_with}, without={msg_without}"
+    );
+    assert!(
+        msg_with < resp_with,
+        "DeepSeekMessages 不应计入其他协议（openai）的 ProviderState：msg={msg_with}, resp={resp_with}"
+    );
+}
+
+#[test]
 fn model_family_protocol_and_capabilities_round_trip_and_default_from_legacy_json() {
     let mut config = ModelConfig::default();
-    crate::presets::preset_by_id("deepseek-flash-messages")
-        .expect("deepseek-flash-messages preset")
+    crate::presets::preset_by_id("deepseek-flash")
+        .expect("deepseek-flash preset")
         .apply(&mut config);
     assert_eq!(config.model_family, Some(ModelFamily::DeepSeek));
     assert_eq!(config.protocol, ModelProtocol::DeepSeekMessages);
     assert!(config.capabilities.supports_in_history_system_updates());
     assert!(config.capabilities.supports_addition_only_tools());
+
+    let mut fallback = ModelConfig::default();
+    crate::presets::preset_by_id("deepseek-flash-openai")
+        .expect("deepseek-flash-openai preset")
+        .apply(&mut fallback);
+    assert_eq!(fallback.model_family, Some(ModelFamily::DeepSeek));
+    assert_eq!(fallback.protocol, ModelProtocol::OpenAiCompatible);
+    assert!(!fallback.capabilities.supports_in_history_system_updates());
+    assert!(!fallback.capabilities.supports_addition_only_tools());
 
     let blob = serde_json::to_value(&config).expect("serialize");
     assert_eq!(blob["model_family"], "deepseek");

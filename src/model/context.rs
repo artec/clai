@@ -56,8 +56,8 @@ impl ModelOptions {
     }
 
     pub(crate) fn runtime_updates_tokens(&self) -> u64 {
-        self.runtime_updates.iter().fold(0u64, |acc, text| {
-            acc.saturating_add(16 + estimate_tokens_conservative(text) as u64)
+        self.runtime_updates.iter().fold(0u64, |acc, update| {
+            acc.saturating_add(16 + estimate_tokens_conservative(&update.text) as u64)
         })
     }
 
@@ -79,6 +79,16 @@ impl ModelOptions {
 /// `/context`, steering, and goal continuation. Keeping ToolResult images in
 /// this walker closes the otherwise easy-to-miss recursive visual-cost gap.
 pub(crate) fn estimate_model_item_tokens(item: &ModelItem) -> u64 {
+    estimate_model_item_tokens_for_family(item, None)
+}
+
+/// Family-aware per-item estimate: applies DeepSeek v41 soft vision token
+/// pricing (14px patch, 3:1 downsample, 544×544 floor, 1024 cap) on
+/// `ModelFamily::DeepSeek` routes while leaving non-DeepSeek routes unchanged.
+pub(crate) fn estimate_model_item_tokens_for_family(
+    item: &ModelItem,
+    family: Option<ModelFamily>,
+) -> u64 {
     let mut tokens = 16usize;
     match item {
         ModelItem::User { content } | ModelItem::Assistant { content, .. } => {
@@ -88,8 +98,10 @@ pub(crate) fn estimate_model_item_tokens(item: &ModelItem) -> u64 {
                         tokens += estimate_tokens_conservative(text);
                     }
                     ContentPart::Image { path, .. } => {
-                        tokens += crate::media::estimate_image_tokens(std::path::Path::new(path))
-                            as usize;
+                        tokens += super::deepseek_vision::estimate_image_tokens_for_family(
+                            std::path::Path::new(path),
+                            family,
+                        ) as usize;
                     }
                 }
             }
@@ -104,8 +116,10 @@ pub(crate) fn estimate_model_item_tokens(item: &ModelItem) -> u64 {
                         tokens += estimate_tokens_conservative(text);
                     }
                     ContentPart::Image { path, .. } => {
-                        tokens += crate::media::estimate_image_tokens(std::path::Path::new(path))
-                            as usize;
+                        tokens += super::deepseek_vision::estimate_image_tokens_for_family(
+                            std::path::Path::new(path),
+                            family,
+                        ) as usize;
                     }
                 }
             }
@@ -196,22 +210,33 @@ pub(crate) fn estimate_single_item_tokens_for_config(
     replay_plain: bool,
     assistant_has_tools: bool,
 ) -> u64 {
-    // 从 OpenAI Responses 切到其他协议后，ProviderState 不会上线发往模型，不计入 token 估算。
-    if let ModelItem::ProviderState(state) = item
-        && (config.protocol != ModelProtocol::OpenAiResponses || state.provider != "openai")
-    {
-        return 0;
+    // 非当前协议的 ProviderState 不会上线发往模型，不计入 token 估算。
+    if let ModelItem::ProviderState(state) = item {
+        let active_provider = match config.protocol {
+            ModelProtocol::OpenAiResponses => Some("openai"),
+            ModelProtocol::DeepSeekMessages => Some("deepseek-messages"),
+            ModelProtocol::OpenAiCompatible => None,
+        };
+        if active_provider != Some(state.provider.as_str()) {
+            return 0;
+        }
     }
-    let mut tokens = estimate_model_item_tokens(item);
-    if config.protocol == ModelProtocol::OpenAiCompatible
-        && let ModelItem::Assistant {
-            reasoning: Some(reasoning),
-            ..
-        } = item
+    let mut tokens = estimate_model_item_tokens_for_family(item, config.model_family);
+    if let ModelItem::Assistant {
+        reasoning: Some(reasoning),
+        ..
+    } = item
         && !reasoning.is_empty()
-        && (replay_plain || assistant_has_tools)
     {
-        tokens = tokens.saturating_add(estimate_tokens_conservative(reasoning) as u64);
+        let replays_reasoning = match config.protocol {
+            ModelProtocol::OpenAiCompatible => replay_plain || assistant_has_tools,
+            // DeepSeek Messages 在 push_item_blocks 中始终以 thinking 块回放非空 reasoning。
+            ModelProtocol::DeepSeekMessages => true,
+            ModelProtocol::OpenAiResponses => false,
+        };
+        if replays_reasoning {
+            tokens = tokens.saturating_add(estimate_tokens_conservative(reasoning) as u64);
+        }
     }
     tokens
 }
@@ -295,6 +320,13 @@ pub fn estimate_request_tokens(
 }
 
 pub(crate) fn image_projection_totals(items: &[ModelItem]) -> (u64, u64, u64) {
+    image_projection_totals_for_family(items, None)
+}
+
+pub(crate) fn image_projection_totals_for_family(
+    items: &[ModelItem],
+    family: Option<ModelFamily>,
+) -> (u64, u64, u64) {
     let mut images = 0u64;
     let mut bytes = 0u64;
     let mut tokens = 0u64;
@@ -303,9 +335,10 @@ pub(crate) fn image_projection_totals(items: &[ModelItem]) -> (u64, u64, u64) {
             unreachable!("image walker yields only image parts")
         };
         images = images.saturating_add(1);
-        tokens = tokens.saturating_add(crate::media::estimate_image_tokens(std::path::Path::new(
-            path,
-        )));
+        tokens = tokens.saturating_add(super::deepseek_vision::estimate_image_tokens_for_family(
+            std::path::Path::new(path),
+            family,
+        ));
         // An unreadable image is not credited with zero bytes. The adapter
         // will turn it into a path-free unavailable notice, while projection
         // treats it as over-budget and removes it when it is old.
@@ -334,7 +367,7 @@ pub(crate) fn image_projection_is_over_budget(
     options: &ModelOptions,
     budget: &ImageProjectionBudget,
 ) -> bool {
-    let (images, bytes, _) = image_projection_totals(items);
+    let (images, bytes, _) = image_projection_totals_for_family(items, budget.model_family);
     if images > budget.max_request_images as u64 || bytes > budget.max_request_image_bytes {
         return true;
     }
@@ -343,13 +376,14 @@ pub(crate) fn image_projection_is_over_budget(
         // 避免大输出上限预设在远低于自动压缩阈值处被误判超限）。
         let reserve = budget.output_reserve.or(options.output_limit);
         let config = ModelConfig {
+            model_family: budget.model_family,
             max_context_tokens: Some(limit as u32),
             output_limit: reserve,
             ..Default::default()
         };
         ContextBudget::resolve(&config).map_or(true, |resolved| {
             resolved.is_some_and(|resolved| {
-                estimate_request_tokens(instructions, items, tools)
+                estimate_request_tokens_for_config(&config, instructions, items, tools, None)
                     .saturating_add(options.request_overhead_tokens())
                     > resolved.capacity
             })
@@ -389,8 +423,12 @@ pub(crate) fn preview_items_for_image_budget(
     tools: &[crate::tool::ToolDefinition],
     options: &ModelOptions,
 ) -> (Vec<ModelItem>, ImageProjectionReport) {
-    let _ = (instructions, tools, options);
-    let (images, bytes, tokens) = image_projection_totals(items);
+    let _ = (instructions, tools);
+    let family = options
+        .image_projection
+        .as_ref()
+        .and_then(|budget| budget.model_family);
+    let (images, bytes, tokens) = image_projection_totals_for_family(items, family);
     (
         items.to_vec(),
         ImageProjectionReport {
@@ -412,6 +450,8 @@ pub struct ImageProjectionBudget {
     pub output_reserve: Option<u32>,
     pub max_request_images: usize,
     pub max_request_image_bytes: u64,
+    /// 模型家族（DeepSeek 走 v41 软视觉 token 计价，None 走通用 512px tile 估算）。
+    pub model_family: Option<ModelFamily>,
 }
 
 impl ImageProjectionBudget {
@@ -424,6 +464,7 @@ impl ImageProjectionBudget {
             output_reserve: Some(config.compaction_output_reserve()),
             max_request_images: Self::MAX_REQUEST_IMAGES,
             max_request_image_bytes: Self::MAX_REQUEST_IMAGE_BYTES,
+            model_family: config.model_family,
         }
     }
 }

@@ -653,6 +653,10 @@ impl App {
                         }
                     }
                 }
+                // INV-DSF3：安全拒答撤回未落定的流式拒绝文本，再展示失败终态与可操作提示。
+                if failure.hint == Some("content_refused") {
+                    self.conversation.discard_open_assistant();
+                }
                 self.conversation.push_turn_end_message(
                     UiMessage::new("tui.turn_error").arg("detail", failure.error.to_string()),
                 );

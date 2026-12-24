@@ -500,6 +500,7 @@ fn legitimate_preset_and_custom_routes_keep_their_sources() {
     app.edit_model_profile(clat_core::application::ModelProfileEdit {
         name: "isolated-custom".into(),
         protocol: ModelProtocol::OpenAiCompatible,
+        model_family: clat_core::Override::Inherit,
         model: "netiso-profile-model".into(),
         endpoint: format!("http://127.0.0.1:{}", probe.port()),
         request_path: "/chat/completions".into(),

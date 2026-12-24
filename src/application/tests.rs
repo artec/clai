@@ -2437,13 +2437,28 @@ fn model_state_migrates_merges_and_survives_reload_and_switches() {
     });
     let config: crate::model::ModelConfig =
         serde_json::from_value(legacy).expect("legacy config parses");
-    let credentials = ProviderCredentials::for_protocol(config.protocol);
+    let mut credentials = ProviderCredentials::for_protocol(config.protocol);
+    credentials.set_value(0, "sk-legacy-deepseek".into());
     application
         .save_model_state(&config, &credentials)
         .expect("save legacy");
 
-    // load → 迁移 → stamp → merge。
-    let (effective, _) = application.model_state().expect("state");
+    // load → 迁移 → stamp → merge：官方默认预设无缝升级至 Messages 端点并保留用户覆写与密钥。
+    let (effective, effective_credentials) = application.model_state().expect("state");
+    assert_eq!(effective.protocol, crate::ModelProtocol::DeepSeekMessages);
+    assert_eq!(effective.endpoint, "https://api.deepseek.com/anthropic");
+    assert_eq!(effective.request_path, "/v1/messages");
+    assert_eq!(effective_credentials.value(0), Some("sk-legacy-deepseek"));
+    assert_eq!(
+        application
+            .vendor_key(
+                crate::ModelProtocol::DeepSeekMessages,
+                "https://api.deepseek.com/anthropic"
+            )
+            .and_then(|c| c.value(0).map(str::to_owned)),
+        Some("sk-legacy-deepseek".into()),
+        "DeepSeek Messages 与 OpenAI 兼容回退共享同一 DeepSeek 密钥槽"
+    );
     assert_eq!(
         effective.overrides.output_limit,
         crate::Override::Set(100_000),
@@ -2457,26 +2472,42 @@ fn model_state_migrates_merges_and_survives_reload_and_switches() {
     );
     assert_eq!(effective.max_context_tokens, Some(1_000_000));
     assert_eq!(effective.run_token_budget, Some(777_777));
-    assert_eq!(
-        effective.extra_body["stream_options"]["include_usage"], true,
-        "DeepSeek preset carries its streaming usage switch"
+    assert!(
+        effective.extra_body.get("stream_options").is_none(),
+        "DeepSeek Messages 默认预设不发送 OpenAI stream_options"
     );
 
     // 持久化迁移产物 → reload：effective 稳定（版本门 + 同一合并）。
     application
-        .save_model_state(&effective, &credentials)
+        .save_model_state(&effective, &effective_credentials)
         .expect("save migrated");
     let (reloaded, _) = application.model_state().expect("reload");
     assert_eq!(reloaded.output_limit, effective.output_limit);
     assert_eq!(reloaded.overrides, effective.overrides);
     assert_eq!(reloaded.overrides_version, Some(1));
 
+    // 切到 OpenAI 兼容回退预设：恢复 /chat/completions + stream_options，保留用户覆写与密钥槽。
+    let mut fallback = reloaded.clone();
+    fallback.preset = Some("deepseek-v4-pro-openai".into());
+    application
+        .save_model_state(&fallback, &effective_credentials)
+        .expect("save fallback");
+    let (on_fallback, _) = application.model_state().expect("fallback state");
+    assert_eq!(on_fallback.protocol, crate::ModelProtocol::OpenAiCompatible);
+    assert_eq!(on_fallback.endpoint, "https://api.deepseek.com");
+    assert_eq!(on_fallback.request_path, "/chat/completions");
+    assert_eq!(
+        on_fallback.extra_body["stream_options"]["include_usage"], true,
+        "DeepSeek OpenAI 兼容回退预设保留流式 usage 开关"
+    );
+    assert_eq!(on_fallback.output_limit, Some(100_000));
+
     // A→B：换 GLM 预设（保留 Set override 与 budget）——DeepSeek 的
     // stream_options 不残留；Set(output_limit) 存活。
-    let mut switched = reloaded.clone();
+    let mut switched = on_fallback.clone();
     switched.preset = Some("glm-5.3".into());
     application
-        .save_model_state(&switched, &credentials)
+        .save_model_state(&switched, &effective_credentials)
         .expect("save switched");
     let (on_glm, _) = application.model_state().expect("state");
     assert!(

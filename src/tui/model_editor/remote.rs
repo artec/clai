@@ -12,7 +12,10 @@ impl ModelEditor {
             rows.extend([ContextWindow, OutputLimit, SpendBudget]);
         }
         let advanced = [
-            (self.remote_tuning.is_some(), vec![Temperature, Parallel]),
+            (
+                self.remote_tuning.is_some(),
+                vec![ModelFamily, Temperature, Parallel],
+            ),
             (
                 self.remote_tuning.is_some() && self.remote_body != Some(true),
                 vec![Thinking],
@@ -99,6 +102,7 @@ impl ModelEditor {
             ModelConfig {
                 protocol: serde_json::from_value(route["protocol"].clone())
                     .map_err(|_| "invalid host profile protocol")?,
+                model_family: serde_json::from_value(route["model_family"].clone()).unwrap_or(None),
                 model: route["model"].as_str().ok_or("invalid host model")?.into(),
                 endpoint: route["endpoint"]
                     .as_str()
@@ -163,6 +167,12 @@ impl ModelEditor {
         if self.remote_key_edited {
             params["api_key"] = Value::String(self.credentials.value(0).unwrap_or_default().into());
         }
+        if self.remote_family_edited {
+            params["model_family"] = match self.model_family {
+                Some(family) => serde_json::json!({"set": family}),
+                None => serde_json::json!("clear"),
+            };
+        }
         if let Some(auth) = &self.remote_auth
             && auth.as_object().is_some_and(|fields| !fields.is_empty())
         {
@@ -221,6 +231,7 @@ impl ModelEditor {
         self.clear_remote_json();
         self.credentials.set_value(0, String::new());
         self.remote_key_edited = false;
+        self.remote_family_edited = false;
     }
 }
 
@@ -685,5 +696,37 @@ mod tests {
             panic!("remote save")
         };
         assert!(params.get("api_key").is_none());
+    }
+
+    #[test]
+    fn remote_model_family_sends_explicit_set_and_clear() {
+        let mut editor = tuning_editor();
+        editor.show_advanced = true;
+        assert!(editor.visible_rows().contains(&RowKind::ModelFamily));
+        let EditorAction::SaveRemoteProfile(params) = editor.save_action() else {
+            panic!("remote save")
+        };
+        assert!(
+            params.get("model_family").is_none(),
+            "untouched model_family must be omitted"
+        );
+        editor.selected = editor
+            .visible_rows()
+            .iter()
+            .position(|row| *row == RowKind::ModelFamily)
+            .unwrap();
+        editor.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        let EditorAction::SaveRemoteProfile(params) = editor.save_action() else {
+            panic!("remote save")
+        };
+        assert_eq!(
+            params["model_family"],
+            serde_json::json!({"set": "deepseek"})
+        );
+        editor.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        let EditorAction::SaveRemoteProfile(params) = editor.save_action() else {
+            panic!("remote save")
+        };
+        assert_eq!(params["model_family"], serde_json::json!("clear"));
     }
 }

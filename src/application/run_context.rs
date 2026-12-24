@@ -95,12 +95,10 @@ impl TrustedProjectApplication {
         let time_context = Some(crate::plugins::runtime_packs::time_context_now());
         let (latest_reminder, deepseek_guidance) =
             self.deepseek.as_ref().map_or((None, None), |ds| {
-                let locale = crate::i18n::LocaleContext::system(
-                    crate::i18n::LanguagePreference::System,
+                (
+                    ds.latest_reminder_system(config),
+                    ds.prompt_guidance(config),
                 )
-                .locale
-                .id();
-                (ds.latest_reminder(config, locale), ds.prompt_guidance(config))
             });
         RuntimePackContext {
             working_directory,
@@ -281,8 +279,21 @@ struct ContextSources {
 impl ContextSources {
     fn freeze(self) -> RunContextSnapshot {
         let Self {
-            prompts, permission, plan_instructions, plan_header, skills, invoked_skill,
-            memory, goal, task, tool_access, tools, subagents_enabled, serving_model, todo, packs,
+            prompts,
+            permission,
+            plan_instructions,
+            plan_header,
+            skills,
+            invoked_skill,
+            memory,
+            goal,
+            task,
+            tool_access,
+            tools,
+            subagents_enabled,
+            serving_model,
+            todo,
+            packs,
         } = self;
         let tool_access = if goal.instructions.is_empty() {
             tool_access

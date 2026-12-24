@@ -27,11 +27,12 @@ const MIN_RETRY_AFTER: Duration = Duration::from_secs(15);
 const MAX_CIRCUIT_ENTRIES: usize = 64;
 const MAX_SKIPPED_EVENTS: usize = 32;
 
-/// 仅允许可安全重试的瞬态/额度故障触发自动转移；认证、参数、容量、解码与取消绝不切换。
+/// 仅允许可安全重试的瞬态/超时/额度故障触发自动转移；认证、参数、容量、解码与取消绝不切换。
 pub(crate) fn is_failover_error(kind: ModelErrorKind) -> bool {
     matches!(
         kind,
         ModelErrorKind::Transport
+            | ModelErrorKind::Timeout
             | ModelErrorKind::Server
             | ModelErrorKind::RateLimited
             | ModelErrorKind::QuotaExhausted
@@ -40,7 +41,7 @@ pub(crate) fn is_failover_error(kind: ModelErrorKind) -> bool {
 
 pub(crate) fn failover_reason_code(kind: ModelErrorKind) -> &'static str {
     match kind {
-        ModelErrorKind::Transport => "transport",
+        ModelErrorKind::Transport | ModelErrorKind::Timeout => "transport",
         ModelErrorKind::Server => "server",
         ModelErrorKind::RateLimited => "rate_limited",
         ModelErrorKind::QuotaExhausted => "quota_exhausted",
@@ -268,6 +269,14 @@ pub(super) fn build_failover_setup(
     (routes.len() >= 2).then_some(FailoverSetup { routes, deps })
 }
 
+struct PendingPreSwitch {
+    config: ModelConfig,
+    credentials: ProviderCredentials,
+    key: RouteKey,
+    half_open_probe: bool,
+    close_failed: Option<ModelErrorKind>,
+}
+
 pub(super) struct FailoverController {
     setup: FailoverSetup,
     recorder: Arc<Mutex<SessionRecorder>>,
@@ -276,6 +285,7 @@ pub(super) struct FailoverController {
     current_credentials: ProviderCredentials,
     current_key: RouteKey,
     current_probe: bool,
+    pending_pre_switch: Option<PendingPreSwitch>,
     attempted: BTreeSet<RouteKey>,
     attempt_count: usize,
     preflight_done: bool,
@@ -319,6 +329,7 @@ impl FailoverController {
             current_credentials: credentials,
             current_key,
             current_probe: false,
+            pending_pre_switch: None,
             attempted: BTreeSet::new(),
             attempt_count: 0,
             preflight_done: false,
@@ -507,6 +518,40 @@ impl FailoverController {
         (best_compact_open.map(|(_, pick)| pick), skipped)
     }
 
+    fn commit_route_switch(&mut self, pending: PendingPreSwitch) -> Result<(), String> {
+        let strip_view_image = !pending.config.capabilities.accepts_image_tool_results();
+        let route_patch = super::super::run_context::route_header(&pending.config);
+        {
+            let mut recorder = self
+                .recorder
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(kind) = pending.close_failed {
+                recorder.finish_failover_failure(kind)?;
+            }
+            recorder.switch_model_route(
+                &pending.config.protocol.to_string(),
+                &pending.config.model,
+                route_patch,
+                strip_view_image,
+            );
+        }
+        if let Some(service) = &self.setup.deps.subagent_service {
+            service.update_model(pending.config.clone(), pending.credentials.clone());
+        }
+        self.setup
+            .deps
+            .plugin_host
+            .update_run_model(pending.config.clone(), pending.credentials.clone());
+        self.current_config = pending.config;
+        self.current_credentials = pending.credentials;
+        self.current_key = pending.key.clone();
+        self.current_probe = pending.half_open_probe;
+        self.attempted.insert(pending.key);
+        self.attempt_count = self.attempt_count.saturating_add(1);
+        Ok(())
+    }
+
     fn apply_pick(
         &mut self,
         pick: CandidatePick,
@@ -517,30 +562,7 @@ impl FailoverController {
         let model = pick.model;
         let from_model = self.current_config.model.clone();
         let to_model = pick.config.model.clone();
-        let strip_view_image = !pick.config.capabilities.accepts_image_tool_results();
-        let route_patch = super::super::run_context::route_header(&pick.config);
-        {
-            let mut recorder = self
-                .recorder
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(kind) = close_failed {
-                recorder.finish_failover_failure(kind)?;
-            }
-            recorder.switch_model_route(
-                &pick.config.protocol.to_string(),
-                &pick.config.model,
-                route_patch,
-                strip_view_image,
-            );
-        }
-        if let Some(service) = &self.setup.deps.subagent_service {
-            service.update_model(pick.config.clone(), pick.credentials.clone());
-        }
-        self.setup
-            .deps
-            .plugin_host
-            .update_run_model(pick.config.clone(), pick.credentials.clone());
+        let next_attempt = self.attempt_count.saturating_add(1);
         let next_options = ModelOptions {
             output_limit: pick.config.output_limit,
             temperature: pick.config.temperature,
@@ -552,12 +574,19 @@ impl FailoverController {
         let serving_model = super::super::run_context::serving_model(&pick.config);
         let capabilities = pick.config.capabilities.clone();
         let context_window = pick.config.max_context_tokens;
-        self.current_config = pick.config.clone();
-        self.current_credentials = pick.credentials.clone();
-        self.current_key = pick.key.clone();
-        self.current_probe = pick.half_open_probe;
-        self.attempted.insert(pick.key);
-        self.attempt_count = self.attempt_count.saturating_add(1);
+        let pending = PendingPreSwitch {
+            config: pick.config.clone(),
+            credentials: pick.credentials.clone(),
+            key: pick.key,
+            half_open_probe: pick.half_open_probe,
+            close_failed,
+        };
+        if pick.needs_pre_switch_compaction {
+            // PR-12：延迟提交至预压缩通过后，避免预压缩失败污染 recorder/subagent/plugin_host。
+            self.pending_pre_switch = Some(pending);
+        } else {
+            self.commit_route_switch(pending)?;
+        }
         Ok(FailoverTarget {
             model,
             model_options: next_options,
@@ -573,7 +602,7 @@ impl FailoverController {
                 from_model,
                 to_model,
                 reason_kind: reason_kind.into(),
-                attempt: self.attempt_count,
+                attempt: next_attempt,
                 skipped,
             },
         })
@@ -759,10 +788,36 @@ impl ModelFailover for FailoverController {
                 .record_cancelled(&self.current_key, (self.clock)());
         }
     }
+
+    fn commit_pre_switch(&mut self) -> Result<(), String> {
+        if let Some(pending) = self.pending_pre_switch.take() {
+            self.commit_route_switch(pending)?;
+        }
+        Ok(())
+    }
+
+    fn abort_pre_switch(&mut self) {
+        if let Some(pending) = self.pending_pre_switch.take()
+            && pending.half_open_probe
+        {
+            self.setup
+                .deps
+                .breaker
+                .record_cancelled(&pending.key, (self.clock)());
+        }
+    }
 }
 
 impl Drop for FailoverController {
     fn drop(&mut self) {
+        if let Some(pending) = self.pending_pre_switch.take()
+            && pending.half_open_probe
+        {
+            self.setup
+                .deps
+                .breaker
+                .record_cancelled(&pending.key, (self.clock)());
+        }
         if self.current_probe {
             self.setup
                 .deps

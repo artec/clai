@@ -202,18 +202,32 @@ fn http_429_and_500_retry_and_recover_with_beta_header() {
     assert_eq!(resp.finish_reason, FinishReason::Completed);
     let reqs = server.captured_requests();
     assert_eq!(reqs.len(), 3);
+    // 对齐 DSH adapter.ts：默认使用 x-api-key 认证头，且在无 tool_addition/tool_removal 块时不发送多余 anthropic-beta 头。
     assert!(
         reqs.iter()
-            .all(|raw| raw.to_ascii_lowercase().contains(MID_CONVERSATION_TOOLS_BETA)),
-        "AdditionOnly route with tools must send anthropic-beta header"
+            .all(|raw| raw.to_ascii_lowercase().contains("x-api-key: k")
+                && !raw.to_ascii_lowercase().contains("authorization:")),
+        "default DeepSeek Messages auth must send x-api-key without Bearer authorization"
     );
-    assert_eq!(
-        events
-            .iter()
-            .filter(|e| matches!(e, ModelEvent::RetryScheduled { .. }))
-            .count(),
-        2
+    assert!(
+        reqs.iter().all(|raw| !raw
+            .to_ascii_lowercase()
+            .contains(MID_CONVERSATION_TOOLS_BETA)),
+        "ordinary request without tool_addition/tool_removal blocks must not send anthropic-beta"
     );
+    assert!(body_has_mid_conversation_tool_changes(&json!({
+        "messages": [{"role": "system", "content": [{"type": "tool_addition", "tool": {"type": "tool_reference", "name": "web_search"}}]}]
+    })));
+    let retries: Vec<&str> = events
+        .iter()
+        .filter_map(|e| match e {
+            ModelEvent::RetryScheduled { failure, .. } => Some(failure.message.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(retries.len(), 2);
+    assert!(retries[0].contains("ds-429-req"), "{}", retries[0]);
+    assert!(retries[1].contains("ds-500-req"), "{}", retries[1]);
 }
 
 #[test]
@@ -471,7 +485,7 @@ fn kv_cache_prefix_remains_byte_identical_across_turns_with_in_history_updates()
     let items1: Vec<ModelItem> = proj1.items.iter().map(|(_, item)| item.clone()).collect();
 
     let mut tracker = RuntimePrefixTracker::default();
-    let rec1 = tracker.reconcile(Some("RUNTIME_PREFIX_V1".into()), true);
+    let rec1 = tracker.reconcile(Some("RUNTIME_PREFIX_V1".into()), items1.len(), true);
     let opts1 = ModelOptions {
         request_prefix: rec1.request_prefix,
         runtime_updates: rec1.runtime_updates,
@@ -521,8 +535,13 @@ fn kv_cache_prefix_remains_byte_identical_across_turns_with_in_history_updates()
         .append(Vec::new()),
     );
     events.push(
-        SessionEvent::new("user/message", 5, 6, payloads::user_message("turn 2 question"))
-            .append(Vec::new()),
+        SessionEvent::new(
+            "user/message",
+            5,
+            6,
+            payloads::user_message("turn 2 question"),
+        )
+        .append(Vec::new()),
     );
     let mut surface2 = Surface::default();
     for event in &events {
@@ -533,7 +552,7 @@ fn kv_cache_prefix_remains_byte_identical_across_turns_with_in_history_updates()
     let proj2 = surface_to_model_items_for_capabilities(&events, &surface2, &caps).expect("proj2");
     let items2: Vec<ModelItem> = proj2.items.iter().map(|(_, item)| item.clone()).collect();
 
-    let rec2 = tracker.reconcile(Some("RUNTIME_PREFIX_V2".into()), true);
+    let rec2 = tracker.reconcile(Some("RUNTIME_PREFIX_V2".into()), items2.len(), true);
     let opts2 = ModelOptions {
         request_prefix: rec2.request_prefix,
         runtime_updates: rec2.runtime_updates,
@@ -566,21 +585,83 @@ fn kv_cache_prefix_remains_byte_identical_across_turns_with_in_history_updates()
         "KV Cache prefix messages must remain byte-for-byte identical across turns"
     );
 
-    // 3. Turn 2 变更仅追加在历史末尾。
+    // 3. Turn 2 变更仅追加在历史末尾，且 InHistory 模式下运行时更新作为 role=system 历史更新。
     let tail_json = serde_json::to_string(&msgs2[msgs1.len()..]).expect("tail json");
     assert!(tail_json.contains("SYSTEM_RULE_V2"));
     assert!(tail_json.contains("web_search"));
     assert!(tail_json.contains("RUNTIME_PREFIX_V2"));
+    assert_eq!(msgs2.last().unwrap()["role"], json!("system"));
+
+    // 4. Turn 3（回归判别：不锚定必红）：Turn 2 回复与 Turn 3 用户消息追加后，
+    //    Turn 2 产生的 RUNTIME_PREFIX_V2 必须钉死在 Turn 2 原位，不得漂移到 Turn 3 尾部破坏前缀！
+    events.push(
+        SessionEvent::new(
+            "assistant/message",
+            6,
+            7,
+            json!({
+                "turn": 2, "step": 0,
+                "message": {
+                    "id": "a2", "role": "assistant",
+                    "content": [{ "type": "text", "text": "turn 2 answer" }],
+                    "source": { "kind": "model", "provider": "deepseek-messages", "model": "deepseek-chat" }
+                }
+            }),
+        )
+        .append(Vec::new()),
+    );
+    events.push(
+        SessionEvent::new(
+            "user/message",
+            7,
+            8,
+            payloads::user_message("turn 3 question"),
+        )
+        .append(Vec::new()),
+    );
+    let mut surface3 = Surface::default();
+    for event in &events {
+        surface3
+            .apply_public(event, &events[..event.seq as usize])
+            .expect("apply turn 3");
+    }
+    let proj3 = surface_to_model_items_for_capabilities(&events, &surface3, &caps).expect("proj3");
+    let items3: Vec<ModelItem> = proj3.items.iter().map(|(_, item)| item.clone()).collect();
+    let rec3 = tracker.reconcile(Some("RUNTIME_PREFIX_V2".into()), items3.len(), true);
+    let opts3 = ModelOptions {
+        request_prefix: rec3.request_prefix,
+        runtime_updates: rec3.runtime_updates,
+        ..ModelOptions::default()
+    };
+    let body3 = build_request_body(
+        &config,
+        &ModelRequest {
+            instructions: proj3.protected_system_head.as_deref(),
+            items: &items3,
+            tools: &[],
+            options: &opts3,
+            cancel: &cancel,
+            session_id: None,
+        },
+    )
+    .expect("body3");
+    let msgs3 = body3["messages"].as_array().expect("msgs3");
+    assert!(msgs3.len() > msgs2.len());
+    assert_eq!(
+        &msgs3[..msgs2.len()],
+        msgs2.as_slice(),
+        "Turn 2 anchored runtime update must stay pinned in Turn 3 without drifting"
+    );
 }
 
 #[test]
 fn head_mode_rewrites_runtime_prefix_in_place_without_in_history_updates() {
     let mut tracker = RuntimePrefixTracker::default();
-    let rec1 = tracker.reconcile(Some("PREFIX_V1".into()), false);
+    let rec1 = tracker.reconcile(Some("PREFIX_V1".into()), 1, false);
     assert_eq!(rec1.request_prefix.as_deref(), Some("PREFIX_V1"));
     assert!(rec1.runtime_updates.is_empty());
 
-    let rec2 = tracker.reconcile(Some("PREFIX_V2".into()), false);
+    let rec2 = tracker.reconcile(Some("PREFIX_V2".into()), 3, false);
     assert_eq!(rec2.request_prefix.as_deref(), Some("PREFIX_V2"));
     assert!(rec2.runtime_updates.is_empty());
 }

@@ -224,7 +224,10 @@ fn is_preset_seeded_ua(value: Option<&str>) -> bool {
 ///   2026-08-21 上架）同日下架——预设目录原地升级，旧 id 不做回退。
 ///   V4.1 Flash 为多模态模型（官方公告声明视觉理解；视觉位自
 ///   vision-exp 继承，能力走 OFFICIAL_VISION_CAPS / VP-2 通道）
-/// - OpenAI-compatible base URL `https://api.deepseek.com`
+/// - 原生 Messages API（默认预设）：`https://api.deepseek.com/anthropic` +
+///   `/v1/messages`（`ModelProtocol::DeepSeekMessages`）；同时保留 OpenAI
+///   兼容回退预设（`https://api.deepseek.com` + `/chat/completions`，
+///   `deepseek-flash-openai` / `deepseek-v4-pro-openai`）
 /// - 1M context, 384K maximum output（两个模型规格相同；最大输出
 ///   是 GLM 5.3 的 3 倍）
 /// - thinking mode on by default, switched via `{"thinking":
@@ -325,49 +328,65 @@ fn is_preset_seeded_ua(value: Option<&str>) -> bool {
 ///   改注入自家身份 UA；存量伪装种值由 apply 跟随预设迁移（已知种值
 ///   判据），用户 Extra Headers 自定义值永不触碰。
 pub const MODEL_PRESETS: &[ModelPreset] = &[
-    // DeepSeek V4.1 Flash（SF-1，2026-09-10 负责人令，转述当日官方
-    // 公告）：V4.0 Flash 原地升级——官方发布 V4.1 Flash（模型 id
-    // `deepseek-flash`），V4.0 Flash 与 V4.0 Flash Vision (Exp) 同时
-    // 下架。参数全部沿用（端点 / 1M 窗 / 384K 输出 / effort high /
-    // thinking 对象 / include_usage——负责人令=官方口径转述；若实测
-    // thinking/effort 语义漂移，按参数钉值纪律另开修正小批）。
-    // V4.1 Flash 标记多模态 → OFFICIAL_VISION_CAPS（VP-2 先例通道：
-    // 官方文档声明 → officially-declared）。旧 id 的持久化引用不做
-    // 任何回退处理（零用户教法：直接更新；旧 id 失效即失效）。
-    // 2026-12-16 目录复核：底层快照 V4.1-Flash-1214（官方 "It is now
-    // served by DeepSeek-V4.1-Flash-1214"），id `deepseek-flash` 与
-    // 全部参数零变化，本条目不动（见模块文档复核注记）。
+    // DeepSeek V4.1 Flash（默认走官方原生 Messages API + 历史内 KV Cache，
+    // 2026-12-25 负责人令将官方直连默认切至 Messages 并保留 OpenAI 兼容回退）。
+    // 底层快照 V4.1-Flash-1214，模型 id / 1M 窗 / 384K 输出 / 视觉均沿用；
+    // 对齐 DSH models.ts，仅 deepseek-flash 声明 in-history + addition-only。
     ModelPreset {
         id: "deepseek-flash",
         utility_model: None,
-        // SF-1 ④：官方公告多模态 → officially-declared（VP-2 通道）。
-        capabilities: OFFICIAL_VISION_CAPS,
+        // SF-1 ④：官方公告多模态 → officially-declared（VP-2 通道）+ L3 in-history KV。
+        capabilities: OFFICIAL_VISION_CAPS.with_in_history_kv(),
         name: "DeepSeek V4.1 Flash",
-        description: "Fast multimodal DeepSeek V4.1 for everyday agent work (reads images)",
+        description: "Fast multimodal DeepSeek V4.1 via native Messages API (reads images)",
         vendor: "DeepSeek",
-        protocol: ModelProtocol::OpenAiCompatible,
+        protocol: ModelProtocol::DeepSeekMessages,
         model: "deepseek-flash",
-        endpoint: "https://api.deepseek.com",
-        request_path: "/chat/completions",
+        endpoint: "https://api.deepseek.com/anthropic",
+        request_path: "/v1/messages",
         output_limit: 384 * 1024,
         context_window: 1_000_000,
         reasoning_effort: Some("max"),
         preserve_thinking: false,
         thinking_object: true,
-        include_usage: true,
+        include_usage: false,
         user_agent: None,
         min_plan_tier: None,
         model_family: Some(ModelFamily::DeepSeek),
     },
+    // 对齐 DSH models.ts：官方仅 deepseek-flash 声明 in-history 与 addition-only，
+    // deepseek-v4-pro 保持 TEXT_CAPS（不虚报未声明能力，符合 INV-DSF9）。
     ModelPreset {
         id: "deepseek-v4-pro",
         utility_model: Some("deepseek-flash"),
         capabilities: TEXT_CAPS,
         name: "DeepSeek V4.0 Pro",
-        description: "DeepSeek V4 Pro for the most complex agent tasks",
+        description: "DeepSeek V4 Pro via native Messages API for complex agent tasks",
+        vendor: "DeepSeek",
+        protocol: ModelProtocol::DeepSeekMessages,
+        model: "deepseek-v4-pro",
+        endpoint: "https://api.deepseek.com/anthropic",
+        request_path: "/v1/messages",
+        output_limit: 384 * 1024,
+        context_window: 1_000_000,
+        reasoning_effort: Some("max"),
+        preserve_thinking: false,
+        thinking_object: true,
+        include_usage: false,
+        user_agent: None,
+        min_plan_tier: None,
+        model_family: Some(ModelFamily::DeepSeek),
+    },
+    // 官方 DeepSeek OpenAI 兼容协议回退预设（保留 /chat/completions 与 stream_options）。
+    ModelPreset {
+        id: "deepseek-flash-openai",
+        utility_model: None,
+        capabilities: OFFICIAL_VISION_CAPS,
+        name: "DeepSeek V4.1 Flash (OpenAI)",
+        description: "DeepSeek V4.1 Flash via OpenAI-compatible API fallback (reads images)",
         vendor: "DeepSeek",
         protocol: ModelProtocol::OpenAiCompatible,
-        model: "deepseek-v4-pro",
+        model: "deepseek-flash",
         endpoint: "https://api.deepseek.com",
         request_path: "/chat/completions",
         output_limit: 384 * 1024,
@@ -380,45 +399,23 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
         min_plan_tier: None,
         model_family: Some(ModelFamily::DeepSeek),
     },
-    // PR-07c：并行开放官方 DeepSeek Messages 协议预设（dogfood；保留 OpenAI 兼容预设回退）。
     ModelPreset {
-        id: "deepseek-flash-messages",
-        utility_model: None,
-        capabilities: OFFICIAL_VISION_CAPS.with_in_history_kv(),
-        name: "DeepSeek V4.1 Flash (Messages)",
-        description: "DeepSeek V4.1 Flash via native Messages API (in-history KV cache)",
+        id: "deepseek-v4-pro-openai",
+        utility_model: Some("deepseek-flash-openai"),
+        capabilities: TEXT_CAPS,
+        name: "DeepSeek V4.0 Pro (OpenAI)",
+        description: "DeepSeek V4 Pro via OpenAI-compatible API fallback",
         vendor: "DeepSeek",
-        protocol: ModelProtocol::DeepSeekMessages,
-        model: "deepseek-flash",
-        endpoint: "https://api.deepseek.com/anthropic",
-        request_path: "/v1/messages",
-        output_limit: 384 * 1024,
-        context_window: 1_000_000,
-        reasoning_effort: Some("max"),
-        preserve_thinking: false,
-        thinking_object: true,
-        include_usage: false,
-        user_agent: None,
-        min_plan_tier: None,
-        model_family: Some(ModelFamily::DeepSeek),
-    },
-    ModelPreset {
-        id: "deepseek-v4-pro-messages",
-        utility_model: Some("deepseek-flash-messages"),
-        capabilities: TEXT_CAPS.with_in_history_kv(),
-        name: "DeepSeek V4.0 Pro (Messages)",
-        description: "DeepSeek V4 Pro via native Messages API (in-history KV cache)",
-        vendor: "DeepSeek",
-        protocol: ModelProtocol::DeepSeekMessages,
+        protocol: ModelProtocol::OpenAiCompatible,
         model: "deepseek-v4-pro",
-        endpoint: "https://api.deepseek.com/anthropic",
-        request_path: "/v1/messages",
+        endpoint: "https://api.deepseek.com",
+        request_path: "/chat/completions",
         output_limit: 384 * 1024,
         context_window: 1_000_000,
         reasoning_effort: Some("max"),
         preserve_thinking: false,
         thinking_object: true,
-        include_usage: false,
+        include_usage: true,
         user_agent: None,
         min_plan_tier: None,
         model_family: Some(ModelFamily::DeepSeek),
@@ -1144,10 +1141,10 @@ mod tests {
             .apply(&mut config);
 
         assert_eq!(config.preset.as_deref(), Some("deepseek-v4-pro"));
-        assert_eq!(config.protocol, ModelProtocol::OpenAiCompatible);
+        assert_eq!(config.protocol, ModelProtocol::DeepSeekMessages);
         assert_eq!(config.model, "deepseek-v4-pro");
-        assert_eq!(config.endpoint, "https://api.deepseek.com");
-        assert_eq!(config.request_path, "/chat/completions");
+        assert_eq!(config.endpoint, "https://api.deepseek.com/anthropic");
+        assert_eq!(config.request_path, "/v1/messages");
         assert_eq!(config.output_limit, Some(384 * 1024));
         assert_eq!(config.temperature, None);
         assert!(config.parallel_tool_calls);
@@ -1159,8 +1156,21 @@ mod tests {
                 .get("clear_thinking")
                 .is_none()
         );
-        // DeepSeek 预设开启流式 usage，状态栏缓存百分比依赖它。
-        assert_eq!(config.extra_body["stream_options"]["include_usage"], true);
+        // Messages 原生流式事件自带 usage，不发送 OpenAI stream_options。
+        assert!(config.extra_body.get("stream_options").is_none());
+
+        // OpenAI 兼容回退预设保留 /chat/completions 与 stream_options.include_usage。
+        let mut compat = ModelConfig::default();
+        preset_by_id("deepseek-v4-pro-openai")
+            .expect("openai fallback preset")
+            .apply(&mut compat);
+        assert_eq!(compat.preset.as_deref(), Some("deepseek-v4-pro-openai"));
+        assert_eq!(compat.protocol, ModelProtocol::OpenAiCompatible);
+        assert_eq!(compat.model, "deepseek-v4-pro");
+        assert_eq!(compat.endpoint, "https://api.deepseek.com");
+        assert_eq!(compat.request_path, "/chat/completions");
+        assert_eq!(compat.extra_body["stream_options"]["include_usage"], true);
+        assert_eq!(compat.model_family, Some(ModelFamily::DeepSeek));
     }
 
     #[test]
@@ -1893,16 +1903,38 @@ mod tests {
         );
     }
 
-    /// SF-1（2026-09-10）目录断言：两 id（deepseek-flash + pro）、
-    /// 下架 id 不复现、端点同族。
+    /// SF-1（2026-09-10）与 2026-12-25 默认 Messages 切换目录断言：
+    /// 默认 id（deepseek-flash + pro）走原生 Messages 端点，同时保留
+    /// OpenAI 兼容回退预设（-openai），且共享同一 DeepSeek 密钥槽。
     #[test]
     fn flash_and_pro_use_the_official_api_names() {
         let flash = preset_by_id("deepseek-flash").expect("flash");
         let pro = preset_by_id("deepseek-v4-pro").expect("pro");
         assert_eq!(flash.model, "deepseek-flash");
         assert_eq!(pro.model, "deepseek-v4-pro");
-        assert_eq!(flash.endpoint, "https://api.deepseek.com");
-        assert_eq!(pro.endpoint, "https://api.deepseek.com");
+        assert_eq!(flash.protocol, ModelProtocol::DeepSeekMessages);
+        assert_eq!(pro.protocol, ModelProtocol::DeepSeekMessages);
+        assert_eq!(flash.endpoint, "https://api.deepseek.com/anthropic");
+        assert_eq!(pro.endpoint, "https://api.deepseek.com/anthropic");
+        assert_eq!(flash.request_path, "/v1/messages");
+        assert_eq!(pro.request_path, "/v1/messages");
+
+        let flash_openai = preset_by_id("deepseek-flash-openai").expect("flash openai");
+        let pro_openai = preset_by_id("deepseek-v4-pro-openai").expect("pro openai");
+        assert_eq!(flash_openai.model, "deepseek-flash");
+        assert_eq!(pro_openai.model, "deepseek-v4-pro");
+        assert_eq!(flash_openai.protocol, ModelProtocol::OpenAiCompatible);
+        assert_eq!(pro_openai.protocol, ModelProtocol::OpenAiCompatible);
+        assert_eq!(flash_openai.endpoint, "https://api.deepseek.com");
+        assert_eq!(pro_openai.endpoint, "https://api.deepseek.com");
+        assert_eq!(flash_openai.request_path, "/chat/completions");
+        assert_eq!(pro_openai.request_path, "/chat/completions");
+        assert_eq!(vendor_credential_slot(flash.endpoint), Some("DeepSeek"));
+        assert_eq!(
+            vendor_credential_slot(flash_openai.endpoint),
+            Some("DeepSeek")
+        );
+
         // 旧 id（V4.0 Flash 与 Vision Exp 同日下架）不复现：零回退，
         // 持久化引用旧 id 即失效。
         assert!(preset_by_id("deepseek-v4-flash").is_none());
@@ -2351,6 +2383,8 @@ mod tests {
         let expected = [
             ("deepseek-v4-pro", Some("deepseek-flash")),
             ("deepseek-flash", None),
+            ("deepseek-v4-pro-openai", Some("deepseek-flash-openai")),
+            ("deepseek-flash-openai", None),
             ("glm-5.4", Some("glm-5.3-flash")),
             ("glm-5.3", Some("glm-5.3-flash")),
             ("glm-5.3-flash", None),
@@ -2458,7 +2492,7 @@ mod tests {
             let expects_images = matches!(
                 preset.id,
                 "deepseek-flash"
-                    | "deepseek-flash-messages"
+                    | "deepseek-flash-openai"
                     | "glm-5.4"
                     | "glm-5.3-flash"
                     | "qwen4-max"
@@ -2523,6 +2557,7 @@ mod tests {
         // tool_result 携图无官方证据 → 仍 [Text]。
         for id in [
             "deepseek-flash",
+            "deepseek-flash-openai",
             "qwen4-max",
             "k3.1-pro",
             "kimi-for-coding",
@@ -2557,6 +2592,7 @@ mod tests {
         // 与 glm-5.3 视觉位为 ❌）。
         for id in [
             "deepseek-v4-pro",
+            "deepseek-v4-pro-openai",
             "glm-5.3",
             "deepseek-v4-pro-0813",
             "qwen-glm-5.3",
@@ -2580,6 +2616,7 @@ mod tests {
     fn officially_declared_vision_presets_carry_the_declared_matrix() {
         for id in [
             "deepseek-flash",
+            "deepseek-flash-openai",
             "qwen4-max",
             "k3.1-pro",
             "kimi-for-coding",
@@ -2899,18 +2936,22 @@ mod tests {
         let preset = preset_by_id("deepseek-flash").expect("preset exists");
         assert_eq!(preset.model, "deepseek-flash");
         assert_eq!(preset.name, "DeepSeek V4.1 Flash");
-        assert_eq!(preset.endpoint, "https://api.deepseek.com");
+        assert_eq!(preset.protocol, ModelProtocol::DeepSeekMessages);
+        assert_eq!(preset.endpoint, "https://api.deepseek.com/anthropic");
+        assert_eq!(preset.request_path, "/v1/messages");
         assert_eq!(preset.context_window, 1_000_000);
         assert_eq!(preset.output_limit, 384 * 1024);
         assert_eq!(preset.reasoning_effort, Some("max"));
         assert_eq!(preset.vendor, "DeepSeek");
         assert!(preset.thinking_object);
-        assert!(preset.include_usage);
-        // 多模态：officially-declared（input 开图 + verified；
+        assert!(!preset.include_usage);
+        // 多模态 + L3 in-history KV：officially-declared（input 开图 + verified；
         // tool_result 携图无官方证据仍 [Text]）。
         let caps = preset.owned_capabilities();
         assert!(caps.accepts_image_input());
         assert!(caps.image_input_verified);
+        assert!(caps.supports_in_history_system_updates());
+        assert!(caps.supports_addition_only_tools());
         assert_eq!(caps.input_modalities, vec![Modality::Text, Modality::Image]);
         assert_eq!(caps.tool_result_modalities, vec![Modality::Text]);
         // 实际 apply：能力与预算种入落位。
@@ -2923,6 +2964,46 @@ mod tests {
             json!("enabled"),
             "thinking object rides along unchanged from the V4.0 Flash pinning"
         );
+
+        // OpenAI 兼容回退预设同步保留多模态与 /chat/completions + include_usage。
+        let fallback = preset_by_id("deepseek-flash-openai").expect("fallback preset");
+        assert_eq!(fallback.protocol, ModelProtocol::OpenAiCompatible);
+        assert_eq!(fallback.endpoint, "https://api.deepseek.com");
+        assert_eq!(fallback.request_path, "/chat/completions");
+        assert!(fallback.include_usage);
+        let fallback_caps = fallback.owned_capabilities();
+        assert!(fallback_caps.accepts_image_input());
+        assert!(!fallback_caps.supports_in_history_system_updates());
+        assert!(!fallback_caps.supports_addition_only_tools());
+    }
+
+    #[test]
+    fn official_deepseek_messages_and_openai_fallback_resolve_same_protocol_utility_companion() {
+        let mut pro_messages = ModelConfig::default();
+        preset_by_id("deepseek-v4-pro")
+            .unwrap()
+            .apply(&mut pro_messages);
+        let companion_messages = resolve_utility_companion(&pro_messages);
+        assert_eq!(companion_messages.preset.as_deref(), Some("deepseek-flash"));
+        assert_eq!(companion_messages.protocol, ModelProtocol::DeepSeekMessages);
+        assert_eq!(
+            companion_messages.endpoint,
+            "https://api.deepseek.com/anthropic"
+        );
+        assert_eq!(companion_messages.request_path, "/v1/messages");
+
+        let mut pro_openai = ModelConfig::default();
+        preset_by_id("deepseek-v4-pro-openai")
+            .unwrap()
+            .apply(&mut pro_openai);
+        let companion_openai = resolve_utility_companion(&pro_openai);
+        assert_eq!(
+            companion_openai.preset.as_deref(),
+            Some("deepseek-flash-openai")
+        );
+        assert_eq!(companion_openai.protocol, ModelProtocol::OpenAiCompatible);
+        assert_eq!(companion_openai.endpoint, "https://api.deepseek.com");
+        assert_eq!(companion_openai.request_path, "/chat/completions");
     }
 
     /// OC-Go 金测：OpenCode Go 网关预设的钉值锁定。判别：误改端点 /

@@ -191,9 +191,13 @@ impl OpenAiModel {
                 .timeout_recv_response(Some(remaining.min(RECV_RESPONSE_TIMEOUT)))
                 .build();
         }
-        let mut response = match super::race_send_with_cancel(move || request.send(body), cancel) {
+        let response = match super::race_send_with_cancel(move || request.send(body), cancel) {
             super::CancelRaceOutcome::Completed(result) => result.map_err(|error| {
-                ModelError::transport(format!("OpenAI request failed: {error}"))
+                if matches!(error, ureq::Error::Timeout(_)) {
+                    ModelError::timeout(format!("OpenAI request timed out: {error}"))
+                } else {
+                    ModelError::transport(format!("OpenAI request failed: {error}"))
+                }
             })?,
             super::CancelRaceOutcome::Cancelled => return Ok(None),
             super::CancelRaceOutcome::HelperLost => {
@@ -202,7 +206,13 @@ impl OpenAiModel {
                 ));
             }
         };
+        Self::finish_send(response, cancel)
+    }
 
+    fn finish_send(
+        mut response: Response<Body>,
+        cancel: &CancelToken,
+    ) -> Result<Option<Response<Body>>, ModelError> {
         if response.status().is_success() {
             return Ok(Some(response));
         }

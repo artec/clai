@@ -148,13 +148,9 @@ fn cycling_preset_resets_thinking_level() {
     let credentials = ProviderCredentials::for_protocol(config.protocol);
     let mut editor = ModelEditor::new_with_descriptors(&config, credentials, Vec::new(), &[]);
     select(&mut editor, RowKind::Preset);
-    // 从 pro 起步，依次经过 Messages 并行预设后到 GLM 5.4
+    // 从 pro 起步，依次经过 OpenAI 兼容回退预设后到 GLM 5.4
     //（Coding Plan 旗舰入口）。
-    for expected in [
-        "deepseek-flash-messages",
-        "deepseek-v4-pro-messages",
-        "glm-5.4",
-    ] {
+    for expected in ["deepseek-flash-openai", "deepseek-v4-pro-openai", "glm-5.4"] {
         editor.handle_key(key(KeyCode::Right));
         assert_eq!(editor.preset.map(|preset| preset.id), Some(expected));
     }
@@ -429,16 +425,16 @@ fn cycling_preset_applies_official_deepseek_parameters() {
     let (config, _) = editor.build().unwrap();
     assert_eq!(config.preset.as_deref(), Some("deepseek-flash"));
     assert_eq!(config.model, "deepseek-flash");
-    assert_eq!(config.endpoint, "https://api.deepseek.com");
-    assert_eq!(config.protocol, ModelProtocol::OpenAiCompatible);
-    assert_eq!(config.request_path, "/chat/completions");
+    assert_eq!(config.endpoint, "https://api.deepseek.com/anthropic");
+    assert_eq!(config.protocol, ModelProtocol::DeepSeekMessages);
+    assert_eq!(config.request_path, "/v1/messages");
     assert_eq!(config.output_limit, Some(384 * 1024));
     assert_eq!(config.temperature, None);
     assert_eq!(config.extra_body["reasoning_effort"], "max");
     assert_eq!(config.extra_body["thinking"]["type"], "enabled");
 
-    // Next step lands on Pro, then the parallel DeepSeek Messages
-    // presets (PR-07c), then GLM 5.4 / 5.3 / Flash, then
+    // Next step lands on Pro (Messages), then the OpenAI-compatible
+    // fallback presets, then GLM 5.4 / 5.3 / Flash, then
     // Qwen, Kimi, Kimi utility, Tencent Hy4, Hy3, then Custom.
     editor.handle_key(key(KeyCode::Right));
     assert_eq!(
@@ -448,23 +444,17 @@ fn cycling_preset_applies_official_deepseek_parameters() {
     editor.handle_key(key(KeyCode::Right));
     assert_eq!(
         editor.preset.map(|preset| preset.id),
-        Some("deepseek-flash-messages")
+        Some("deepseek-flash-openai")
     );
-    let (messages_config, _) = editor.build().unwrap();
-    assert_eq!(
-        messages_config.protocol,
-        ModelProtocol::DeepSeekMessages
-    );
-    assert_eq!(messages_config.model, "deepseek-flash");
-    assert_eq!(
-        messages_config.endpoint,
-        "https://api.deepseek.com/anthropic"
-    );
-    assert_eq!(messages_config.request_path, "/v1/messages");
+    let (compat_config, _) = editor.build().unwrap();
+    assert_eq!(compat_config.protocol, ModelProtocol::OpenAiCompatible);
+    assert_eq!(compat_config.model, "deepseek-flash");
+    assert_eq!(compat_config.endpoint, "https://api.deepseek.com");
+    assert_eq!(compat_config.request_path, "/chat/completions");
     editor.handle_key(key(KeyCode::Right));
     assert_eq!(
         editor.preset.map(|preset| preset.id),
-        Some("deepseek-v4-pro-messages")
+        Some("deepseek-v4-pro-openai")
     );
     editor.handle_key(key(KeyCode::Right));
     assert_eq!(editor.preset.map(|preset| preset.id), Some("glm-5.4"));
@@ -1389,4 +1379,26 @@ fn retained_validation_error_rerenders_without_retrying_or_changing_model_input(
         assert!(editor.model.is_empty());
         assert!(editor.credentials.value(0).unwrap_or_default().is_empty());
     }
+}
+
+#[test]
+fn model_family_row_cycles_and_persists_in_profile_and_custom_editor() {
+    let mut editor = ModelEditor::new_profile_template(Vec::new());
+    commit_popup_on(&mut editor, RowKind::Name, "custom-ds");
+    commit_popup_on(&mut editor, RowKind::Model, "private-vllm-ds");
+    commit_popup_on(
+        &mut editor,
+        RowKind::Endpoint,
+        "https://vllm.example.invalid/v1",
+    );
+    select(&mut editor, RowKind::Advanced);
+    editor.handle_key(key(KeyCode::Enter));
+    select(&mut editor, RowKind::ModelFamily);
+    editor.handle_key(key(KeyCode::Right));
+    let (built, _) = editor.build().unwrap();
+    assert_eq!(built.model_family, Some(ModelFamily::DeepSeek));
+
+    editor.handle_key(key(KeyCode::Enter));
+    let (built, _) = editor.build().unwrap();
+    assert_eq!(built.model_family, None);
 }

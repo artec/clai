@@ -40,8 +40,8 @@ fn l2_activates_for_official_third_party_and_custom_deepseek_while_l3_stays_orth
     let service = DeepSeekFamilyService;
     let now: jiff::Zoned = "2026-12-24T09:15:00+08:00[Asia/Shanghai]".parse().unwrap();
 
-    // Official DeepSeek Messages routes: L2 active + L3 DeepSeekMessages
-    for id in ["deepseek-v4-pro-messages", "deepseek-flash-messages"] {
+    // Official DeepSeek default Messages routes: L2 active + L3 DeepSeekMessages
+    for id in ["deepseek-v4-pro", "deepseek-flash"] {
         let cfg = preset_config(id);
         assert!(service.is_active_for(&cfg), "{id}");
         assert_eq!(cfg.protocol, ModelProtocol::DeepSeekMessages);
@@ -49,8 +49,11 @@ fn l2_activates_for_official_third_party_and_custom_deepseek_while_l3_stays_orth
         assert!(service.prompt_guidance(&cfg).is_some());
     }
 
-    // Third-party hosted DeepSeek routes: L2 active, L3 stays OpenAiCompatible
+    // Official OpenAI-compatible fallback + third-party hosted DeepSeek routes:
+    // L2 active, L3 stays OpenAiCompatible
     for id in [
+        "deepseek-flash-openai",
+        "deepseek-v4-pro-openai",
         "deepseek-v4.1-flash-1214",
         "deepseek-v4-pro-0813",
         "hy-deepseek-v4.1-flash-1214",
@@ -142,7 +145,7 @@ fn latest_reminder_matches_dsh_multilingual_format_exactly() {
 #[test]
 fn pr13_context_packs_preserve_kv_cache_prefix_and_witness_validity() {
     let service = DeepSeekFamilyService;
-    let ds_cfg = preset_config("deepseek-v4-pro-messages");
+    let ds_cfg = preset_config("deepseek-v4-pro");
     let t1: jiff::Zoned = "2026-12-24T09:00:00+08:00[Asia/Shanghai]".parse().unwrap();
     let t2: jiff::Zoned = "2026-12-24T09:15:00+08:00[Asia/Shanghai]".parse().unwrap();
     let mode = Arc::new(RwLock::new(PermissionMode::FullAccess));
@@ -192,7 +195,9 @@ fn pr13_context_packs_preserve_kv_cache_prefix_and_witness_validity() {
 
     let tail2 = s2.request_tail(None).unwrap();
     assert!(tail2.contains("Current local time: 2026-12-24T09:15:00+08:00[Asia/Shanghai]."));
-    assert!(tail2.contains("<latest-reminder>\n2026-12-24,Thursday,,Web,English\n</latest-reminder>"));
+    assert!(
+        tail2.contains("<latest-reminder>\n2026-12-24,Thursday,,Web,English\n</latest-reminder>")
+    );
 
     // V4 request/header witness remains strictly valid.
     let mut header = json!({});
@@ -201,16 +206,56 @@ fn pr13_context_packs_preserve_kv_cache_prefix_and_witness_validity() {
 
     // Combined with PR-09 RuntimePrefixTracker (InHistory mode): prefix stays frozen.
     let mut tracker = RuntimePrefixTracker::default();
-    let r1 = tracker.reconcile(s1.request_prefix(), true);
-    let r2 = tracker.reconcile(s2.request_prefix(), true);
+    let r1 = tracker.reconcile(s1.request_prefix(), 1, true);
+    let r2 = tracker.reconcile(s2.request_prefix(), 3, true);
     assert_eq!(r1, r2);
     assert!(r2.runtime_updates.is_empty());
 }
 
 #[test]
+fn messages_presets_align_in_history_capabilities_with_dsh_models_catalog() {
+    let flash = preset_config("deepseek-flash");
+    assert_eq!(flash.protocol, ModelProtocol::DeepSeekMessages);
+    assert!(flash.capabilities.supports_in_history_system_updates());
+    assert!(flash.capabilities.supports_addition_only_tools());
+
+    // 对齐 DSH models.ts：deepseek-v4-pro 未声明 in-history 与 addition-only。
+    let pro = preset_config("deepseek-v4-pro");
+    assert_eq!(pro.protocol, ModelProtocol::DeepSeekMessages);
+    assert!(!pro.capabilities.supports_in_history_system_updates());
+    assert!(!pro.capabilities.supports_addition_only_tools());
+    assert_eq!(pro.model_family, Some(ModelFamily::DeepSeek));
+
+    // OpenAI 兼容回退预设保持 Head + Full，同时保留 L2 model_family。
+    for id in ["deepseek-flash-openai", "deepseek-v4-pro-openai"] {
+        let fallback = preset_config(id);
+        assert_eq!(fallback.protocol, ModelProtocol::OpenAiCompatible);
+        assert!(!fallback.capabilities.supports_in_history_system_updates());
+        assert!(!fallback.capabilities.supports_addition_only_tools());
+        assert_eq!(fallback.model_family, Some(ModelFamily::DeepSeek));
+    }
+}
+
+#[test]
+fn reminder_language_from_locales_preserves_all_eight_languages() {
+    assert_eq!(
+        ReminderLanguage::from_locales(["ko-KR".into(), "ja-JP".into()]),
+        ReminderLanguage::Ja
+    );
+    assert_eq!(
+        ReminderLanguage::from_locales(["de-DE".into(), "en-US".into()]),
+        ReminderLanguage::De
+    );
+    assert_eq!(
+        ReminderLanguage::from_locales(["ko-KR".into()]),
+        ReminderLanguage::En
+    );
+}
+
+#[test]
 fn pr13_and_pr14_token_overhead_stays_compact() {
     let service = DeepSeekFamilyService;
-    let ds_cfg = preset_config("deepseek-v4-pro-messages");
+    let ds_cfg = preset_config("deepseek-v4-pro");
     let now: jiff::Zoned = "2026-12-24T09:00:00+08:00[Asia/Shanghai]".parse().unwrap();
 
     let cwd = working_directory_context(Path::new("/Users/dev/Documents/GitHub/clat"));

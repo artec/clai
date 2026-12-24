@@ -6,7 +6,7 @@ details. Normal setup should begin with the [Model editor](model-editor.md).
 
 ## Protocol adapters
 
-CLAT ships two provider-neutral protocol implementations.
+CLAT ships three provider-neutral protocol implementations.
 
 ### OpenAI Compatible
 
@@ -29,17 +29,38 @@ reasoning, tool-call arguments, finish reason, and usage into typed
 - Managed request fields such as `model`, `stream`, `instructions`, and input
   items cannot be replaced by provider options.
 
-Both adapters receive the same `ModelRequest`, tool definitions, cancellation
-token, output limit, and event sink. The agent loop does not branch on vendor.
+### DeepSeek Messages
+
+`DeepSeekMessagesModel` targets the Anthropic-compatible streaming `/v1/messages`
+API used by DeepSeek's official Messages endpoint
+(`https://api.deepseek.com/anthropic/v1/messages`) and any custom route that
+explicitly selects `deepseek_messages`.
+
+- Default authentication sends `x-api-key` when `auth_header`/`auth_prefix` stay
+  at their generic defaults; explicit custom auth headers are forwarded intact.
+- Maps `reasoning_effort` (`low`/`high`/`max`) to `output_config.effort` and
+  `none`/`off` to `thinking: { "type": "disabled" }`.
+- Replays thinking blocks and opaque `deepseek-messages` signatures across
+  turns, supports in-history `role: "system"` updates on routes that declare
+  `in-history`, and emits `anthropic-beta: mid-conversation-tool-changes-2026-07-01`
+  only when tool-change blocks are present.
+
+All three adapters receive the same `ModelRequest`, tool definitions,
+cancellation token, output limit, and event sink. The agent loop does not
+branch on vendor.
 
 ## Built-in presets
 
-The preset catalog configures the OpenAI-compatible adapter:
+The preset catalog configures the official DeepSeek default presets with the
+DeepSeek Messages adapter (with OpenAI-compatible fallback presets right beside
+them) and all remaining built-in presets with the OpenAI-compatible adapter:
 
 | Vendor/preset | Model | Context | Max output | Reasoning default |
 |---|---|---:|---:|---|
-| DeepSeek V4.1 Flash | `deepseek-flash` | 1M | 384K | `high` |
-| DeepSeek V4.0 Pro | `deepseek-v4-pro` | 1M | 384K | `high` |
+| DeepSeek V4.1 Flash | `deepseek-flash` | 1M | 384K | `max` |
+| DeepSeek V4.0 Pro | `deepseek-v4-pro` | 1M | 384K | `max` |
+| DeepSeek V4.1 Flash (OpenAI) | `deepseek-flash` | 1M | 384K | `max` |
+| DeepSeek V4.0 Pro (OpenAI) | `deepseek-v4-pro` | 1M | 384K | `max` |
 | GLM 5.4 Coding Plan | `glm-5.4` | 1M | 128K | `high` |
 | GLM 5.3 Coding Plan | `glm-5.3` | 1M | 128K | `high` |
 | GLM 5.3 Flash | `glm-5.3-flash` | 1M | 128K | `high` |
@@ -94,7 +115,7 @@ The preset catalog configures the OpenAI-compatible adapter:
 
 Vision capability is hardcoded per preset, never probed at runtime: the
 vendor-declared
-image-input routes are `deepseek-flash`, `qwen4-max`,
+image-input routes are `deepseek-flash`, `deepseek-flash-openai`, `qwen4-max`,
 `qwen3.8-max`, `qwen3.8-flash`, `deepseek-v4.1-flash-1214`, `k3.1-pro`,
 `k3.1-pro-highspeed`, `k3.2-flash`, `kimi-for-coding`, `hy4`, `hy4-flash`,
 `hy-deepseek-v4.1-flash-1214`, `hy-k3.1-pro`, `hy-k3`,
@@ -146,7 +167,24 @@ preset to Custom so the label cannot outlive its owned parameters.
 
 ### DeepSeek
 
-Both presets use `https://api.deepseek.com` and explicitly send:
+The default official presets (`deepseek-flash` and `deepseek-v4-pro`) use the
+native Messages endpoint `https://api.deepseek.com/anthropic` (`/v1/messages`,
+`DeepSeekMessages` protocol) and share the same `DeepSeek` API key slot with
+the OpenAI-compatible fallback presets (`deepseek-flash-openai` and
+`deepseek-v4-pro-openai` at `https://api.deepseek.com`, `/chat/completions`).
+Existing saved configs pinned to `deepseek-flash` or `deepseek-v4-pro`
+automatically upgrade to the native Messages endpoint on load without losing
+their saved API key or explicit user overrides.
+
+The default Messages presets declare:
+
+- `deepseek-flash`: multimodal image input plus `in-history` system updates and
+  `addition-only` tool updates for KV-cache stability;
+- `deepseek-v4-pro`: text-only with `Head` / `Full` updates (matching the
+  official catalog) and `deepseek-flash` as its utility companion.
+
+The OpenAI-compatible fallback presets (`deepseek-flash-openai` /
+`deepseek-v4-pro-openai`) use `https://api.deepseek.com` and explicitly send:
 
 ```json
 {
@@ -156,19 +194,23 @@ Both presets use `https://api.deepseek.com` and explicitly send:
 }
 ```
 
-Thinking mode ignores sampling fields such as temperature, so the presets leave
-them unset. Usage parsing recognizes DeepSeek's cache-hit token field. Native
-image input is officially declared on `deepseek-flash` itself, so attach
-admission is open on that route.
+Thinking mode ignores sampling fields such as temperature, so all four presets
+leave them unset. Usage parsing recognizes DeepSeek's cache-hit token field on
+both protocols (`cache_read_input_tokens` on Messages;
+`prompt_cache_hit_tokens` on OpenAI Compatible). Native image input is
+officially declared on `deepseek-flash`, so attach admission is open on both
+`deepseek-flash` and `deepseek-flash-openai`.
 
-DeepSeek streams chain-of-thought as `delta.reasoning_content`. Core retains
+On Messages, DeepSeek streams chain-of-thought as `thinking` blocks (plus
+opaque signatures replayed via `provider_state`). On OpenAI Compatible,
+DeepSeek streams chain-of-thought as `delta.reasoning_content`; core retains
 that original content on every assistant item, including plain answers.
 Following the [official thinking-mode guide](https://api-docs.deepseek.com/guides/thinking_mode/),
-requests to the official endpoint carrying tools replay reasoning from every
-loaded assistant turn, even when that turn did not call a tool. Tool calls
-remain grouped with their assistant message and followed by the matching
-results. Without tools, plain-answer reasoning is omitted. Missing historical
-reasoning is never synthesized.
+OpenAI-compatible requests to the official endpoint carrying tools replay
+reasoning from every loaded assistant turn, even when that turn did not call a
+tool. Tool calls remain grouped with their assistant message and followed by
+the matching results. Without tools, plain-answer reasoning is omitted. Missing
+historical reasoning is never synthesized.
 
 ### GLM Coding Plan
 
