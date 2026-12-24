@@ -107,6 +107,7 @@ const fn m_plan_preset(
         // clat/<version>，不冒充任何官方工具）。
         user_agent: Some(CLAT_UA),
         min_plan_tier: None,
+        model_family: None,
     }
 }
 
@@ -151,4 +152,5 @@ pub(super) const MINIMAX_DEEPSEEK_FLASH: ModelPreset = m_plan_preset(
     "DeepSeek-Flash",
     1_000_000,
     384 * 1024,
-);
+)
+.with_model_family(crate::ModelFamily::DeepSeek);

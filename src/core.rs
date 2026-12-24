@@ -85,11 +85,12 @@ pub use message::{
     ContentBlock, DraftScope, DraftTarget, MessageContent, PendingMessage, ToolResultContent,
 };
 pub use model::{
-    CancelToken, ContentPart, FinishReason, ImageRequestPolicy, Modality, Model, ModelCapabilities,
-    ModelConfig, ModelError, ModelErrorKind, ModelEvent, ModelEventSink, ModelFactory, ModelItem,
-    ModelOptions, ModelOverrides, ModelProtocol, ModelRequest, ModelResponse, ModelVendor,
-    Override, ProviderCredentials, ProviderDescriptor, ProviderFieldDescriptor, ProviderFieldKind,
-    ProviderState, RetryHint, ThinkingLevel, Usage, apply_thinking_level, default_thinking_level,
+    CancelToken, CompactionOverrides, ContentPart, FinishReason, ImageRequestPolicy, Modality,
+    Model, ModelCapabilities, ModelConfig, ModelError, ModelErrorKind, ModelEvent, ModelEventSink,
+    ModelFactory, ModelFamily, ModelItem, ModelOptions, ModelOverrides, ModelProtocol,
+    ModelRequest, ModelResponse, ModelVendor, Override, ProviderCredentials, ProviderDescriptor,
+    ProviderFieldDescriptor, ProviderFieldKind, ProviderState, RetryHint, SystemPromptUpdateMode,
+    ThinkingLevel, ToolUpdateMode, Usage, apply_thinking_level, default_thinking_level,
     effective_thinking_level, endpoint_vendor, model_thinking_levels, next_thinking_level,
     next_thinking_level_for, thinking_display, thinking_levels,
 };

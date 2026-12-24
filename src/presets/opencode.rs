@@ -83,6 +83,7 @@ const fn opencode_preset(
         // OpenCode 政策要求自有 UA（不用通用 SDK 名）。
         user_agent: Some(CLAT_UA),
         min_plan_tier: None,
+        model_family: None,
     }
 }
 
@@ -97,7 +98,8 @@ pub(super) const OC_DEEPSEEK_V4_PRO: ModelPreset = opencode_preset(
     // 网关原值 384,000（十进制，≠直连端点的 393,216）。
     384_000,
     Some("max"),
-);
+)
+.with_model_family(crate::ModelFamily::DeepSeek);
 
 pub(super) const OC_DEEPSEEK_V41_FLASH: ModelPreset = opencode_preset(
     "opencode-deepseek-v4.1-flash",
@@ -109,7 +111,8 @@ pub(super) const OC_DEEPSEEK_V41_FLASH: ModelPreset = opencode_preset(
     1_000_000,
     384_000,
     Some("max"),
-);
+)
+.with_model_family(crate::ModelFamily::DeepSeek);
 
 /// Kimi K3.1 Pro（网关原始规格 1M context / **1M output**）：网关理论
 /// 最大输出=窗口的模型不可按原值钉——`ContextBudget` 要求 window−output

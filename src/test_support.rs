@@ -972,6 +972,7 @@ pub fn configure_test_model(application: &TrustedProjectApplication) {
             input_modalities: vec![Modality::Text, Modality::Image],
             tool_result_modalities: vec![Modality::Text, Modality::Image],
             image_input_verified: true,
+            ..ModelCapabilities::default()
         },
         ..ModelConfig::default()
     };

@@ -127,6 +127,16 @@ const DISPLAY: &[(&str, &str, &str)] = &[
         "extension.builtin.openai_responses.summary",
     ),
     (
+        "builtin.deepseek_messages",
+        "extension.builtin.deepseek_messages.name",
+        "extension.builtin.deepseek_messages.summary",
+    ),
+    (
+        "builtin.deepseek",
+        "extension.builtin.deepseek.name",
+        "extension.builtin.deepseek.summary",
+    ),
+    (
         "builtin.plan_mode",
         "extension.builtin.plan_mode.name",
         "extension.builtin.plan_mode.summary",

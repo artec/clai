@@ -130,6 +130,7 @@ fn zero_model_adapters_keep_host_configuration_and_session_control_without_dispa
         &[
             "builtin.openai_responses",
             "builtin.openai_compatible",
+            "builtin.deepseek_messages",
             "builtin.utility_model",
         ],
     );

@@ -9,13 +9,14 @@ use crate::plugin::{
     DisposeError, Plugin, PluginContext, PluginDescriptor, PluginError, PluginId, ScopeKind,
     ServiceId,
 };
-use crate::providers::{OpenAiCompatibleModel, OpenAiModel};
+use crate::providers::{DeepSeekMessagesModel, OpenAiCompatibleModel, OpenAiModel};
 use crate::{Model, ModelError};
 use std::sync::Arc;
 
 const REGISTRY_ID: PluginId = PluginId::new("builtin.provider_registry");
 const RESPONSES_ID: PluginId = PluginId::new("builtin.openai_responses");
 const COMPATIBLE_ID: PluginId = PluginId::new("builtin.openai_compatible");
+const DEEPSEEK_MESSAGES_ID: PluginId = PluginId::new("builtin.deepseek_messages");
 const REGISTRY_PROVIDES: &[ServiceId] = &[PROVIDER_SERVICE_ID];
 const REQUIRES_REGISTRY: &[ServiceId] = &[PROVIDER_SERVICE_ID];
 const REGISTRY_DESCRIPTOR: PluginDescriptor = PluginDescriptor {
@@ -34,6 +35,13 @@ const RESPONSES_DESCRIPTOR: PluginDescriptor = PluginDescriptor {
 };
 const COMPATIBLE_DESCRIPTOR: PluginDescriptor = PluginDescriptor {
     id: COMPATIBLE_ID,
+    scope: ScopeKind::TrustedProject,
+    provides: &[],
+    requires: REQUIRES_REGISTRY,
+    optional: &[],
+};
+const DEEPSEEK_MESSAGES_DESCRIPTOR: PluginDescriptor = PluginDescriptor {
+    id: DEEPSEEK_MESSAGES_ID,
     scope: ScopeKind::TrustedProject,
     provides: &[],
     requires: REQUIRES_REGISTRY,
@@ -101,6 +109,29 @@ impl ModelFactory for CompatibleFactory {
     }
 }
 
+struct DeepSeekMessagesFactory;
+
+impl ModelFactory for DeepSeekMessagesFactory {
+    fn protocol(&self) -> ModelProtocol {
+        ModelProtocol::DeepSeekMessages
+    }
+
+    fn describe(&self, credentials: &ProviderCredentials) -> ProviderDescriptor {
+        descriptor(ModelProtocol::DeepSeekMessages, credentials)
+    }
+
+    fn build(
+        &self,
+        config: &ModelConfig,
+        credentials: &ProviderCredentials,
+    ) -> Result<Box<dyn Model>, ModelError> {
+        Ok(Box::new(DeepSeekMessagesModel::from_runtime_fields(
+            credentials.values().to_vec(),
+            config,
+        )?))
+    }
+}
+
 fn descriptor(protocol: ModelProtocol, credentials: &ProviderCredentials) -> ProviderDescriptor {
     ProviderDescriptor {
         protocol,
@@ -140,6 +171,18 @@ impl Plugin for OpenAiCompatiblePlugin {
     }
 }
 
+pub(crate) struct DeepSeekMessagesPlugin;
+
+impl Plugin for DeepSeekMessagesPlugin {
+    fn descriptor(&self) -> &'static PluginDescriptor {
+        &DEEPSEEK_MESSAGES_DESCRIPTOR
+    }
+
+    fn mount(&self, context: &mut PluginContext<'_>) -> Result<(), PluginError> {
+        register_factory(context, Arc::new(DeepSeekMessagesFactory))
+    }
+}
+
 fn register_factory(
     context: &mut PluginContext<'_>,
     factory: Arc<dyn ModelFactory>,
@@ -159,5 +202,5 @@ fn register_factory(
 }
 
 pub(crate) fn is_model_adapter(id: PluginId) -> bool {
-    matches!(id, RESPONSES_ID | COMPATIBLE_ID)
+    matches!(id, RESPONSES_ID | COMPATIBLE_ID | DEEPSEEK_MESSAGES_ID)
 }

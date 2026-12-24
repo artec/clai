@@ -80,6 +80,7 @@ pub(super) struct ProjectPorts {
     pub(super) todo: Option<Arc<TodoService>>,
     pub(super) titler: Option<Arc<dyn SessionTitler>>,
     pub(super) utility: Option<Arc<crate::plugins::UtilityRuntime>>,
+    pub(super) deepseek: Option<Arc<crate::plugins::deepseek::DeepSeekFamilyService>>,
     pub(super) language_startup_diagnostic: Option<String>,
 }
 
@@ -363,6 +364,7 @@ fn project_catalog(input: &mut CompositionInput) -> Vec<Arc<dyn Plugin>> {
         None => catalog.extend([
             Arc::new(crate::plugins::OpenAiResponsesPlugin) as Arc<dyn Plugin>,
             Arc::new(crate::plugins::OpenAiCompatiblePlugin) as Arc<dyn Plugin>,
+            Arc::new(crate::plugins::DeepSeekMessagesPlugin) as Arc<dyn Plugin>,
         ]),
     }
     catalog.extend(project_runtime_catalog(input, permission_source));
@@ -472,6 +474,7 @@ fn resolve_and_freeze(
         todo: optional(manager, TODO_SERVICE)?,
         titler: optional(manager, SESSION_TITLE_SERVICE)?,
         utility: optional(manager, crate::plugins::services::UTILITY_MODEL_SERVICE)?,
+        deepseek: optional(manager, crate::plugins::deepseek::DEEPSEEK_FAMILY_SERVICE)?,
         language_startup_diagnostic: language_intelligence
             .and_then(|service| service.diagnostics().first().cloned()),
     })
@@ -625,6 +628,7 @@ fn project_runtime_catalog(
             input.project.clone(),
         )),
         Arc::new(crate::plugins::MonitorPlugin),
+        Arc::new(crate::plugins::DeepSeekPlugin),
     ];
     catalog.extend(project_language_catalog(input));
     catalog

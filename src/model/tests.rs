@@ -79,6 +79,7 @@ fn modality_preflight_counts_user_and_tool_result_images() {
         input_modalities: vec![Modality::Text, Modality::Image],
         tool_result_modalities: vec![Modality::Text],
         image_input_verified: true,
+        ..ModelCapabilities::default()
     };
     let image = ContentPart::Image {
         path: "/tmp/clat-modality-probe.png".into(),
@@ -1307,4 +1308,43 @@ fn compatible_protocol_excludes_provider_state_from_token_estimate() {
         compat_tokens < responses_tokens,
         "compat={compat_tokens} 应显著小于 responses={responses_tokens}"
     );
+}
+
+#[test]
+fn model_family_protocol_and_capabilities_round_trip_and_default_from_legacy_json() {
+    let mut config = ModelConfig::default();
+    crate::presets::preset_by_id("deepseek-flash-messages")
+        .expect("deepseek-flash-messages preset")
+        .apply(&mut config);
+    assert_eq!(config.model_family, Some(ModelFamily::DeepSeek));
+    assert_eq!(config.protocol, ModelProtocol::DeepSeekMessages);
+    assert!(config.capabilities.supports_in_history_system_updates());
+    assert!(config.capabilities.supports_addition_only_tools());
+
+    let blob = serde_json::to_value(&config).expect("serialize");
+    assert_eq!(blob["model_family"], "deepseek");
+    assert_eq!(blob["protocol"], "deepseek_messages");
+    assert_eq!(blob["capabilities"]["system_prompt_update"], "in_history");
+    assert_eq!(blob["capabilities"]["tool_update"], "addition_only");
+    let decoded: ModelConfig = serde_json::from_value(blob).expect("round-trip");
+    assert_eq!(decoded, config);
+
+    let legacy: ModelConfig = serde_json::from_value(json!({
+        "protocol": "open_ai_compatible",
+        "model": "deepseek-chat",
+        "endpoint": "https://example.test/v1",
+        "request_path": "/chat/completions",
+        "auth_header": "Authorization",
+        "auth_prefix": "Bearer ",
+        "extra_headers": {},
+        "extra_body": {},
+        "parallel_tool_calls": true
+    }))
+    .expect("legacy json without model_family or capability update modes");
+    assert_eq!(legacy.model_family, None);
+    assert_eq!(
+        legacy.capabilities.system_prompt_update,
+        SystemPromptUpdateMode::Head
+    );
+    assert_eq!(legacy.capabilities.tool_update, ToolUpdateMode::Full);
 }

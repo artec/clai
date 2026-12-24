@@ -11,7 +11,9 @@ pub struct ProviderCredentials {
 impl ProviderCredentials {
     pub fn for_protocol(protocol: ModelProtocol) -> Self {
         let field_count = match protocol {
-            ModelProtocol::OpenAiResponses | ModelProtocol::OpenAiCompatible => 1,
+            ModelProtocol::OpenAiResponses
+            | ModelProtocol::OpenAiCompatible
+            | ModelProtocol::DeepSeekMessages => 1,
         };
         Self {
             values: vec![String::new(); field_count],
@@ -44,10 +46,12 @@ impl ProviderCredentials {
 
     pub fn field_label(protocol: ModelProtocol, index: usize) -> &'static str {
         match (protocol, index) {
-            (ModelProtocol::OpenAiResponses, 0) | (ModelProtocol::OpenAiCompatible, 0) => "API Key",
-            (ModelProtocol::OpenAiResponses, _) | (ModelProtocol::OpenAiCompatible, _) => {
-                "Provider value"
-            }
+            (ModelProtocol::OpenAiResponses, 0)
+            | (ModelProtocol::OpenAiCompatible, 0)
+            | (ModelProtocol::DeepSeekMessages, 0) => "API Key",
+            (ModelProtocol::OpenAiResponses, _)
+            | (ModelProtocol::OpenAiCompatible, _)
+            | (ModelProtocol::DeepSeekMessages, _) => "Provider value",
         }
     }
 

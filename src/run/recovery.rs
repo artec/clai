@@ -139,6 +139,9 @@ impl Run<'_> {
         state: &mut StepState,
         events: &mut dyn EventSink,
     ) -> Result<RequestInputs, RunError> {
+        if target.needs_pre_switch_compaction {
+            self.compact_before_failover(&target, &input, state, events)?;
+        }
         self.owned_model = Some(target.model);
         self.model_options = target.model_options;
         self.capabilities = target.capabilities;
@@ -153,6 +156,7 @@ impl Run<'_> {
         if let Some(manager) = &mut self.context_manager {
             manager.switch_model(&target.config, &target.credentials);
         }
+        self.runtime_prefix_tracker.reset();
         let notice = target.notice;
         events.emit(RunEvent::ModelFailover {
             turn: state.turn,
@@ -164,6 +168,93 @@ impl Run<'_> {
         });
         self.rebuild_request_for_model(input.instructions, state)
             .map_err(|error| state.fail(events, &self.steering, error))
+    }
+
+    /// PR-12：切往更窄上下文窗口的目标模型前，先对历史执行强制压缩并校验压缩后仍可装入目标窗口。
+    fn compact_before_failover(
+        &mut self,
+        target: &FailoverTarget,
+        input: &RequestInputs,
+        state: &mut StepState,
+        events: &mut dyn EventSink,
+    ) -> Result<(), RunError> {
+        let target_capacity = crate::model::ContextBudget::resolve(&target.config)
+            .ok()
+            .flatten()
+            .map(|budget| budget.capacity);
+        let Some(manager) = &mut self.context_manager else {
+            return Err(self.pre_switch_compaction_failure(
+                state,
+                events,
+                &target.config.model,
+                "no context manager available",
+            ));
+        };
+        let progress = match manager.recover(
+            ModelErrorKind::ContextCapacity,
+            &mut state.items,
+            &mut state.usage,
+            input.instructions.as_deref(),
+            &input.definitions,
+            &input.options,
+        ) {
+            Ok(progress) => progress,
+            Err(error) => {
+                return Err(self.pre_switch_compaction_failure(
+                    state,
+                    events,
+                    &target.config.model,
+                    &error,
+                ));
+            }
+        };
+        if !progress || self.cancel.is_cancelled() {
+            return Err(self.pre_switch_compaction_failure(
+                state,
+                events,
+                &target.config.model,
+                "compaction made no progress",
+            ));
+        }
+        let target_defs = target
+            .tool_definitions
+            .as_deref()
+            .unwrap_or(&input.definitions);
+        let estimated = crate::model::estimate_request_tokens_for_config(
+            &target.config,
+            input.instructions.as_deref(),
+            &state.items,
+            target_defs,
+            None,
+        )
+        .saturating_add(target.model_options.request_overhead_tokens());
+        if target_capacity.is_some_and(|capacity| estimated > capacity) {
+            return Err(self.pre_switch_compaction_failure(
+                state,
+                events,
+                &target.config.model,
+                &format!("compacted request ({estimated} tokens) still exceeds target capacity"),
+            ));
+        }
+        state.repeat.clear();
+        Ok(())
+    }
+
+    fn pre_switch_compaction_failure(
+        &self,
+        state: &mut StepState,
+        events: &mut dyn EventSink,
+        target_model: &str,
+        detail: &str,
+    ) -> RunError {
+        let mut failure = state.fail(
+            events,
+            &self.steering,
+            format!("pre-switch compaction for failover target `{target_model}` failed: {detail}"),
+        );
+        failure.model_kind = Some(ModelErrorKind::ContextCapacity);
+        failure.model_hint = Some(ModelErrorHint::PreSwitchCompactionFailed);
+        failure
     }
     fn capacity_attempt(
         &mut self,

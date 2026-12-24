@@ -252,6 +252,7 @@ fn make_target(
         credentials: crate::model::ProviderCredentials::for_protocol(
             crate::model::ModelConfig::default().protocol,
         ),
+        needs_pre_switch_compaction: false,
         notice: ModelFailoverNotice {
             from_model: from.into(),
             to_model: to.into(),
@@ -458,7 +459,10 @@ fn context_capacity_recovery_retries_at_most_once_and_sets_hint() {
     assert_eq!(model.calls, 2);
     assert_eq!(recover_calls.load(Ordering::SeqCst), 1);
     assert_eq!(err.model_kind, Some(ModelErrorKind::ContextCapacity));
-    assert_eq!(err.model_hint, Some(crate::model::ModelErrorHint::ContextCapacity));
+    assert_eq!(
+        err.model_hint,
+        Some(crate::model::ModelErrorHint::ContextCapacity)
+    );
 }
 
 #[test]
@@ -490,5 +494,131 @@ fn content_refused_surfaces_kind_and_hint() {
         .execute("hi", &mut Vec::new())
         .expect_err("refusal must fail the run");
     assert_eq!(err.model_kind, Some(ModelErrorKind::ContentRefused));
-    assert_eq!(err.model_hint, Some(crate::model::ModelErrorHint::ContentRefused));
+    assert_eq!(
+        err.model_hint,
+        Some(crate::model::ModelErrorHint::ContentRefused)
+    );
+}
+
+/// PR-12 判别：故障转移目标需要切换前压缩时，成功压缩后继续切走；压缩无进展时中止并给出
+/// `PreSwitchCompactionFailed` 提示且不发 `ModelFailover` 事件。
+#[test]
+fn failover_pre_switch_compaction_succeeds_or_surfaces_hint_on_failure() {
+    struct CompactFailover {
+        backup_calls: Arc<AtomicUsize>,
+        window: u32,
+        switched: bool,
+    }
+    impl ModelFailover for CompactFailover {
+        fn select_initial(
+            &mut self,
+            _: Option<&str>,
+            _: &[ModelItem],
+            _: &[crate::ToolDefinition],
+            _: &ModelOptions,
+            _: &crate::tool::ToolAccessPolicy,
+        ) -> Option<FailoverTarget> {
+            None
+        }
+        fn failover_on_error(
+            &mut self,
+            _: &ModelError,
+            delivered: bool,
+            _: Option<&str>,
+            _: &[ModelItem],
+            _: &[crate::ToolDefinition],
+            _: &ModelOptions,
+            _: &crate::tool::ToolAccessPolicy,
+        ) -> Option<FailoverTarget> {
+            if delivered || self.switched {
+                return None;
+            }
+            self.switched = true;
+            let mut target = make_target("primary", "narrow", "server", None, self.backup_calls.clone());
+            target.config.model = "narrow".into();
+            target.config.max_context_tokens = Some(self.window);
+            target.config.output_limit = Some(512);
+            target.needs_pre_switch_compaction = true;
+            Some(target)
+        }
+        fn record_success(&mut self) {}
+        fn record_cancelled(&mut self) {}
+    }
+
+    let tools = ToolRegistry::new();
+    let project = Project::new(".");
+
+    // 场景 1：压缩成功且压缩后能装入目标窗口 → 切往 narrow 并返回成功。
+    let backup_calls = Arc::new(AtomicUsize::new(0));
+    let recover_calls = Arc::new(AtomicUsize::new(0));
+    let mut model = FixedModel {
+        id: "primary",
+        fail: Some(ModelErrorKind::Server),
+        emit_delta: false,
+        calls: Arc::new(AtomicUsize::new(0)),
+    };
+    let mut events = Vec::new();
+    let ok = Run::new(&mut model, &tools, &AllowAll, &project)
+        .with_context_manager(Some(Box::new(Maintenance {
+            calls: recover_calls.clone(),
+            progress: true,
+        })))
+        .with_failover(Some(Box::new(CompactFailover {
+            backup_calls: backup_calls.clone(),
+            window: 8_192,
+            switched: false,
+        })))
+        .execute_with_items(
+            vec![
+                ModelItem::user_text("history ".repeat(2000)),
+                ModelItem::user_text("keep"),
+            ],
+            crate::message::MessageContent::text("keep"),
+            None,
+            &mut events,
+        )
+        .expect("pre-switch compaction should allow failover");
+    assert_eq!(ok.text, "backup ok");
+    assert_eq!(recover_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(backup_calls.load(Ordering::SeqCst), 1);
+    assert!(events.iter().any(|e| matches!(e, RunEvent::ModelFailover { to_model, .. } if to_model == "narrow")));
+
+    // 场景 2：压缩无进展 → 不切换模型、不发 ModelFailover，返回 PreSwitchCompactionFailed。
+    let backup_calls_fail = Arc::new(AtomicUsize::new(0));
+    let recover_calls_fail = Arc::new(AtomicUsize::new(0));
+    let mut model_fail = FixedModel {
+        id: "primary",
+        fail: Some(ModelErrorKind::Server),
+        emit_delta: false,
+        calls: Arc::new(AtomicUsize::new(0)),
+    };
+    let mut fail_events = Vec::new();
+    let err = Run::new(&mut model_fail, &tools, &AllowAll, &project)
+        .with_context_manager(Some(Box::new(Maintenance {
+            calls: recover_calls_fail.clone(),
+            progress: false,
+        })))
+        .with_failover(Some(Box::new(CompactFailover {
+            backup_calls: backup_calls_fail.clone(),
+            window: 8_192,
+            switched: false,
+        })))
+        .execute_with_items(
+            vec![
+                ModelItem::user_text("history ".repeat(2000)),
+                ModelItem::user_text("keep"),
+            ],
+            crate::message::MessageContent::text("keep"),
+            None,
+            &mut fail_events,
+        )
+        .expect_err("failed pre-switch compaction must fail run");
+    assert_eq!(recover_calls_fail.load(Ordering::SeqCst), 1);
+    assert_eq!(backup_calls_fail.load(Ordering::SeqCst), 0);
+    assert_eq!(err.model_kind, Some(ModelErrorKind::ContextCapacity));
+    assert_eq!(
+        err.model_hint,
+        Some(crate::model::ModelErrorHint::PreSwitchCompactionFailed)
+    );
+    assert!(!fail_events.iter().any(|e| matches!(e, RunEvent::ModelFailover { .. })));
 }

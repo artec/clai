@@ -123,8 +123,7 @@ fn verification_guidance_survives_earlier_running_poll() {
     let start = f.exec_pipe(&format!("echo '{RED}'; read answer; true"));
     assert_eq!(start["running"], true);
     assert_eq!(
-        start["verification_witness"]["observations"][0]["status"],
-        "failed",
+        start["verification_witness"]["observations"][0]["status"], "failed",
         "{start}"
     );
     assert!(start.get("verification_guidance").is_none());
@@ -137,8 +136,7 @@ fn verification_guidance_survives_earlier_running_poll() {
     assert_eq!(done["exit_code"], 0, "{done}");
     assert_eq!(done["stdout"], "", "{done}");
     assert_eq!(
-        done["verification_guidance"]["status"],
-        "failure_observed",
+        done["verification_guidance"]["status"], "failure_observed",
         "{done}"
     );
     assert_eq!(

@@ -148,9 +148,16 @@ fn cycling_preset_resets_thinking_level() {
     let credentials = ProviderCredentials::for_protocol(config.protocol);
     let mut editor = ModelEditor::new_with_descriptors(&config, credentials, Vec::new(), &[]);
     select(&mut editor, RowKind::Preset);
-    // 从 pro 起步，一步右移到 GLM 5.4（Coding Plan 旗舰入口）。
-    editor.handle_key(key(KeyCode::Right));
-    assert_eq!(editor.preset.map(|preset| preset.id), Some("glm-5.4"));
+    // 从 pro 起步，依次经过 Messages 并行预设后到 GLM 5.4
+    //（Coding Plan 旗舰入口）。
+    for expected in [
+        "deepseek-flash-messages",
+        "deepseek-v4-pro-messages",
+        "glm-5.4",
+    ] {
+        editor.handle_key(key(KeyCode::Right));
+        assert_eq!(editor.preset.map(|preset| preset.id), Some(expected));
+    }
     let (built, _) = editor.build().unwrap();
     assert_eq!(built.thinking_level, None);
 }
@@ -430,13 +437,34 @@ fn cycling_preset_applies_official_deepseek_parameters() {
     assert_eq!(config.extra_body["reasoning_effort"], "max");
     assert_eq!(config.extra_body["thinking"]["type"], "enabled");
 
-    // Next step lands on Pro, then GLM 5.4 / 5.3 / Flash, then
+    // Next step lands on Pro, then the parallel DeepSeek Messages
+    // presets (PR-07c), then GLM 5.4 / 5.3 / Flash, then
     // Qwen, Kimi, Kimi utility, Tencent Hy4, Hy3, then Custom.
-    // （SF-1 2026-09-10：vision-exp 下架，Pro 的下一步直达 GLM。）
     editor.handle_key(key(KeyCode::Right));
     assert_eq!(
         editor.preset.map(|preset| preset.id),
         Some("deepseek-v4-pro")
+    );
+    editor.handle_key(key(KeyCode::Right));
+    assert_eq!(
+        editor.preset.map(|preset| preset.id),
+        Some("deepseek-flash-messages")
+    );
+    let (messages_config, _) = editor.build().unwrap();
+    assert_eq!(
+        messages_config.protocol,
+        ModelProtocol::DeepSeekMessages
+    );
+    assert_eq!(messages_config.model, "deepseek-flash");
+    assert_eq!(
+        messages_config.endpoint,
+        "https://api.deepseek.com/anthropic"
+    );
+    assert_eq!(messages_config.request_path, "/v1/messages");
+    editor.handle_key(key(KeyCode::Right));
+    assert_eq!(
+        editor.preset.map(|preset| preset.id),
+        Some("deepseek-v4-pro-messages")
     );
     editor.handle_key(key(KeyCode::Right));
     assert_eq!(editor.preset.map(|preset| preset.id), Some("glm-5.4"));
@@ -677,12 +705,13 @@ fn picker_lists_vendors_then_models_in_two_levels() {
     // M Plan 相继接入）= 9 行。
     assert_eq!(picker.row_count(), 9);
 
-    // Enter 进入 DeepSeek 二级（V4.1 Flash / Pro；SF-1 后两模型）。
+    // Enter 进入 DeepSeek 二级（V4.1 Flash / Pro，以及 PR-07c 的
+    // DeepSeek Messages 并行预设，共 4 条）。
     assert!(matches!(
         picker.handle_key(picker_key(KeyCode::Enter)),
         PickerAction::Continue
     ));
-    assert_eq!(picker.row_count(), 2);
+    assert_eq!(picker.row_count(), 4);
 
     // 确认第一个模型。
     let action = picker.handle_key(picker_key(KeyCode::Enter));

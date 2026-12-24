@@ -4,7 +4,10 @@
 //! hand-editing protocol, model id, endpoint, and request parameters. The
 //! values here come from the providers' official API documentation.
 
-use crate::{ImageRequestPolicy, Modality, ModelCapabilities, ModelConfig, ModelProtocol};
+use crate::{
+    ImageRequestPolicy, Modality, ModelCapabilities, ModelConfig, ModelFamily, ModelProtocol,
+    SystemPromptUpdateMode, ToolUpdateMode,
+};
 use serde_json::{Value, json};
 
 mod companions;
@@ -48,6 +51,18 @@ pub struct PresetCapabilities {
     pub image_media_types: &'static [&'static str],
     pub image_max_per_message: usize,
     pub image_max_bytes: u64,
+    /// L3 能力：系统提示词更新模式（默认 `Head`）。
+    pub system_prompt_update: SystemPromptUpdateMode,
+    /// L3 能力：工具变更模式（默认 `Full`）。
+    pub tool_update: ToolUpdateMode,
+}
+
+impl PresetCapabilities {
+    pub const fn with_in_history_kv(mut self) -> Self {
+        self.system_prompt_update = SystemPromptUpdateMode::InHistory;
+        self.tool_update = ToolUpdateMode::AdditionOnly;
+        self
+    }
 }
 
 const TEXT_CAPS: PresetCapabilities = PresetCapabilities {
@@ -57,6 +72,8 @@ const TEXT_CAPS: PresetCapabilities = PresetCapabilities {
     image_media_types: &["image/png", "image/jpeg"],
     image_max_per_message: 8,
     image_max_bytes: 4 * 1024 * 1024,
+    system_prompt_update: SystemPromptUpdateMode::Head,
+    tool_update: ToolUpdateMode::Full,
 };
 
 /// VP-2（2026-09-03 负责人裁定，二次裁定记档）：官方文档明确声明视觉
@@ -75,6 +92,8 @@ const OFFICIAL_VISION_CAPS: PresetCapabilities = PresetCapabilities {
     image_media_types: &["image/png", "image/jpeg"],
     image_max_per_message: 8,
     image_max_bytes: 4 * 1024 * 1024,
+    system_prompt_update: SystemPromptUpdateMode::Head,
+    tool_update: ToolUpdateMode::Full,
 };
 
 /// glm-5.3-flash（MM-0 round-1/round-2 探针实证，2026-08-27）：
@@ -89,6 +108,8 @@ const GLM_FLASH_VERIFIED_CAPS: PresetCapabilities = PresetCapabilities {
     image_media_types: &["image/png", "image/jpeg"],
     image_max_per_message: 5,
     image_max_bytes: 5_000_000,
+    system_prompt_update: SystemPromptUpdateMode::Head,
+    tool_update: ToolUpdateMode::Full,
 };
 
 /// 订阅档位阶梯（2026-11-28）：跨厂商档位词全表（词唯一，rank 即
@@ -157,6 +178,8 @@ pub struct ModelPreset {
     pub min_plan_tier: Option<&'static str>,
     /// INV-MM2-1：能力矩阵（sourced，见 PresetCapabilities 常量注释）。
     pub capabilities: PresetCapabilities,
+    /// INV-DSF9：模型权重家族标识（官方与第三方托管 DeepSeek 均显式标注）。
+    pub model_family: Option<ModelFamily>,
 }
 
 /// Kimi Coding 端点已退役的白名单伪装 UA（cc-switch PR #3671 的回退
@@ -334,6 +357,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
         include_usage: true,
         user_agent: None,
         min_plan_tier: None,
+        model_family: Some(ModelFamily::DeepSeek),
     },
     ModelPreset {
         id: "deepseek-v4-pro",
@@ -354,6 +378,50 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
         include_usage: true,
         user_agent: None,
         min_plan_tier: None,
+        model_family: Some(ModelFamily::DeepSeek),
+    },
+    // PR-07c：并行开放官方 DeepSeek Messages 协议预设（dogfood；保留 OpenAI 兼容预设回退）。
+    ModelPreset {
+        id: "deepseek-flash-messages",
+        utility_model: None,
+        capabilities: OFFICIAL_VISION_CAPS.with_in_history_kv(),
+        name: "DeepSeek V4.1 Flash (Messages)",
+        description: "DeepSeek V4.1 Flash via native Messages API (in-history KV cache)",
+        vendor: "DeepSeek",
+        protocol: ModelProtocol::DeepSeekMessages,
+        model: "deepseek-flash",
+        endpoint: "https://api.deepseek.com/anthropic",
+        request_path: "/v1/messages",
+        output_limit: 384 * 1024,
+        context_window: 1_000_000,
+        reasoning_effort: Some("max"),
+        preserve_thinking: false,
+        thinking_object: true,
+        include_usage: false,
+        user_agent: None,
+        min_plan_tier: None,
+        model_family: Some(ModelFamily::DeepSeek),
+    },
+    ModelPreset {
+        id: "deepseek-v4-pro-messages",
+        utility_model: Some("deepseek-flash-messages"),
+        capabilities: TEXT_CAPS.with_in_history_kv(),
+        name: "DeepSeek V4.0 Pro (Messages)",
+        description: "DeepSeek V4 Pro via native Messages API (in-history KV cache)",
+        vendor: "DeepSeek",
+        protocol: ModelProtocol::DeepSeekMessages,
+        model: "deepseek-v4-pro",
+        endpoint: "https://api.deepseek.com/anthropic",
+        request_path: "/v1/messages",
+        output_limit: 384 * 1024,
+        context_window: 1_000_000,
+        reasoning_effort: Some("max"),
+        preserve_thinking: false,
+        thinking_object: true,
+        include_usage: false,
+        user_agent: None,
+        min_plan_tier: None,
+        model_family: Some(ModelFamily::DeepSeek),
     },
     // SF-1 ③（2026-09-10）：`deepseek-v4-flash-vision-exp` 条目已删除
     // ——官方公告 V4.0 Flash Vision (Exp) 与 V4.0 Flash 同日下架，其
@@ -381,6 +449,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
         include_usage: false,
         user_agent: None,
         min_plan_tier: None,
+        model_family: None,
     },
     ModelPreset {
         id: "glm-5.3",
@@ -401,6 +470,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
         include_usage: false,
         user_agent: None,
         min_plan_tier: None,
+        model_family: None,
     },
     // GLM 5.3 Flash（MM-2 发布，2026-08-27）：多模态视觉理解模型。
     // 全部参数以 MM-0 live probe + 双源文档核验为准
@@ -436,6 +506,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
         include_usage: false,
         user_agent: None,
         min_plan_tier: None,
+        model_family: None,
     },
     // K3.1 Pro 原地升级（负责人令 2026-11-03）：旧 `kimi-k3` 条目退役
     // ——旧 id 已不在 Coding 端点模型清单，而端点对错 id 静默兜底到
@@ -466,6 +537,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
         include_usage: true,
         user_agent: Some(CLAT_UA),
         min_plan_tier: None,
+        model_family: None,
     },
     // K3.1 Pro Highspeed（2026-11-28 负责人令）：官方 Kimi Code 模型表
     // （kimi.com/code/docs/kimi-code/models.html，2026-11-28 核验）
@@ -498,6 +570,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
         include_usage: true,
         user_agent: Some(CLAT_UA),
         min_plan_tier: Some("pro"),
+        model_family: None,
     },
     // K3.2 Flash（2026-12-24 负责人令：Kimi 首个 Flash 模型上线，
     // 替换 `k3`——官方表已给 k3/k3-256k 标注「即将下线」，随新档位
@@ -534,6 +607,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
         include_usage: true,
         user_agent: Some(CLAT_UA),
         min_plan_tier: None,
+        model_family: None,
     },
     KIMI_FOR_CODING,
     // MiniMax M Plan（2026-12-03 负责人令；同日排位令：紧随 Kimi
@@ -573,6 +647,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
         include_usage: true,
         user_agent: None,
         min_plan_tier: None,
+        model_family: None,
     },
     // Qwen3.8 Max（2026-11-28 负责人令恢复预设目录；此前 2026-11-18
     // 原地升级时只挂 qwen4-max 旗舰）：官方清单仍在列的前旗舰独立
@@ -599,6 +674,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
         include_usage: true,
         user_agent: None,
         min_plan_tier: None,
+        model_family: None,
     },
     // Qwen3.8 Flash（VP-2B 增量预设，2026-09-03；2026-11-18 qwen4 升级
     // 时确认 qwen4-flash 不存在,flash 线保留 3.8）：官方模型页
@@ -632,6 +708,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
         include_usage: true,
         user_agent: None,
         min_plan_tier: None,
+        model_family: None,
     },
     // DeepSeek V4.1 Flash 快照（Token Plan 托管，2026-11-28 负责人令；
     // 2026-12-16 负责人令换新快照）：百炼在 Token Plan 上代管的第三方
@@ -684,6 +761,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
         include_usage: true,
         user_agent: None,
         min_plan_tier: None,
+        model_family: Some(ModelFamily::DeepSeek),
     },
     // DeepSeek V4.0 Pro 快照 0813（2026-11-28 负责人令；百炼托管）：
     // 官方调用参考（help.aliyun.com/zh/model-studio/deepseek-api，
@@ -712,6 +790,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
         include_usage: true,
         user_agent: None,
         min_plan_tier: None,
+        model_family: Some(ModelFamily::DeepSeek),
     },
     // GLM 5.3（百炼托管，2026-11-28 负责人令；预设 id 加 qwen- 前缀
     // 防与 GLM Coding Plan 直连条目撞名）：官方模型页
@@ -740,6 +819,7 @@ pub const MODEL_PRESETS: &[ModelPreset] = &[
         include_usage: true,
         user_agent: None,
         min_plan_tier: None,
+        model_family: None,
     },
     HY4,
     HY4_FLASH,
@@ -866,6 +946,11 @@ pub fn cheapest_vendor_preset(vendor: &str) -> Option<&'static ModelPreset> {
 }
 
 impl ModelPreset {
+    pub(super) const fn with_model_family(mut self, family: ModelFamily) -> Self {
+        self.model_family = Some(family);
+        self
+    }
+
     /// INV-MM2-3：preset-managed `parallel_tool_calls` 默认值（当前
     /// 全体预设统一 true——收口成方法，apply 与迁移同源）。
     pub fn parallel_managed_default(&self) -> bool {
@@ -905,6 +990,8 @@ impl ModelPreset {
             input_modalities: self.capabilities.input_modalities.to_vec(),
             tool_result_modalities: self.capabilities.tool_result_modalities.to_vec(),
             image_input_verified: self.capabilities.image_input_verified,
+            system_prompt_update: self.capabilities.system_prompt_update,
+            tool_update: self.capabilities.tool_update,
         }
     }
 
@@ -969,6 +1056,7 @@ impl ModelPreset {
             .and_then(preset_by_id)
             .map(|preset| preset.context_window);
         config.preset = Some(self.id.to_owned());
+        config.model_family = self.model_family;
         config.protocol = self.protocol;
         config.model = self.model.to_owned();
         // Preserve a selected official entry across preset normalization.
@@ -2135,9 +2223,8 @@ mod tests {
                 "OpenCode Go",
             ]
         );
-        assert_eq!(presets_by_vendor("DeepSeek").len(), 2);
-        // SF-1（2026-09-10）：V4.0 Flash/Vision Exp 下架后 DeepSeek 只
-        // 剩 flash（V4.1）+ pro 两条。
+        assert_eq!(presets_by_vendor("DeepSeek").len(), 4);
+        // DeepSeek 直连：OpenAI 兼容 2 条（flash + pro）+ 并行 Messages 协议 2 条（PR-07c）。
         // GLM 5.4 / 5.3 / Flash 同 vendor（共享 key 槽/额度监控接线）。
         assert_eq!(presets_by_vendor("GLM Coding Plan").len(), 3);
         assert_eq!(presets_by_vendor("GLM Coding Plan")[0].id, "glm-5.4");
@@ -2371,6 +2458,7 @@ mod tests {
             let expects_images = matches!(
                 preset.id,
                 "deepseek-flash"
+                    | "deepseek-flash-messages"
                     | "glm-5.4"
                     | "glm-5.3-flash"
                     | "qwen4-max"

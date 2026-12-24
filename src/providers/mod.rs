@@ -2,6 +2,7 @@
 //! implementations of the `Model` trait — vendor specifics live here,
 //! never in the core.
 
+pub mod deepseek_messages;
 pub mod openai;
 pub mod openai_compatible;
 pub(crate) mod outbound_guard;
@@ -27,6 +28,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use ureq::Agent;
 
+pub use deepseek_messages::DeepSeekMessagesModel;
 pub use openai::OpenAiModel;
 pub use openai_compatible::OpenAiCompatibleModel;
 
@@ -167,9 +169,7 @@ pub(super) fn decode_tool_arguments_object(name: &str, raw: &str) -> Result<Valu
     let value: Value = serde_json::from_str(raw)
         .map_err(|error| format!("invalid JSON arguments for tool `{name}`: {error}"))?;
     if !value.is_object() {
-        return Err(format!(
-            "tool `{name}` arguments must be a JSON object"
-        ));
+        return Err(format!("tool `{name}` arguments must be a JSON object"));
     }
     Ok(value)
 }
@@ -914,7 +914,11 @@ impl RetryModel {
             return Err(error);
         }
         if self.should_fast_failover(&error) {
-            let suffix = if is_build { " (build failover)" } else { " (failover)" };
+            let suffix = if is_build {
+                " (build failover)"
+            } else {
+                " (failover)"
+            };
             return Err(Self::exhausted(error, attempt, suffix));
         }
         if attempt >= self.policy.max_attempts {
@@ -1016,9 +1020,14 @@ impl Model for RetryModel {
             // 瞬态构造失败与 stream 失败走同一重试路径——尚未发出任何可见输出，重试无重复风险。
             let mut model = match (self.build)() {
                 Ok(model) => model,
-                Err(error) => match self
-                    .handle_attempt_failure(error, attempt, true, request.cancel, start, events)?
-                {
+                Err(error) => match self.handle_attempt_failure(
+                    error,
+                    attempt,
+                    true,
+                    request.cancel,
+                    start,
+                    events,
+                )? {
                     RetryOutcome::Retry => continue,
                     RetryOutcome::Cancelled => return Ok(cancelled_response()),
                 },
@@ -2973,9 +2982,15 @@ mod tests {
         );
         let mut headers = ureq::http::HeaderMap::new();
         headers.insert("x-deepseek-request-id", "  ds-req-9  ".parse().unwrap());
-        assert_eq!(request_id_from_headers(&headers).as_deref(), Some("ds-req-9"));
+        assert_eq!(
+            request_id_from_headers(&headers).as_deref(),
+            Some("ds-req-9")
+        );
         headers.insert("x-request-id", "x-req-2".parse().unwrap());
-        assert_eq!(request_id_from_headers(&headers).as_deref(), Some("x-req-2"));
+        assert_eq!(
+            request_id_from_headers(&headers).as_deref(),
+            Some("x-req-2")
+        );
         headers.insert("request-id", "req-1".parse().unwrap());
         assert_eq!(request_id_from_headers(&headers).as_deref(), Some("req-1"));
     }
@@ -3087,8 +3102,7 @@ mod tests {
 
     #[test]
     fn retry_policy_retryable_kinds_override_and_exhausted_request_id() {
-        let error = ModelError::server("upstream 502")
-            .with_provider_request_id("req-xyz-42");
+        let error = ModelError::server("upstream 502").with_provider_request_id("req-xyz-42");
         let annotated = RetryModel::exhausted(error, 4, "");
         assert_eq!(annotated.provider_request_id(), Some("req-xyz-42"));
 

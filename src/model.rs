@@ -100,6 +100,9 @@ pub struct ModelOptions {
     /// 稳定运行时前缀上下文（AGENTS.md、插件上下文、权限与模型元数据），由 provider
     /// 放在 system 之后、首条历史消息之前，保证多步/多轮复用前缀缓存（INV-CACHE2）。
     pub request_prefix: Option<String>,
+    /// 追加式运行时上下文更新（PR-09）：仅在 `SystemPromptUpdateMode::InHistory` 路由且
+    /// 稳定前缀发生变化时产生，按顺序追加在历史之后、易变尾部之前，不改写已缓存前缀。
+    pub runtime_updates: Vec<String>,
     /// 易变尾部上下文（当前 Todo、记忆片段、临时 scratch 路径与 Goal 提示），追加在末尾。
     pub request_tail: Option<String>,
 }

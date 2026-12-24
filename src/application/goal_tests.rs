@@ -1348,6 +1348,7 @@ fn goal_continuation_advances_protected_floor_for_text_only_handoff() {
         input_modalities: vec![crate::model::Modality::Text, crate::model::Modality::Image],
         tool_result_modalities: vec![crate::model::Modality::Text, crate::model::Modality::Image],
         image_input_verified: true,
+        ..crate::model::ModelCapabilities::default()
     };
     app.save_model_state(&config, &keys).unwrap();
     app.monitor = Some(Arc::new(HandoffQuota {

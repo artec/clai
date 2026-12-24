@@ -107,6 +107,8 @@ pub enum ModelErrorHint {
     InvalidToolArguments,
     /// Context window exceeded even after forced compaction.
     ContextCapacity,
+    /// Pre-switch compaction before failover to a narrower-context target failed.
+    PreSwitchCompactionFailed,
 }
 
 impl ModelErrorHint {
@@ -118,6 +120,7 @@ impl ModelErrorHint {
             Self::EmptyResponse => "empty_response",
             Self::InvalidToolArguments => "invalid_tool_arguments",
             Self::ContextCapacity => "context_capacity",
+            Self::PreSwitchCompactionFailed => "pre_switch_compaction_failed",
         }
     }
 }
@@ -259,6 +262,10 @@ mod tests {
             "invalid_tool_arguments"
         );
         assert_eq!(ModelErrorHint::ContextCapacity.as_str(), "context_capacity");
+        assert_eq!(
+            ModelErrorHint::PreSwitchCompactionFailed.as_str(),
+            "pre_switch_compaction_failed"
+        );
         let error = ModelError::transport("cut")
             .with_model_hint(ModelErrorHint::GatewayFirstByte)
             .with_provider_request_id("req-123");

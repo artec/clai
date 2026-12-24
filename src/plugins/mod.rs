@@ -10,6 +10,7 @@ use conversation::{compaction, pruner, title, todo, utility};
 
 mod agent;
 mod commands;
+pub(crate) mod deepseek;
 pub(crate) mod inventory;
 mod language_intelligence;
 mod mcp;
@@ -32,9 +33,11 @@ mod tests;
 pub(crate) use agent::{DefaultAgentPlugin, ToolPipelinePlugin};
 pub(crate) use commands::{BuiltinCommandsPlugin, CommandsPlugin};
 pub(crate) use compaction::{CompactionPlugin, compaction_recommended};
+pub(crate) use context::runtime_packs;
 pub(crate) use context_inspector::ContextInspectorPlugin;
 pub(crate) use conversation::image_offload::{CompactionImageOffloadPlugin, ImageOffloadPolicy};
 pub(crate) use conversation::output_shield::OutputShieldPlugin;
+pub(crate) use deepseek::DeepSeekPlugin;
 pub(crate) use goal::GoalPlugin;
 pub(crate) use instructions::ProjectInstructionsPlugin;
 pub(crate) use language_intelligence::LanguageIntelligencePlugin;
@@ -45,7 +48,9 @@ pub(crate) use permission::DefaultPermissionPlugin;
 pub(crate) use plan_mode::PlanModePlugin;
 pub(crate) use process::{ExecToolsPlugin, ProcessServicePlugin, SandboxPlugin};
 pub(crate) use prompt::{DefaultPromptPlugin, PromptRegistryPlugin, ReplyLinksPlugin};
-pub(crate) use providers::{OpenAiCompatiblePlugin, OpenAiResponsesPlugin, ProviderRegistryPlugin};
+pub(crate) use providers::{
+    DeepSeekMessagesPlugin, OpenAiCompatiblePlugin, OpenAiResponsesPlugin, ProviderRegistryPlugin,
+};
 pub(crate) use pruner::ResultPruner;
 pub(crate) use pruner::{THRESHOLD_CHARS, ToolResultPrunerPlugin};
 pub(crate) use run_scope::RunScopePlugin;

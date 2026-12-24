@@ -486,6 +486,17 @@ ruling) and `hy4-flash` (owner confirmation, 2026-11-18) through the declared
 vision capability, overriding the earlier text-only reading of the plan's
 model list.
 
+Silent upgrade (2026-12-24, owner-verified): the TokenHub product page states
+「Hy4 flash 模型静默升级为 Hy4.1 flash」 — the model behind the **unchanged
+`hy4-flash` id** is now Hy4.1 Flash (formally released and open-sourced
+2026-12-24; roughly 1/12 the cost, slightly better than Hy4). No platform
+introduced a `hy4.1-flash` id, so the preset keeps calling `hy4-flash` with
+zero changes. Same-day live re-probe on `plan/v3`: the reply model field,
+the 1M/960K/64K window specs, and `reasoning_effort: "none"` thinking-off
+(`reasoning_tokens = 0`, the utility companion's dependency) all still work.
+The OpenCode Go gateway did not follow (2026-12-24 `/v1/models` snapshot
+still lists only `hy4`/`hy4-flash`).
+
 Thinking behavior on `tokenhub.tencentmaas.com/plan/v3`:
 
 - **GA live re-probe (2026-11-30)** on `hy4` and `hy4-flash` (both streaming

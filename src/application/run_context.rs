@@ -81,8 +81,33 @@ impl TrustedProjectApplication {
             subagents_enabled,
             serving_model: serving_model(config),
             todo: self.todo.clone(),
+            packs: self.runtime_pack_context(config),
         }
         .freeze()
+    }
+
+    /// Builds PR-13 (L1 working-directory + time-context; L2 latest-reminder)
+    /// and PR-14 (L2 DeepSeek prompt guidance) runtime context additions.
+    fn runtime_pack_context(&self, config: &ModelConfig) -> RuntimePackContext {
+        let working_directory = Some(crate::plugins::runtime_packs::working_directory_context(
+            &self.canonical_root,
+        ));
+        let time_context = Some(crate::plugins::runtime_packs::time_context_now());
+        let (latest_reminder, deepseek_guidance) =
+            self.deepseek.as_ref().map_or((None, None), |ds| {
+                let locale = crate::i18n::LocaleContext::system(
+                    crate::i18n::LanguagePreference::System,
+                )
+                .locale
+                .id();
+                (ds.latest_reminder(config, locale), ds.prompt_guidance(config))
+            });
+        RuntimePackContext {
+            working_directory,
+            time_context,
+            latest_reminder,
+            deepseek_guidance,
+        }
     }
 
     pub(super) fn context_tool_access(
@@ -227,6 +252,14 @@ pub(super) fn route_header(config: &ModelConfig) -> serde_json::Map<String, Valu
     header
 }
 
+/// Append-only runtime packs (PR-13) and L2 DeepSeek prompt guidance (PR-14).
+struct RuntimePackContext {
+    working_directory: Option<String>,
+    time_context: Option<String>,
+    latest_reminder: Option<String>,
+    deepseek_guidance: Option<&'static str>,
+}
+
 /// Named layers of a single assembled system prompt.
 struct ContextSources {
     prompts: FrozenPrompts,
@@ -243,24 +276,13 @@ struct ContextSources {
     subagents_enabled: bool,
     serving_model: ServingModel,
     todo: Option<Arc<crate::plugins::services::TodoService>>,
+    packs: RuntimePackContext,
 }
 impl ContextSources {
     fn freeze(self) -> RunContextSnapshot {
         let Self {
-            prompts,
-            permission,
-            plan_instructions,
-            plan_header,
-            skills,
-            invoked_skill,
-            memory,
-            goal,
-            task,
-            tool_access,
-            tools,
-            subagents_enabled,
-            serving_model,
-            todo,
+            prompts, permission, plan_instructions, plan_header, skills, invoked_skill,
+            memory, goal, task, tool_access, tools, subagents_enabled, serving_model, todo, packs,
         } = self;
         let tool_access = if goal.instructions.is_empty() {
             tool_access
@@ -277,7 +299,10 @@ impl ContextSources {
             .definitions()
             .iter()
             .any(|definition| definition.name == "todo_write");
-        let system_base = strip_todo_guidance(prompts.system, todo_guidance_omitted);
+        let system_base = crate::plan_mode::compose_workflow_instructions(
+            strip_todo_guidance(prompts.system, todo_guidance_omitted),
+            packs.deepseek_guidance,
+        );
         let guidance = super::workflow::guidance::instructions(&capabilities);
         let (instructions, before_goal) = InstructionLayers::assemble(
             system_base,
@@ -289,7 +314,6 @@ impl ContextSources {
                 Some(&goal.instructions),
             ],
         );
-
         RunContextSnapshot {
             tool_access,
             tool_definitions,
@@ -306,6 +330,9 @@ impl ContextSources {
                 plugins: prompts.context,
                 model: Some(serving_model),
                 todo,
+                working_directory: packs.working_directory,
+                time_context: packs.time_context,
+                latest_reminder: packs.latest_reminder,
                 enabled: true,
             },
             project_instructions: prompts.project_instructions,
@@ -568,6 +595,7 @@ impl TrustedProjectApplication {
             subagents_enabled: false,
             serving_model: serving_model(config),
             todo: Some(Arc::clone(&target.todo)),
+            packs: self.runtime_pack_context(config),
         }
         .freeze())
     }

@@ -733,10 +733,8 @@ fn dispatch_sse_data(
                 events.emit(ModelEvent::Usage(usage.clone()));
             }
             if !accumulator.refusal.is_empty() && accumulator.tool_calls.is_empty() {
-                return Err(
-                    ModelError::content_refused(accumulator.refusal.clone())
-                        .with_model_hint(crate::model::ModelErrorHint::ContentRefused),
-                );
+                return Err(ModelError::content_refused(accumulator.refusal.clone())
+                    .with_model_hint(crate::model::ModelErrorHint::ContentRefused));
             }
             if accumulator.text.is_empty()
                 && accumulator.tool_calls.is_empty()
@@ -1697,7 +1695,11 @@ mod phase8_errors {
             Some(crate::model::ModelErrorHint::ContentRefused)
         );
         assert!(events.iter().any(|e| matches!(e, ModelEvent::Usage(_))));
-        assert!(!events.iter().any(|e| matches!(e, ModelEvent::ResponseCompleted { .. })));
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, ModelEvent::ResponseCompleted { .. }))
+        );
 
         let empty_stream = "data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":3,\"output_tokens\":0}}}\n\n";
         let mut empty_events = Vec::new();
@@ -1708,7 +1710,10 @@ mod phase8_errors {
             usize::MAX,
         )
         .expect_err("empty response.completed must return EmptyResponse");
-        assert_eq!(empty_err.kind(), crate::model::ModelErrorKind::EmptyResponse);
+        assert_eq!(
+            empty_err.kind(),
+            crate::model::ModelErrorKind::EmptyResponse
+        );
         assert_eq!(
             empty_err.model_hint(),
             Some(crate::model::ModelErrorHint::EmptyResponse)
@@ -1728,7 +1733,10 @@ mod phase8_errors {
             usize::MAX,
         )
         .expect_err("non-object JSON arguments must fail");
-        assert_eq!(err.kind(), crate::model::ModelErrorKind::InvalidToolArguments);
+        assert_eq!(
+            err.kind(),
+            crate::model::ModelErrorKind::InvalidToolArguments
+        );
         assert_eq!(
             err.model_hint(),
             Some(crate::model::ModelErrorHint::InvalidToolArguments)

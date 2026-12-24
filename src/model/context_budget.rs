@@ -35,15 +35,35 @@ impl ContextBudget {
         let messages = window.checked_sub(output).ok_or(format!(
             "invalid context capacity: output reserve ({output}) exceeds the model window ({window})"
         ))?;
-        let headroom =
-            (messages * HEADROOM_PERCENT / 100).clamp(MIN_HEADROOM_TOKENS, MAX_HEADROOM_TOKENS);
-        let threshold =
-            (window * MAX_THRESHOLD_PERCENT / 100).min(messages.saturating_sub(headroom));
-        let retain = (messages * 16 / 100).min(MAX_RETAIN_TOKENS);
-        let drain_target = (threshold * DRAIN_TARGET_PERCENT / 100)
-            .min(MAX_DRAIN_TARGET_TOKENS)
-            .max(retain)
-            .min(threshold);
+        let overrides = &config.compaction;
+        let threshold_percent = overrides
+            .threshold_percent
+            .map(|p| u64::from(p.clamp(1, 99)))
+            .unwrap_or(MAX_THRESHOLD_PERCENT);
+        let headroom = match overrides.headroom_percent {
+            Some(0) => 0,
+            Some(percent) => (messages * u64::from(percent.min(99)) / 100).min(messages),
+            None => {
+                (messages * HEADROOM_PERCENT / 100).clamp(MIN_HEADROOM_TOKENS, MAX_HEADROOM_TOKENS)
+            }
+        };
+        let threshold = (window * threshold_percent / 100).min(messages.saturating_sub(headroom));
+        let retain = overrides
+            .retain_tokens
+            .unwrap_or_else(|| (messages * 16 / 100).min(MAX_RETAIN_TOKENS))
+            .min(messages);
+        let drain_percent = overrides
+            .drain_target_percent
+            .map(|p| u64::from(p.clamp(1, 99)))
+            .unwrap_or(DRAIN_TARGET_PERCENT);
+        let raw_drain = threshold * drain_percent / 100;
+        let drain_target = if overrides.drain_target_percent.is_some() {
+            raw_drain
+        } else {
+            raw_drain.min(MAX_DRAIN_TARGET_TOKENS)
+        }
+        .max(retain)
+        .min(threshold);
         if threshold == 0 || retain >= threshold {
             return Err(format!(
                 "invalid context capacity (window {window}, output reserve {output}): reduce \
@@ -314,5 +334,35 @@ mod tests {
             assert!(budget.drain_target <= budget.threshold);
             assert!(budget.threshold <= budget.capacity);
         }
+    }
+
+    /// PR-12 判别：per-route CompactionOverrides 生效，且缺省时保持 95% 全局基线不变。
+    #[test]
+    fn compaction_overrides_customize_threshold_headroom_retain_and_drain() {
+        let base = ModelConfig {
+            max_context_tokens: Some(1_048_576),
+            output_limit: Some(16_384),
+            ..Default::default()
+        };
+        let default_budget = ContextBudget::resolve(&base).unwrap().unwrap();
+        assert_eq!(default_budget.threshold, 1_048_576 * 95 / 100);
+
+        let custom = ModelConfig {
+            compaction: crate::CompactionOverrides {
+                threshold_percent: Some(80),
+                headroom_percent: Some(5),
+                retain_tokens: Some(8_192),
+                drain_target_percent: Some(50),
+            },
+            ..base
+        };
+        let custom_budget = ContextBudget::resolve(&custom).unwrap().unwrap();
+        assert_eq!(custom_budget.threshold, 1_048_576 * 80 / 100);
+        assert_eq!(custom_budget.headroom, (1_048_576 - 16_384) * 5 / 100);
+        assert_eq!(custom_budget.retain, 8_192);
+        assert_eq!(
+            custom_budget.drain_target,
+            custom_budget.threshold * 50 / 100
+        );
     }
 }

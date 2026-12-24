@@ -67,6 +67,7 @@ const fn hy_common_preset(
         include_usage: false,
         user_agent: None,
         min_plan_tier: Some("common"),
+        model_family: None,
     }
 }
 
@@ -82,7 +83,8 @@ pub(super) const HY_DEEPSEEK_V41_FLASH: ModelPreset = hy_common_preset(
     "deepseek-v4.1-flash-1214",
     1_000_000,
     384 * 1024,
-);
+)
+.with_model_family(crate::ModelFamily::DeepSeek);
 
 /// GLM 5.4（腾讯网关原 id）：1M 窗 / 128K 输出（智谱官方三核验）；
 /// 视觉面沿用 glm-5.3-flash 探针实证矩阵（同 glm-5.4 直连预设）。

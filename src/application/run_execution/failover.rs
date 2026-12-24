@@ -405,7 +405,7 @@ impl FailoverController {
         let (next_access, next_defs) =
             restrict_image_tool(&self.tools, &config, base_defs, base_access);
         let check_defs = next_defs.as_deref().unwrap_or(base_defs);
-        if let Some(reason) = compatibility_skip(
+        let needs_pre_switch_compaction = match compatibility_skip(
             &config,
             request.has_images,
             request.instructions,
@@ -413,8 +413,10 @@ impl FailoverController {
             check_defs,
             request.options,
         ) {
-            return Err((config.model.clone(), reason));
-        }
+            None => false,
+            Some("context-capacity") => true,
+            Some(reason) => return Err((config.model.clone(), reason)),
+        };
         let decision = self.setup.deps.breaker.allow(&key, request.now);
         let Ok(model) = self.build_model(&config, &credentials) else {
             if matches!(
@@ -441,10 +443,19 @@ impl FailoverController {
                 credentials,
                 key,
                 half_open_probe,
+                needs_pre_switch_compaction,
                 tool_access: next_access,
                 tool_definitions: next_defs,
             },
         )))
+    }
+
+    fn release_unused_probe(&self, pick: Option<CandidatePick>, now: Instant) {
+        if let Some(pick) = pick
+            && pick.half_open_probe
+        {
+            self.setup.deps.breaker.record_cancelled(&pick.key, now);
+        }
     }
 
     fn choose_candidate(
@@ -456,22 +467,44 @@ impl FailoverController {
         let base = self.effective_base(tool_access, definitions);
         let mut skipped = Vec::new();
         let mut best_open: Option<(Duration, CandidatePick)> = None;
+        let mut first_compact_allowed: Option<CandidatePick> = None;
+        let mut best_compact_open: Option<(Duration, CandidatePick)> = None;
         for route in &self.setup.routes {
             match self.evaluate_candidate(route, &request, base) {
                 Err((model, reason)) => Self::push_skipped(&mut skipped, model, reason),
                 Ok(None) => {}
                 Ok(Some((AllowDecision::Allowed { .. }, pick))) => {
-                    return (Some(pick), skipped);
+                    if !pick.needs_pre_switch_compaction {
+                        self.release_unused_probe(first_compact_allowed, request.now);
+                        return (Some(pick), skipped);
+                    }
+                    if first_compact_allowed.is_none() {
+                        first_compact_allowed = Some(pick);
+                    } else {
+                        self.release_unused_probe(Some(pick), request.now);
+                    }
                 }
                 Ok(Some((AllowDecision::Open { retry_in }, pick))) => {
                     Self::push_skipped(&mut skipped, pick.config.model.clone(), "circuit-open");
-                    if best_open.as_ref().is_none_or(|(best, _)| retry_in < *best) {
-                        best_open = Some((retry_in, pick));
+                    let slot = if pick.needs_pre_switch_compaction {
+                        &mut best_compact_open
+                    } else {
+                        &mut best_open
+                    };
+                    if slot.as_ref().is_none_or(|(best, _)| retry_in < *best) {
+                        *slot = Some((retry_in, pick));
                     }
                 }
             }
         }
-        (best_open.map(|(_, pick)| pick), skipped)
+        if let Some((_, pick)) = best_open {
+            self.release_unused_probe(first_compact_allowed, request.now);
+            return (Some(pick), skipped);
+        }
+        if let Some(pick) = first_compact_allowed {
+            return (Some(pick), skipped);
+        }
+        (best_compact_open.map(|(_, pick)| pick), skipped)
     }
 
     fn apply_pick(
@@ -535,6 +568,7 @@ impl FailoverController {
             tool_definitions: pick.tool_definitions,
             config: pick.config,
             credentials: pick.credentials,
+            needs_pre_switch_compaction: pick.needs_pre_switch_compaction,
             notice: ModelFailoverNotice {
                 from_model,
                 to_model,
@@ -582,6 +616,7 @@ struct CandidatePick {
     credentials: ProviderCredentials,
     key: RouteKey,
     half_open_probe: bool,
+    needs_pre_switch_compaction: bool,
     tool_access: Option<ToolAccessPolicy>,
     tool_definitions: Option<Arc<[ToolDefinition]>>,
 }

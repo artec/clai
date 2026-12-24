@@ -20,7 +20,8 @@ impl ActiveContext {
         match kind {
             ModelErrorKind::ImageCapacity => {
                 self.boundary()?;
-                let count = self.maintain_images(items, instructions, definitions, options, true)?;
+                let count =
+                    self.maintain_images(items, instructions, definitions, options, true)?;
                 self.history_changed |= count > 0;
                 self.notify_maintenance(0, count);
                 Ok(count > 0)
@@ -61,15 +62,7 @@ impl ActiveContext {
                 &self.subscribers,
                 ApplicationEvent::CompactionUpdated(CompactionStatus::Started),
             );
-            let result = self.reduce(
-                items,
-                usage,
-                instructions,
-                definitions,
-                &cost,
-                target,
-                true,
-            );
+            let result = self.reduce(items, usage, instructions, definitions, &cost, target, true);
             self.report_summary(&result);
             if result.as_ref().is_ok_and(|(count, _)| *count > 0) {
                 changed = true;

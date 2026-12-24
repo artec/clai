@@ -149,6 +149,7 @@ const fn va_coding_preset(
         // （2026-12-03 核验，工具配置页无 UA 项）。
         user_agent: Some(CLAT_UA),
         min_plan_tier: None,
+        model_family: None,
     }
 }
 
@@ -227,7 +228,8 @@ pub(super) const VA_DEEPSEEK_V41_FLASH: ModelPreset = va_coding_preset(
     1_048_576,
     393_216,
     Some("max"),
-);
+)
+.with_model_family(crate::ModelFamily::DeepSeek);
 
 /// DeepSeek V4.0 Pro（GA 260813，2026-08-26 正式版）：1024K/384K；
 /// 输入模态仅"文本" → TEXT_CAPS；官方思考参数表 GA 行 →
@@ -242,7 +244,8 @@ pub(super) const VA_DEEPSEEK_V4_PRO: ModelPreset = va_coding_preset(
     1_048_576,
     393_216,
     Some("max"),
-);
+)
+.with_model_family(crate::ModelFamily::DeepSeek);
 
 /// Kimi K3.1 Pro（2026-10-24 上架）：官方套餐表 1024K 窗；输出钉 Kimi
 /// 原厂默认 131,072（家族钉值，直连/Hy 同款）——官方表"最大输出

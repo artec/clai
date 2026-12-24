@@ -28,6 +28,7 @@ pub(super) const KIMI_FOR_CODING: ModelPreset = ModelPreset {
     include_usage: true,
     user_agent: Some(CLAT_UA),
     min_plan_tier: None,
+    model_family: None,
 };
 
 /// Tencent Hy4 正式版（GA，2026-11-07 负责人令：丢弃 hy4-preview、
@@ -93,6 +94,7 @@ pub(super) const HY4: ModelPreset = ModelPreset {
     include_usage: false,
     user_agent: None,
     min_plan_tier: None,
+    model_family: None,
 };
 
 /// Tencent Hy4 Flash（Hy Token Plan，2026-11-18 负责人令：退役 hy3、
@@ -105,6 +107,15 @@ pub(super) const HY4: ModelPreset = ModelPreset {
 /// `thinking: {"type":"disabled"}` 彻底关闭思考（`reasoning_tokens = 0`）；
 /// 主对话维持服务端默认（不发思考参数），内部轻量文本任务经
 /// `internal_text_config` 自动发送 `reasoning_effort: "none"` 关闭思考。
+///
+/// 2026-12-24 静默升级（TokenHub 产品页原文：「Hy4 flash 模型静默
+/// 升级为 Hy4.1 flash」——模型本体换代，调用 id **仍是 `hy4-flash`**，
+/// 无任何平台上线 `hy4.1-flash` id；Hy4.1 Flash 12-24 正式发布并开源，
+/// 约 1/12 成本略好于 Hy4）。同日活体复测（本机 key 只读探针）：id
+/// 回包不变、规格不变（1M/960k/64k）、`reasoning_effort: "none"` 关
+/// 思考仍工作（reasoning_tokens=0）——utility 伴生依赖完好，预设零
+/// 改动。OC-Go 网关未跟随（2026-12-24 `/v1/models` 快照仍只有
+/// hy4/hy4-flash 两 id），`opencode` 侧与本预设互不相干。
 pub(super) const HY4_FLASH: ModelPreset = ModelPreset {
     id: "hy4-flash",
     utility_model: None,
@@ -124,6 +135,7 @@ pub(super) const HY4_FLASH: ModelPreset = ModelPreset {
     include_usage: false,
     user_agent: None,
     min_plan_tier: None,
+    model_family: None,
 };
 
 /// 将内置主模型配置安全解析为其同厂商、同端点的轻量伴生模型（如 flash）。

@@ -197,6 +197,7 @@ impl TrustedProjectApplication {
             todo: ports.todo,
             titler: ports.titler,
             utility: ports.utility,
+            deepseek: ports.deepseek,
             followups: Arc::new(Mutex::new(Default::default())),
             title_worker: None,
             subscribers,

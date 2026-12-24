@@ -2204,6 +2204,7 @@ pub(crate) fn turn_hint_message(code: &str) -> Option<UiMessage> {
         "empty_response" => "tui.turn_hint_empty_response",
         "invalid_tool_arguments" => "tui.turn_hint_invalid_tool_arguments",
         "context_capacity" => "tui.turn_hint_context_capacity",
+        "pre_switch_compaction_failed" => "tui.turn_hint_pre_switch_compaction_failed",
         _ => return None,
     };
     Some(UiMessage::new(key))
@@ -3531,6 +3532,7 @@ mod tests {
             "empty_response",
             "invalid_tool_arguments",
             "context_capacity",
+            "pre_switch_compaction_failed",
         ] {
             let hinted = ReplayTurnEnd::Error {
                 message: "cut".into(),

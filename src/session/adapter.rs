@@ -2,10 +2,23 @@
 //! history is built exclusively from the surface projection; log-only
 //! events never reach the model.
 
-use crate::model::ModelItem;
+use crate::model::{ModelCapabilities, ModelItem};
 use crate::session::event::SessionEvent;
 use crate::session::surface::Surface;
 use serde_json::Value;
+
+/// 能力驱动的历史投影结果（PR-08）：
+/// - `Head + Full` 路由与既有 `surface_to_model_items_with_seq` 完全等价；
+/// - `InHistory` 路由冻结首条 `system/message` 为受保护头，后续系统变更按时间线追加为历史消息；
+/// - `AdditionOnly` 路由记录 `developer/message` 中的增量工具新增与移除重置信号。
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct InHistoryProjection {
+    pub protected_system_head: Option<String>,
+    pub items: Vec<(u64, ModelItem)>,
+    pub in_history_system_updates: Vec<(u64, String)>,
+    pub added_tools: Vec<String>,
+    pub tool_set_reset: bool,
+}
 
 /// Build the provider-neutral conversation from surface nodes in order.
 /// Tool calls ride inside assistant messages (DSH shape) and are unpacked
@@ -60,6 +73,120 @@ pub(crate) fn surface_to_model_items_with_seq(
         }
     }
     Ok(items)
+}
+
+/// 按 L3 路由能力投影 surface 节点：
+/// 仅在声明 `SystemPromptUpdateMode::InHistory` 或 `ToolUpdateMode::AdditionOnly`
+/// 时启用历史内系统/工具增量投影；否则与 `surface_to_model_items_with_seq` 逐项一致。
+pub(crate) fn surface_to_model_items_for_capabilities(
+    events: &[SessionEvent],
+    surface: &Surface,
+    capabilities: &ModelCapabilities,
+) -> Result<InHistoryProjection, String> {
+    let in_history = capabilities.supports_in_history_system_updates();
+    let addition_only = capabilities.supports_addition_only_tools();
+    if !in_history && !addition_only {
+        return Ok(InHistoryProjection {
+            items: surface_to_model_items_with_seq(events, surface)?,
+            ..InHistoryProjection::default()
+        });
+    }
+    let mut projection = InHistoryProjection::default();
+    for seq in &surface.nodes {
+        let event = events
+            .get(*seq as usize)
+            .ok_or_else(|| format!("surface node {seq} has no event"))?;
+        let data = surface.messages.get(seq).unwrap_or(&event.data);
+        match event.event_type.as_str() {
+            "user/message" if is_foreign_context(data) => {}
+            "user/message" => {
+                projection.items.push((
+                    *seq,
+                    ModelItem::User {
+                        content: content_parts(&data["content"]),
+                    },
+                ));
+            }
+            "assistant/message" => {
+                append_assistant_items(&mut projection.items, *seq, &data["message"])?;
+            }
+            "tool/result" => projection.items.push((*seq, model_tool_result(data)?)),
+            "system/message" if in_history => {
+                apply_in_history_system_message(&mut projection, *seq, data);
+            }
+            "system/message" => {}
+            "developer/message" if addition_only => {
+                apply_developer_tool_update(&mut projection, *seq, data);
+            }
+            "developer/message" => {}
+            other => return Err(format!("surface node {seq} has unexpected type `{other}`")),
+        }
+    }
+    Ok(projection)
+}
+
+fn extract_system_message_text(data: &Value) -> String {
+    let content = data
+        .pointer("/message/content")
+        .or_else(|| data.get("content"));
+    match content {
+        Some(Value::String(text)) => text.clone(),
+        Some(blocks @ Value::Array(_)) => content_text(blocks),
+        _ => String::new(),
+    }
+}
+
+fn apply_in_history_system_message(
+    projection: &mut InHistoryProjection,
+    seq: u64,
+    data: &Value,
+) {
+    let text = extract_system_message_text(data);
+    if text.trim().is_empty() {
+        return;
+    }
+    if projection.protected_system_head.is_none() {
+        projection.protected_system_head = Some(text);
+    } else {
+        projection.in_history_system_updates.push((seq, text.clone()));
+        projection.items.push((
+            seq,
+            ModelItem::user_text(format!("<system-update>\n{text}\n</system-update>")),
+        ));
+    }
+}
+
+fn apply_developer_tool_update(projection: &mut InHistoryProjection, seq: u64, data: &Value) {
+    let Some(blocks) = data.pointer("/message/content").and_then(Value::as_array) else {
+        return;
+    };
+    let mut newly_added = Vec::new();
+    for block in blocks {
+        let kind = block.get("type").and_then(Value::as_str);
+        let tool_name = block.get("toolName").and_then(Value::as_str).unwrap_or("");
+        match kind {
+            Some("tool-addition") if !tool_name.is_empty() => {
+                if !projection.added_tools.iter().any(|name| name == tool_name) {
+                    projection.added_tools.push(tool_name.to_owned());
+                }
+                newly_added.push(tool_name.to_owned());
+            }
+            Some("tool-removal") if !tool_name.is_empty() => {
+                projection.tool_set_reset = true;
+                projection.added_tools.clear();
+            }
+            _ => {}
+        }
+    }
+    if !newly_added.is_empty() {
+        projection.items.push((
+            seq,
+            ModelItem::user_text(format!(
+                "<tool-update action=\"addition\">{}</tool-update>",
+                newly_added.join(", ")
+            )),
+        ));
+    }
 }
 
 fn append_assistant_items(
@@ -708,5 +835,144 @@ mod tests {
         );
         // 畸形（无 path 无 attachmentId 的 image 块）跳过，不产出。
         assert!(content_blocks(&json!([{ "type": "image", "mediaType": "image/png" }])).is_empty());
+    }
+
+    #[test]
+    fn capability_projection_keeps_head_full_unchanged_and_appends_in_history_updates() {
+        let events = vec![
+            SessionEvent::new(
+                "system/message",
+                0,
+                1,
+                json!({
+                    "turn": 1, "step": 0,
+                    "message": { "id": "s0", "role": "system", "content": [{ "type": "text", "text": "base prompt" }] }
+                }),
+            )
+            .append(Vec::new()),
+            SessionEvent::new("user/message", 1, 2, payloads::user_message("hi"))
+                .append(Vec::new()),
+            SessionEvent::new(
+                "system/message",
+                2,
+                3,
+                json!({
+                    "turn": 1, "step": 1,
+                    "message": { "id": "s1", "role": "system", "content": [{ "type": "text", "text": "new rule" }] }
+                }),
+            )
+            .append(Vec::new()),
+            SessionEvent::new(
+                "developer/message",
+                3,
+                4,
+                json!({
+                    "turn": 1, "step": 1,
+                    "message": {
+                        "id": "d1", "role": "developer",
+                        "content": [{ "type": "tool-addition", "toolName": "web_search" }],
+                        "source": { "kind": "host" }
+                    }
+                }),
+            )
+            .append(Vec::new()),
+        ];
+        let mut surface = Surface::default();
+        for event in &events {
+            surface
+                .apply_public(event, &events[..event.seq as usize])
+                .expect("apply");
+        }
+
+        // 默认 Head + Full 必须与既有函数逐项一致（INV-DSF1）
+        let default_proj = surface_to_model_items_for_capabilities(
+            &events,
+            &surface,
+            &ModelCapabilities::default(),
+        )
+        .expect("default projection");
+        assert_eq!(
+            default_proj.items,
+            surface_to_model_items_with_seq(&events, &surface).expect("legacy")
+        );
+        assert!(default_proj.protected_system_head.is_none());
+        assert!(default_proj.added_tools.is_empty());
+
+        // InHistory + AdditionOnly：冻结首条 system，后续 system 与 tool-addition 追加在历史内
+        let caps = ModelCapabilities {
+            system_prompt_update: crate::model::SystemPromptUpdateMode::InHistory,
+            tool_update: crate::model::ToolUpdateMode::AdditionOnly,
+            ..ModelCapabilities::default()
+        };
+        let proj =
+            surface_to_model_items_for_capabilities(&events, &surface, &caps).expect("in-history");
+        assert_eq!(proj.protected_system_head.as_deref(), Some("base prompt"));
+        assert_eq!(proj.in_history_system_updates, vec![(2, "new rule".into())]);
+        assert_eq!(proj.added_tools, vec!["web_search".to_owned()]);
+        assert!(!proj.tool_set_reset);
+        assert_eq!(proj.items.len(), 3);
+        assert_eq!(proj.items[0], (1, ModelItem::user_text("hi")));
+        assert_eq!(
+            proj.items[1],
+            (
+                2,
+                ModelItem::user_text("<system-update>\nnew rule\n</system-update>")
+            )
+        );
+        assert_eq!(
+            proj.items[2],
+            (
+                3,
+                ModelItem::user_text("<tool-update action=\"addition\">web_search</tool-update>")
+            )
+        );
+    }
+
+    #[test]
+    fn addition_only_tool_removal_sets_reset_flag_and_clears_additions() {
+        let events = vec![
+            SessionEvent::new(
+                "developer/message",
+                0,
+                1,
+                json!({
+                    "turn": 1, "step": 1,
+                    "message": {
+                        "id": "d1", "role": "developer",
+                        "content": [{ "type": "tool-addition", "toolName": "web_search" }],
+                        "source": { "kind": "host" }
+                    }
+                }),
+            )
+            .append(Vec::new()),
+            SessionEvent::new(
+                "developer/message",
+                1,
+                2,
+                json!({
+                    "turn": 1, "step": 2,
+                    "message": {
+                        "id": "d2", "role": "developer",
+                        "content": [{ "type": "tool-removal", "toolName": "web_search" }],
+                        "source": { "kind": "host" }
+                    }
+                }),
+            )
+            .append(Vec::new()),
+        ];
+        let mut surface = Surface::default();
+        for event in &events {
+            surface
+                .apply_public(event, &events[..event.seq as usize])
+                .expect("apply");
+        }
+        let caps = ModelCapabilities {
+            tool_update: crate::model::ToolUpdateMode::AdditionOnly,
+            ..ModelCapabilities::default()
+        };
+        let proj =
+            surface_to_model_items_for_capabilities(&events, &surface, &caps).expect("proj");
+        assert!(proj.tool_set_reset);
+        assert!(proj.added_tools.is_empty());
     }
 }

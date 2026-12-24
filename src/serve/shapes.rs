@@ -74,6 +74,7 @@ fn workbench_base_json(
     let model_protocol = match snapshot.model.protocol {
         crate::ModelProtocol::OpenAiResponses => "open_ai_responses",
         crate::ModelProtocol::OpenAiCompatible => "open_ai_compatible",
+        crate::ModelProtocol::DeepSeekMessages => "deepseek_messages",
     };
     json!({
         "builtin_availability": snapshot.builtin_availability,

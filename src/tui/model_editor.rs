@@ -3,8 +3,8 @@ use super::popup::{
 };
 use crate::presets::{MODEL_PRESETS, ModelPreset, preset_by_id, preset_vendors, presets_by_vendor};
 use crate::{
-    ImageRequestPolicy, ModelCapabilities, ModelConfig, ModelProtocol, ProviderCredentials,
-    ProviderDescriptor, ThinkingLevel,
+    ImageRequestPolicy, ModelCapabilities, ModelConfig, ModelFamily, ModelProtocol,
+    ProviderCredentials, ProviderDescriptor, ThinkingLevel,
 };
 use clat_core::client_ports::presentation::{LocaleContext, PresentedText, UiMessage};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -171,8 +171,10 @@ pub(crate) struct ModelEditor {
     /// 选择 UI 归下一切片）——跟随来源配置原样带回；选预设时随
     /// preset-managed 默认切换（model_state 加载时 apply 再 stamp，
     /// 这里带回只为 custom 配置不失持久值）。
+    model_family: Option<ModelFamily>,
     capabilities: ModelCapabilities,
     image_policy: ImageRequestPolicy,
+    compaction: crate::CompactionOverrides,
     parallel_tool_calls: bool,
     /// W2b tombstones are UI state in their own right. Buffers continue to
     /// show the last/effective value, while Ctrl+D marks a managed field as
@@ -236,8 +238,10 @@ impl ModelEditor {
                 .map(|value| value.to_string())
                 .unwrap_or_default(),
             thinking_level: config.thinking_level,
+            model_family: config.model_family,
             capabilities: config.capabilities.clone(),
             image_policy: config.image_policy.clone(),
+            compaction: config.compaction,
             parallel_tool_calls: config.parallel_tool_calls,
             clear_overrides: clear_only_overrides(config.overrides),
             credentials,
@@ -1264,7 +1268,8 @@ impl ModelEditor {
         // 换模型不携带旧档位：归位 None，新模型跟随预设默认
         // （extra_body 已被下一行整体替换为预设官方参数）。
         self.thinking_level = None;
-        // INV-MM2-1：能力是 preset-managed——选预设即随预设矩阵切换。
+        // INV-MM2-1 / INV-DSF9：家族与能力跟随预设矩阵切换。
+        self.model_family = preset.model_family;
         self.capabilities = preset.owned_capabilities();
         self.image_policy = preset.owned_image_policy();
         // 与 presets::apply 共用同一构造，避免两处字段漂移。
@@ -1411,6 +1416,7 @@ impl ModelEditor {
                 } else {
                     self.preset.map(|preset| preset.id.to_owned())
                 },
+                model_family: self.model_family,
                 protocol: self.protocol,
                 model: self.model.trim().into(),
                 endpoint: self.endpoint.trim().trim_end_matches('/').into(),
@@ -1435,6 +1441,7 @@ impl ModelEditor {
                 // 即已迁移态）。
                 overrides,
                 overrides_version: Some(1),
+                compaction: self.compaction,
             },
             self.credentials.clone(),
         ))

@@ -2132,6 +2132,8 @@ function turnHintText(code) {
       return CLATI18n.msg("web.turn_hint_invalid_tool_arguments", {}, "The model produced malformed tool arguments that could not be parsed as a JSON object even after automatic retries. Try rephrasing your request or switching models.");
     case 'context_capacity':
       return CLATI18n.msg("web.turn_hint_context_capacity", {}, "The conversation still exceeds the model's context window even after automatic compaction. Start a new session, run /compact, or switch to a model with a larger context window.");
+    case 'pre_switch_compaction_failed':
+      return CLATI18n.msg("web.turn_hint_pre_switch_compaction_failed", {}, "Failover tried to compact the conversation to fit a smaller-window fallback model, but compaction could not shrink it enough. Run /compact, start a new session, or configure a fallback with a larger context window.");
     default:
       return null;
   }

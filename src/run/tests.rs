@@ -1568,6 +1568,7 @@ fn run_applies_image_projection_before_model_io_and_fails_closed_for_latest_turn
         input_modalities: vec![crate::model::Modality::Text, crate::model::Modality::Image],
         tool_result_modalities: vec![crate::model::Modality::Text],
         image_input_verified: true,
+        ..crate::model::ModelCapabilities::default()
     };
     Run::new(&mut model, &tools, &AllowAll, &project)
         .with_model_options(options.clone())
@@ -1720,6 +1721,7 @@ fn modality_preflight_passes_when_the_model_accepts_images() {
         input_modalities: vec![crate::model::Modality::Text, crate::model::Modality::Image],
         tool_result_modalities: vec![crate::model::Modality::Text],
         image_input_verified: true,
+        ..crate::model::ModelCapabilities::default()
     };
     let mut model = ModalityProbeModel {
         calls: 0,

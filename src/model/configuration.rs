@@ -2,27 +2,75 @@
 use super::*;
 use std::fmt;
 
+/// 模型权重家族标识（INV-DSF9：与平台/网关能力正交解耦）。
+/// 内置官方与第三方预设显式声明；自定义路由默认 `None`，用户可手动指定以启用
+/// L2 模型家族插件（`builtin.deepseek`），绝不按模型名猜平台或网关能力。
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelFamily {
+    #[serde(rename = "deepseek")]
+    DeepSeek,
+}
+
+impl fmt::Display for ModelFamily {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::DeepSeek => f.write_str("DeepSeek"),
+        }
+    }
+}
+
+/// 路由对系统提示词变更的承载方式（L3 协议与平台能力声明）。
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SystemPromptUpdateMode {
+    /// 传统头部重写：更新顶层 `system`（或首条 system 消息）。
+    #[default]
+    Head,
+    /// 历史内追加更新：冻结首条 system 前缀，后续变化以历史内消息追加。
+    InHistory,
+}
+
+/// 路由对工具集合变更的承载方式（L3 协议与平台能力声明）。
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolUpdateMode {
+    /// 每次全量发送当前工具定义。
+    #[default]
+    Full,
+    /// 增量追加：支持 deferred 声明与 `tool_addition` 激活，保护 KV Cache 前缀。
+    AdditionOnly,
+}
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelProtocol {
     OpenAiResponses,
     OpenAiCompatible,
+    #[serde(rename = "deepseek_messages")]
+    DeepSeekMessages,
 }
 
 impl ModelProtocol {
-    pub const ALL: [Self; 2] = [Self::OpenAiCompatible, Self::OpenAiResponses];
+    pub const ALL: [Self; 3] = [
+        Self::OpenAiCompatible,
+        Self::OpenAiResponses,
+        Self::DeepSeekMessages,
+    ];
 
     pub fn next(self) -> Self {
         match self {
             Self::OpenAiCompatible => Self::OpenAiResponses,
-            Self::OpenAiResponses => Self::OpenAiCompatible,
+            Self::OpenAiResponses => Self::DeepSeekMessages,
+            Self::DeepSeekMessages => Self::OpenAiCompatible,
         }
     }
 
     pub fn previous(self) -> Self {
         match self {
-            Self::OpenAiCompatible => Self::OpenAiResponses,
+            Self::OpenAiCompatible => Self::DeepSeekMessages,
             Self::OpenAiResponses => Self::OpenAiCompatible,
+            Self::DeepSeekMessages => Self::OpenAiResponses,
         }
     }
 
@@ -30,6 +78,7 @@ impl ModelProtocol {
         match self {
             Self::OpenAiResponses => "/responses",
             Self::OpenAiCompatible => "/chat/completions",
+            Self::DeepSeekMessages => "/v1/messages",
         }
     }
 }
@@ -39,6 +88,7 @@ impl fmt::Display for ModelProtocol {
         match self {
             Self::OpenAiResponses => f.write_str("OpenAI Responses"),
             Self::OpenAiCompatible => f.write_str("OpenAI Compatible"),
+            Self::DeepSeekMessages => f.write_str("DeepSeek Messages"),
         }
     }
 }
@@ -74,15 +124,23 @@ pub struct ModelCapabilities {
     /// 文档声明 → false，attach 拒绝并给可行动错误——不给全员为
     /// 未验证能力买单）。
     pub image_input_verified: bool,
+    /// L3 能力：系统提示词变更的承载方式（默认 `Head`；声明 `InHistory` 时保护前缀缓存）。
+    #[serde(default)]
+    pub system_prompt_update: SystemPromptUpdateMode,
+    /// L3 能力：工具集合变更的承载方式（默认 `Full`；声明 `AdditionOnly` 时增量激活）。
+    #[serde(default)]
+    pub tool_update: ToolUpdateMode,
 }
 
 impl Default for ModelCapabilities {
     fn default() -> Self {
-        // fail-closed：custom/旧配置一律纯文本。
+        // fail-closed：custom/旧配置一律纯文本、Head 系统更新与全量工具发送。
         Self {
             input_modalities: vec![Modality::Text],
             tool_result_modalities: vec![Modality::Text],
             image_input_verified: false,
+            system_prompt_update: SystemPromptUpdateMode::Head,
+            tool_update: ToolUpdateMode::Full,
         }
     }
 }
@@ -98,6 +156,14 @@ impl ModelCapabilities {
     /// input. This single predicate drives the W5 catalog gate.
     pub fn accepts_image_tool_results(&self) -> bool {
         self.accepts_image_input() && self.tool_result_modalities.contains(&Modality::Image)
+    }
+
+    pub fn supports_in_history_system_updates(&self) -> bool {
+        self.system_prompt_update == SystemPromptUpdateMode::InHistory
+    }
+
+    pub fn supports_addition_only_tools(&self) -> bool {
+        self.tool_update == ToolUpdateMode::AdditionOnly
     }
 }
 
@@ -126,6 +192,9 @@ impl Default for ImageRequestPolicy {
 pub struct ModelConfig {
     /// Identifier of the built-in preset this configuration came from, if any.
     pub preset: Option<String>,
+    /// INV-DSF9：模型权重家族标识（与平台/网关能力正交解耦；旧配置默认 `None`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_family: Option<ModelFamily>,
     pub protocol: ModelProtocol,
     pub model: String,
     pub endpoint: String,
@@ -177,6 +246,36 @@ pub struct ModelConfig {
     /// [`ModelConfig::migrate_legacy_overrides`]）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overrides_version: Option<u32>,
+    /// PR-12：per-route 压缩阈值覆写（默认空，保持全局 95% 阈值与余量驱动策略不变）。
+    #[serde(default, skip_serializing_if = "CompactionOverrides::is_empty")]
+    pub compaction: CompactionOverrides,
+}
+
+/// PR-12：按路由可配置的压缩水位覆写（所有字段可选，缺省回落 CLAT 全局默认策略）。
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CompactionOverrides {
+    /// 自动压缩阈值封顶百分比（1..=99，默认 95）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threshold_percent: Option<u8>,
+    /// 基于消息可用空间的渐进安全缓冲百分比（0..=99，默认 6）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headroom_percent: Option<u8>,
+    /// 压缩尾部保留 token 数（默认 `min(16%, 16_384)`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retain_tokens: Option<u64>,
+    /// 迟滞压透低水位占阈值的百分比（1..=99，默认 40）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drain_target_percent: Option<u8>,
+}
+
+impl CompactionOverrides {
+    pub fn is_empty(&self) -> bool {
+        self.threshold_percent.is_none()
+            && self.headroom_percent.is_none()
+            && self.retain_tokens.is_none()
+            && self.drain_target_percent.is_none()
+    }
 }
 
 /// INV-MM2-3：一等字段的三态 override。`Inherit` 跟随 preset-managed
@@ -436,6 +535,7 @@ impl Default for ModelConfig {
     fn default() -> Self {
         Self {
             preset: None,
+            model_family: None,
             protocol: ModelProtocol::OpenAiCompatible,
             model: String::new(),
             endpoint: String::new(),
@@ -454,6 +554,7 @@ impl Default for ModelConfig {
             image_policy: ImageRequestPolicy::default(),
             overrides: ModelOverrides::default(),
             overrides_version: None,
+            compaction: CompactionOverrides::default(),
         }
     }
 }

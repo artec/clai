@@ -70,6 +70,19 @@ impl Run<'_> {
         state.repeat.note_user_input();
         Ok(())
     }
+    fn apply_runtime_prefix(
+        &mut self,
+        snapshot: &crate::plugins::services::RuntimeSnapshot,
+        options: &mut ModelOptions,
+    ) {
+        let reconciled = self.runtime_prefix_tracker.reconcile(
+            snapshot.request_prefix(),
+            self.capabilities.supports_in_history_system_updates(),
+        );
+        options.request_prefix = reconciled.request_prefix;
+        options.runtime_updates = reconciled.runtime_updates;
+    }
+
     pub(super) fn prepare_request(
         &mut self,
         state: &mut StepState,
@@ -83,7 +96,7 @@ impl Run<'_> {
             .flatten();
         let snapshot = self.runtime_context.snapshot(snapshot);
         let mut options = self.model_options.clone();
-        options.request_prefix = snapshot.request_prefix();
+        self.apply_runtime_prefix(&snapshot, &mut options);
         options.request_tail = snapshot.request_tail(options.request_tail.as_deref());
         if !self.cancel.is_cancelled()
             && let Some(notice) = self.request_notice.as_mut().and_then(|notice| notice())
@@ -112,15 +125,11 @@ impl Run<'_> {
                 &options,
             )?;
             if manager.take_history_change() {
-                // A compacted/pruned result is no longer available in full
-                // to the model. Re-reading it is new usable evidence even if
-                // the bytes match an observation from before compaction.
                 state.repeat.clear();
+                self.runtime_prefix_tracker.reset();
+                self.apply_runtime_prefix(&snapshot, &mut options);
             }
         }
-        // Maintenance can be cancelled while the old context is still oversized.
-        // The loop settles cancellation before dispatch; do not preflight or reserve
-        // an unused request. Maintenance errors above still retain failure precedence.
         if self.cancel.is_cancelled() {
             return Ok(RequestInputs {
                 instructions,
@@ -136,7 +145,6 @@ impl Run<'_> {
             &definitions,
             &options,
         )?;
-        // Reject projected modality mismatches before reserving spend or contacting a provider.
         crate::model::modality_preflight(&items, &self.capabilities, self.active_model_id())?;
         self.fit_request_output(&mut options, instructions.as_deref(), &items, &definitions);
         Ok(RequestInputs {
@@ -166,7 +174,7 @@ impl Run<'_> {
 
     /// 故障转移切换模型后按新路由元数据重建本次请求输入，不重复触发历史维护。
     pub(super) fn rebuild_request_for_model(
-        &self,
+        &mut self,
         instructions: Option<String>,
         state: &StepState,
     ) -> Result<RequestInputs, String> {
@@ -179,7 +187,12 @@ impl Run<'_> {
             .flatten();
         let snapshot = self.runtime_context.snapshot(snapshot);
         let mut options = self.model_options.clone();
-        options.request_prefix = snapshot.request_prefix();
+        let reconciled = self.runtime_prefix_tracker.reconcile(
+            snapshot.request_prefix(),
+            self.capabilities.supports_in_history_system_updates(),
+        );
+        options.request_prefix = reconciled.request_prefix;
+        options.runtime_updates = reconciled.runtime_updates;
         options.request_tail = snapshot.request_tail(self.base_request_tail.as_deref());
         let definitions = self.tool_definitions.as_deref().map_or_else(
             || self.tools.definitions_for(&self.tool_access),

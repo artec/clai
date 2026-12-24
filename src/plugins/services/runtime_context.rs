@@ -70,6 +70,12 @@ pub(crate) struct RuntimeContext {
     pub(crate) model: Option<ServingModel>,
     /// 实时 Todo 服务句柄：在每次请求边界投影进易变尾部，绝不插队污染历史前缀（INV-CACHE1）。
     pub(crate) todo: Option<Arc<super::TodoService>>,
+    /// L1 通用工作目录上下文（PR-13）：仅投影进易变尾部，绝不进入稳态前缀（INV-DSF4）。
+    pub(crate) working_directory: Option<String>,
+    /// L1 通用本地时间上下文（PR-13）：仅投影进易变尾部，绝不进入稳态前缀（INV-DSF4）。
+    pub(crate) time_context: Option<String>,
+    /// L2 DeepSeek 模型家族 `latest-reminder`（PR-13）：仅在 `builtin.deepseek` 对当前路由激活时注入尾部。
+    pub(crate) latest_reminder: Option<String>,
     pub(crate) enabled: bool,
 }
 
@@ -81,7 +87,8 @@ pub(crate) struct RuntimeSnapshot {
     /// 低频稳定前缀块（`permission`、`projectInstructions`、`plugins`、`model`），
     /// 放在 `system` 之后、历史之前以最大化 KV 前缀缓存复用（INV-CACHE2）。
     prefix_text: Option<String>,
-    /// 易变尾部块（`memory`、`todo`），随每轮/每步轻量化追加在末尾。
+    /// 易变尾部块（`working_directory`、`time_context`、`memory`、`todo`、`latest_reminder`），
+    /// 随每轮/每步轻量化追加在末尾。
     tail_text: Option<String>,
     project: Option<InstructionSnapshot>,
 }
@@ -118,17 +125,7 @@ impl RuntimeContext {
             }
             format!("{INTRO}\n\n{body}")
         });
-        let mut volatile_parts = Vec::new();
-        if !self.memory.is_empty() {
-            volatile_parts.push(self.memory.clone());
-        }
-        if let Some(todo) = self
-            .todo
-            .as_ref()
-            .and_then(|service| service.model_context())
-        {
-            volatile_parts.push(todo);
-        }
+        let volatile_parts = self.volatile_tail_parts();
         let tail_text = (!volatile_parts.is_empty())
             .then(|| format!("{TAIL_INTRO}\n\n{}", volatile_parts.join("\n\n")));
         RuntimeSnapshot {
@@ -137,6 +134,33 @@ impl RuntimeContext {
             tail_text,
             project,
         }
+    }
+
+    fn volatile_tail_parts(&self) -> Vec<String> {
+        let mut parts = Vec::new();
+        for optional in [&self.working_directory, &self.time_context] {
+            if let Some(text) = optional.as_deref().filter(|t| !t.trim().is_empty()) {
+                parts.push(text.to_owned());
+            }
+        }
+        if !self.memory.is_empty() {
+            parts.push(self.memory.clone());
+        }
+        if let Some(todo) = self
+            .todo
+            .as_ref()
+            .and_then(|service| service.model_context())
+        {
+            parts.push(todo);
+        }
+        if let Some(reminder) = self
+            .latest_reminder
+            .as_deref()
+            .filter(|t| !t.trim().is_empty())
+        {
+            parts.push(reminder.to_owned());
+        }
+        parts
     }
 }
 
@@ -186,6 +210,68 @@ impl RuntimeSnapshot {
         });
         changed |= replace_optional(object, "clatInstructionContext", project);
         changed
+    }
+}
+
+/// 追加式运行时上下文协调结果（PR-09）。
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct ReconciledRuntimePrefix {
+    pub request_prefix: Option<String>,
+    pub runtime_updates: Vec<String>,
+}
+
+/// 追加式运行时上下文协调器（PR-09）：
+/// - `Head` 路由（`in_history == false`）：透传当前 `request_prefix`，`runtime_updates` 为空，零行为变化；
+/// - `InHistory` 路由（`in_history == true`）：冻结首次捕获的 `request_prefix`，后续权限、项目指令或插件
+///   上下文变化只追加到 `runtime_updates`，保护 KV Cache 稳定前缀不被改写。
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RuntimePrefixTracker {
+    frozen_prefix: Option<String>,
+    last_emitted: Option<String>,
+    updates: Vec<String>,
+}
+
+impl RuntimePrefixTracker {
+    pub(crate) fn reconcile(
+        &mut self,
+        current_prefix: Option<String>,
+        in_history: bool,
+    ) -> ReconciledRuntimePrefix {
+        if !in_history {
+            return ReconciledRuntimePrefix {
+                request_prefix: current_prefix,
+                runtime_updates: Vec::new(),
+            };
+        }
+        if self.frozen_prefix.is_none() {
+            self.frozen_prefix = current_prefix.clone();
+            self.last_emitted = current_prefix;
+            return ReconciledRuntimePrefix {
+                request_prefix: self.frozen_prefix.clone(),
+                runtime_updates: Vec::new(),
+            };
+        }
+        if current_prefix != self.last_emitted {
+            let update = match &current_prefix {
+                Some(next) => {
+                    format!("<runtime-context-update>\n{next}\n</runtime-context-update>")
+                }
+                None => "<runtime-context-update>\nPrevious runtime context has been retired.\n</runtime-context-update>".to_owned(),
+            };
+            self.updates.push(update);
+            self.last_emitted = current_prefix;
+        }
+        ReconciledRuntimePrefix {
+            request_prefix: self.frozen_prefix.clone(),
+            runtime_updates: self.updates.clone(),
+        }
+    }
+
+    /// 历史压缩或模型切换后重置前缀基线，下一次请求重新捕获最新稳定前缀。
+    pub(crate) fn reset(&mut self) {
+        self.frozen_prefix = None;
+        self.last_emitted = None;
+        self.updates.clear();
     }
 }
 
@@ -423,5 +509,45 @@ mod tests {
             "{INTRO}\n\n{{\"permission\":null,\"projectInstructions\":null,\"memory\":null,\"plugins\":[],\"model\":{{\"vendor\":\"\",\"name\":\"x\",\"id\":\"x\"}}}}"
         ));
         assert!(validate_runtime_header(header.as_object().unwrap()).is_err());
+    }
+
+    #[test]
+    fn runtime_prefix_tracker_freezes_prefix_in_history_and_passes_through_in_head_mode() {
+        // Head 模式：透传当前值，runtime_updates 恒为空
+        let mut head = RuntimePrefixTracker::default();
+        let h1 = head.reconcile(Some("prefix A".into()), false);
+        assert_eq!(h1.request_prefix.as_deref(), Some("prefix A"));
+        assert!(h1.runtime_updates.is_empty());
+        let h2 = head.reconcile(Some("prefix B".into()), false);
+        assert_eq!(h2.request_prefix.as_deref(), Some("prefix B"));
+        assert!(h2.runtime_updates.is_empty());
+
+        // InHistory 模式：A -> B 时头部冻结为 A，变化追加至 runtime_updates
+        let mut tracked = RuntimePrefixTracker::default();
+        let r1 = tracked.reconcile(Some("prefix A".into()), true);
+        assert_eq!(r1.request_prefix.as_deref(), Some("prefix A"));
+        assert!(r1.runtime_updates.is_empty());
+
+        // 无变化不重复追加
+        let r1_again = tracked.reconcile(Some("prefix A".into()), true);
+        assert_eq!(r1_again, r1);
+
+        // 变更为 B：前缀仍为 A，追加 B
+        let r2 = tracked.reconcile(Some("prefix B".into()), true);
+        assert_eq!(r2.request_prefix.as_deref(), Some("prefix A"));
+        assert_eq!(r2.runtime_updates.len(), 1);
+        assert!(r2.runtime_updates[0].contains("prefix B"));
+
+        // 退役为 None：前缀仍为 A，追加退役提示
+        let r3 = tracked.reconcile(None, true);
+        assert_eq!(r3.request_prefix.as_deref(), Some("prefix A"));
+        assert_eq!(r3.runtime_updates.len(), 2);
+        assert!(r3.runtime_updates[1].contains("retired"));
+
+        // reset 后重新捕获最新基线
+        tracked.reset();
+        let r4 = tracked.reconcile(Some("prefix C".into()), true);
+        assert_eq!(r4.request_prefix.as_deref(), Some("prefix C"));
+        assert!(r4.runtime_updates.is_empty());
     }
 }

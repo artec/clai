@@ -55,15 +55,22 @@ impl ModelOptions {
             .map_or(0, |text| 16 + estimate_tokens_conservative(text) as u64)
     }
 
+    pub(crate) fn runtime_updates_tokens(&self) -> u64 {
+        self.runtime_updates.iter().fold(0u64, |acc, text| {
+            acc.saturating_add(16 + estimate_tokens_conservative(text) as u64)
+        })
+    }
+
     pub(crate) fn request_tail_tokens(&self) -> u64 {
         self.request_tail
             .as_deref()
             .map_or(0, |text| 16 + estimate_tokens_conservative(text) as u64)
     }
 
-    /// 稳定前缀块与易变尾部块的合并 token 开销，供压力计、校准器与预算扣除共用。
+    /// 稳定前缀块、追加式更新与易变尾部块的合并 token 开销，供压力计、校准器与预算扣除共用。
     pub(crate) fn request_overhead_tokens(&self) -> u64 {
         self.request_prefix_tokens()
+            .saturating_add(self.runtime_updates_tokens())
             .saturating_add(self.request_tail_tokens())
     }
 }

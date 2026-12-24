@@ -91,6 +91,8 @@ pub(crate) struct FailoverTarget {
     pub tool_definitions: Option<std::sync::Arc<[ToolDefinition]>>,
     pub config: crate::model::ModelConfig,
     pub credentials: crate::model::ProviderCredentials,
+    /// PR-12：当目标路由上下文窗口小于当前估算请求时为 `true`，要求切换前先执行强制压缩。
+    pub needs_pre_switch_compaction: bool,
     pub notice: ModelFailoverNotice,
 }
 

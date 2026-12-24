@@ -3371,7 +3371,11 @@ mod phase8_errors {
             Some(crate::model::ModelErrorHint::ContentRefused)
         );
         assert!(events.iter().any(|e| matches!(e, ModelEvent::Usage(_))));
-        assert!(!events.iter().any(|e| matches!(e, ModelEvent::ResponseCompleted { .. })));
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, ModelEvent::ResponseCompleted { .. }))
+        );
     }
 
     #[test]

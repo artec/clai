@@ -247,11 +247,7 @@ pub(super) fn with_guidance(value: Value) -> Value {
     with_guidance_observed(value, false, false)
 }
 
-fn with_guidance_observed(
-    mut value: Value,
-    failed_observed: bool,
-    zero_observed: bool,
-) -> Value {
+fn with_guidance_observed(mut value: Value, failed_observed: bool, zero_observed: bool) -> Value {
     // PTY handles must survive noisy incremental output so a subsequent
     // terminal_snapshot can read current cells through the same ownership path.
     let preserve = value.get("failure_context").is_some()
