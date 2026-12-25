@@ -102,12 +102,7 @@ fn apply_round_visibility(
     final_answer: Option<usize>,
 ) {
     let end = end.min(items.len());
-    for (index, flags) in desired
-        .iter_mut()
-        .enumerate()
-        .take(end)
-        .skip(start + 1)
-    {
+    for (index, flags) in desired.iter_mut().enumerate().take(end).skip(start + 1) {
         match &items[index].0 {
             ConversationItem::Assistant {
                 text, reasoning, ..
@@ -455,8 +450,7 @@ impl ConversationModel {
                 .elapsed_ms
                 .unwrap_or_else(|| round.started.elapsed().as_secs().saturating_mul(1000));
             let running = round.end.is_none();
-            let fold_failed_tools =
-                !running && round_completed_normally(&self.items, start, end);
+            let fold_failed_tools = !running && round_completed_normally(&self.items, start, end);
             let header = RoundHeader {
                 elapsed_ms: Some(elapsed),
                 expanded: round.expanded.unwrap_or(self.expand_settled_rounds),
@@ -475,15 +469,17 @@ impl ConversationModel {
                 flags.1 = false;
             }
             if !expanded {
-                let final_answer = (!running).then(|| {
-                    (start + 1..end).rev().find(|&index| {
-                        matches!(
-                            &self.items[index].0,
-                            ConversationItem::Assistant { text, tool_calls, .. }
-                                if !text.trim().is_empty() && tool_calls.is_empty()
-                        )
+                let final_answer = (!running)
+                    .then(|| {
+                        (start + 1..end).rev().find(|&index| {
+                            matches!(
+                                &self.items[index].0,
+                                ConversationItem::Assistant { text, tool_calls, .. }
+                                    if !text.trim().is_empty() && tool_calls.is_empty()
+                            )
+                        })
                     })
-                }).flatten();
+                    .flatten();
                 apply_round_visibility(
                     &self.items,
                     desired,
@@ -1819,7 +1815,10 @@ mod tests {
             "prose progress update must hide inline reasoning"
         );
         let rows = plain_rows(&mut model);
-        assert!(rows.iter().any(|row| row.contains("我先梳理思考档位默认值路径")));
+        assert!(
+            rows.iter()
+                .any(|row| row.contains("我先梳理思考档位默认值路径"))
+        );
         assert!(rows.iter().all(|row| !row.contains("internal thought 1")));
 
         // 3. 进行中的工具卡（Pending、成功、可自愈失败）默认隐藏；权限拒绝与 ask_user 保持外露。
@@ -1857,7 +1856,10 @@ mod tests {
             serde_json::json!({"question": "继续？"}),
         );
         model.ensure_rendered(80);
-        assert!(model.items[2].1.round_hidden, "pending tool hidden while running");
+        assert!(
+            model.items[2].1.round_hidden,
+            "pending tool hidden while running"
+        );
         assert!(
             model.items[3].1.round_hidden,
             "in-flight recoverable tool error hidden while running"
@@ -1883,11 +1885,20 @@ mod tests {
                 .is_some()
         );
         model.ensure_rendered(80);
-        assert!(!model.items[2].1.round_hidden, "manual expand shows pending tool");
-        assert!(!model.items[1].1.round_hide_reasoning, "manual expand shows reasoning");
+        assert!(
+            !model.items[2].1.round_hidden,
+            "manual expand shows pending tool"
+        );
+        assert!(
+            !model.items[1].1.round_hide_reasoning,
+            "manual expand shows reasoning"
+        );
         assert!(model.toggle_round_at_start(0));
         model.ensure_rendered(80);
-        assert!(model.items[2].1.round_hidden, "second toggle re-hides running tools");
+        assert!(
+            model.items[2].1.round_hidden,
+            "second toggle re-hides running tools"
+        );
 
         // 5. 最终回答落定并正常完成：之前的阶段总结一并收进总折叠区，仅保留最终回答。
         model.settle_tool_card(
@@ -1901,9 +1912,15 @@ mod tests {
         model.push_turn_end("completed".into());
         model.finish_live_round();
         model.ensure_rendered(80);
-        assert!(model.items[1].1.round_hidden, "commentary folds once turn completes");
+        assert!(
+            model.items[1].1.round_hidden,
+            "commentary folds once turn completes"
+        );
         assert!(model.items[2].1.round_hidden, "settled read stays folded");
-        assert!(model.items[3].1.round_hidden, "recovered tool error stays folded");
+        assert!(
+            model.items[3].1.round_hidden,
+            "recovered tool error stays folded"
+        );
         assert!(!model.items[4].1.round_hidden, "denied tool stays exposed");
         assert!(!model.items[6].1.round_hidden, "final answer stays visible");
     }
@@ -1974,12 +1991,24 @@ mod tests {
         let mut model = ConversationModel::from_replay(&events);
         model.set_rounds_context(false);
         model.ensure_rendered(80);
-        assert!(!model.items[1].1.round_hidden, "prose update visible on reconnect");
-        assert!(model.items[1].1.round_hide_reasoning, "reasoning hidden on reconnect");
-        assert!(model.items[2].1.round_hidden, "running tool hidden on reconnect");
+        assert!(
+            !model.items[1].1.round_hidden,
+            "prose update visible on reconnect"
+        );
+        assert!(
+            model.items[1].1.round_hide_reasoning,
+            "reasoning hidden on reconnect"
+        );
+        assert!(
+            model.items[2].1.round_hidden,
+            "running tool hidden on reconnect"
+        );
         assert!(model.toggle_round_at_start(0));
         model.ensure_rendered(80);
-        assert!(!model.items[2].1.round_hidden, "toggle opens active replay tail");
+        assert!(
+            !model.items[2].1.round_hidden,
+            "toggle opens active replay tail"
+        );
     }
 
     #[test]

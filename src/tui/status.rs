@@ -241,11 +241,13 @@ fn summarize_recent_categories(
     match categories {
         [] => None,
         [only] => Some(locale.text(only.done_key()).to_owned()),
-        [.., first, second] => Some(locale.render(
-            &UiMessage::new("round.activity_join_pair")
-                .arg("first", locale.text(first.done_key()))
-                .arg("second", locale.text(second.done_key())),
-        )),
+        [.., first, second] => Some(
+            locale.render(
+                &UiMessage::new("round.activity_join_pair")
+                    .arg("first", locale.text(first.done_key()))
+                    .arg("second", locale.text(second.done_key())),
+            ),
+        ),
     }
 }
 

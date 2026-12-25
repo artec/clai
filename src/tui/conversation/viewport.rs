@@ -392,14 +392,16 @@ impl ConversationModel {
         initial_end: usize,
         running: bool,
     ) -> usize {
-        let final_answer = (!running).then(|| {
-            (start + 1..fold_end).rev().find(|&index| {
-                matches!(
-                    &self.items[index].0,
-                    super::ConversationItem::Assistant { text, .. } if !text.trim().is_empty()
-                )
+        let final_answer = (!running)
+            .then(|| {
+                (start + 1..fold_end).rev().find(|&index| {
+                    matches!(
+                        &self.items[index].0,
+                        super::ConversationItem::Assistant { text, .. } if !text.trim().is_empty()
+                    )
+                })
             })
-        }).flatten();
+            .flatten();
         let range = start + 1..fold_end;
         let mut end = initial_end;
         for block in following {

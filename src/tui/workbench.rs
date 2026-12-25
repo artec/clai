@@ -280,15 +280,24 @@ mod tests {
             .conversation
             .row_for_anchor((identity, 0), app.card_visibility)
             .unwrap();
+        // 视口优先规则（F7 语义）会让全视口 toggle 命中**最新**轮——即
+        // round 1 自身，而一轮自身的折展不移动自己的起始锚点。要制造
+        // "round 1 之前的布局变化"，把切换范围收窄到只罩 round 0
+        // （其起始行到 round 1 起始行之间），展开 round 0 使 round 1 下移。
+        let round0_identity = rounds[0].identity;
         app.workbench = Some(Workbench {
             view: View::Rounds,
             selection: 1,
             rounds,
             ..Default::default()
         });
+        let round0_row = app
+            .conversation
+            .row_for_anchor((round0_identity, 0), app.card_visibility)
+            .unwrap();
         assert!(
             app.conversation
-                .toggle_replay_round_at(0, usize::MAX, app.card_visibility)
+                .toggle_replay_round_at(round0_row, old_row, app.card_visibility)
                 .is_some()
         );
         app.conversation.ensure_rendered(width);

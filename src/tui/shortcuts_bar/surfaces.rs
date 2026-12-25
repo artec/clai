@@ -91,7 +91,10 @@ impl App {
                     ("Esc", "tui.shortcuts_recall_steer"),
                 ]);
                 items.extend(self.action_rows(&[
-                    Action::Round, Action::ToolAtViewport, Action::QueueAdd, Action::QueueRecall,
+                    Action::Round,
+                    Action::ToolAtViewport,
+                    Action::QueueAdd,
+                    Action::QueueRecall,
                 ]));
                 items
             }

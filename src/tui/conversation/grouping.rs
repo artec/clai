@@ -361,11 +361,7 @@ fn fold_counts(
         match &item.0 {
             ConversationItem::Assistant { reasoning, .. } => {
                 let has_reasoning = reasoning.as_deref().is_some_and(|v| !v.trim().is_empty());
-                if running {
-                    if has_reasoning {
-                        counts[0] += 1;
-                    }
-                } else if Some(index) == final_answer {
+                if running || Some(index) == final_answer {
                     if has_reasoning {
                         counts[0] += 1;
                     }
