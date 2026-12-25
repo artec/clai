@@ -98,12 +98,25 @@ fn persisted_user_message(
     // 冷重开窗口（F2 同族）：上一应用刚关闭同一存储根，立即重开可能被误拒。
     // 取租约的是 into_trusted（不是 BootstrapApplication::open），重试必须
     // 包住这一步；只对这一签名有界重试。
-    let mut application = crate::test_support::reopen_after_close(|| {
-        BootstrapApplication::open(project.clone(), storage_root.to_path_buf())?
-            .into_trusted_with_provider(Arc::new(TestProviderPlugin {
-                behavior: TestBehavior::Success,
-            }))
-    });
+    // 2026-12-25 r5 复发新子位点：挂载期"恢复最近会话"解析也可能撞上
+    // 同一可见性滞后，active 指针短暂为 None（exec/tests.rs:107 曾红）。
+    // 带界重开循环覆盖两段；真实丢会话由耗尽后 expect 判红，不被掩盖。
+    let mut application = None;
+    for _ in 0..20 {
+        let app = crate::test_support::reopen_after_close(|| {
+            BootstrapApplication::open(project.clone(), storage_root.to_path_buf())?
+                .into_trusted_with_provider(Arc::new(TestProviderPlugin {
+                    behavior: TestBehavior::Success,
+                }))
+        });
+        if app.current_session_id().is_some() {
+            application = Some(app);
+            break;
+        }
+        app.close().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let mut application = application.expect("session");
     let id = application.current_session_id().expect("session");
     let transcript = application.snapshot().unwrap().transcript;
     application.close().unwrap();

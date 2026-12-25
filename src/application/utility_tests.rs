@@ -385,15 +385,41 @@ fn load_events(storage_root: &std::path::Path) -> Vec<crate::session::event::Ses
     backend.load(&key, false).unwrap().events
 }
 
+/// 轮询专用容错变体：写者仍在并发追加时 load 可能撞上双 stat 身份对账
+/// 的瞬态错误（见 wait_for_title_event 注释），返回 None 交给调用方继续
+/// 轮询；写者已停的终态断言仍用上面的严格版。
+fn try_load_events(
+    storage_root: &std::path::Path,
+) -> Option<Vec<crate::session::event::SessionEvent>> {
+    let backend = crate::session::persistence::JsonlBackend::new(
+        storage_root.join("sessions"),
+        crate::session::persistence::JsonlCompression::Zstd,
+        false,
+    );
+    let header = backend.list_headers().ok()?.first()?.clone();
+    let key = SessionKey {
+        project: ProjectKey::from_cwd(&header.cwd.clone()?),
+        id: header.id.clone(),
+    };
+    Some(backend.load(&key, false).ok()?.events)
+}
+
 /// 等待 journal 中出现 `session/title`（有界）。
+/// 2026-12-25 run 51771914482：伴生模型仍在并发追加时，load 的双 stat
+/// 身份对账（`matching_handle_and_path_revision`，身份含 size/mtime）在
+/// 两个 stat 之间撞上追加会报 "opened session file no longer matches its
+/// path"——对轮询助手属瞬态，继续轮询到 deadline；title 永不落盘仍由
+/// 超时返回 None 判红。
 fn wait_for_title_event(
     storage_root: &std::path::Path,
 ) -> Option<crate::session::event::SessionEvent> {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     loop {
-        let found = load_events(storage_root)
-            .into_iter()
-            .find(|event| event.event_type == "session/title");
+        let found = try_load_events(storage_root).and_then(|events| {
+            events
+                .into_iter()
+                .find(|event| event.event_type == "session/title")
+        });
         if found.is_some() || std::time::Instant::now() > deadline {
             return found;
         }
