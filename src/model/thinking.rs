@@ -96,13 +96,11 @@ fn bailian_third_party_ladder(vendor: ModelVendor, model: &str) -> bool {
 /// 按端点识别的模型厂商。DeepSeek 与 GLM 提供思考档位与额度监控，
 /// Kimi（月之暗面）与 Qwen（阿里云百炼）提供思考档位（额度监控暂无
 /// 官方文档支撑，状态栏只显示 usage 派生的 Cache/Context），Tencent
-/// （Hy Token Plan）只提供 key 记忆与 usage 派生状态——TC-0 探针实证
-/// `reasoning_effort` 在 Hy Token Plan 订阅端点上无可复现效果（无效
-/// 值也不报错，网关接受但忽略；2026-11-07 GA 后官方调用指南在
-/// TokenHub 平台 `/v1` 端点文档化了该参数；2026-12-09 复测：网关
-/// 已开始解析该参数——无效值改回 400——但 low/max 配对 12 发思考
-/// token 中位 108 vs 102、配对命中 2/6，效果仍不可复现，结论维持），
-/// 思考档位留空、不发送无效果参数，其它端点
+/// （Hy Token Plan）不暴露可调档位阶梯——GA `hy4`/`hy4-flash` 可用
+/// `reasoning_effort: "none"` / `thinking.type: disabled` 关闭思考，但
+/// 2026-12-25 受控复测显示 low/medium/high/xhigh/max 无稳定可复现的
+/// 强度梯度；前台发送零思考参数由服务端控制，仅伴生内部任务发送
+/// `none`，其它端点
 /// 一律 `Other`（不提供该功能，显示层隐藏相关内容）。OpenCode
 /// （OC-Go，2026-11-18 接入）：opencode.ai 合规网关提供思考档位
 /// （网关统一 low/medium/high/max）与额度查询（`/usage` 三窗）。
@@ -211,13 +209,10 @@ pub fn thinking_levels(vendor: ModelVendor) -> &'static [ThinkingLevel] {
         // Qwen3.8-Max 官方档位 low/medium/xhigh（默认 xhigh），CLAT 三档
         // 经 wire_effort 映射后各有效果（见 wire_effort 注释）。
         ModelVendor::Qwen => &[ThinkingLevel::Low, ThinkingLevel::High, ThinkingLevel::Max],
-        // Tencent hy4（GA；原 hy4-preview）：思考服务端常开
-        //（reasoning_content 恒在），但 TC-0 探针实证 reasoning_effort
-        // 无可复现效果且无效值被静默接受（docs/research/tc0-probe/）
-        // ——档位循环会是"切换无效果"的谎话，留空 = Shift+Tab 对该
-        // 厂商无效（同 Other）。GA 调用指南在 TokenHub 平台 API
-        // 文档化了 effort（默认 high），plan/v3 订阅端点待重新探针
-        // 后再评估开档。
+        // Tencent Hy Token Plan：前台发送零思考参数、由服务端控制强度；
+        // 2026-12-25 受控复测确认 GA `hy4`/`hy4-flash` 可用 none/disabled
+        // 关闭思考，但 low..max 无可稳定复现的档位梯度，因此不暴露
+        // Shift+Tab 阶梯（留空 = 对该厂商无效，同 Other）。
         ModelVendor::Tencent => &[],
         // OC-Go：厂商级默认三档——但该网关的 effort 数组是**逐模型**
         // 的（OC-17），实际可用档位以 [`model_thinking_levels`] 的
@@ -416,10 +411,10 @@ pub fn effective_thinking_level(config: &ModelConfig) -> Option<ThinkingLevel> {
 }
 
 /// 标题栏思考段的三态显示（TC-3，2026-09-02）：可循环档位 → 档位名
-/// （`Thinking · High`）；**服务端常开但无档位**（Tencent Hy——TC-0
-/// 实证 effort 无效果、disabled 被忽略，思考关不掉）→ `"Server"`
-/// （`Thinking · Server`：状态可见，Shift+Tab 不可循环，wire 零参数
-/// ——不违背探针结论）；无思考面 → `None`（整段省略）。
+/// （`Thinking · High`）；**无档位、由服务端控制**（Tencent Hy）→
+/// `"Server"`（`Thinking · Server`：状态可见，Shift+Tab 不可循环，
+/// 前台 wire 零思考参数；伴生内部任务另行发送 `reasoning_effort: "none"`）；
+/// 无思考面 → `None`（整段省略）。
 pub fn thinking_display(config: &ModelConfig) -> Option<&'static str> {
     if let Some(level) = effective_thinking_level(config) {
         return Some(level.label());

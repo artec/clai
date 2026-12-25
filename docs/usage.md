@@ -2988,32 +2988,38 @@ The permission control remains visible next to the composer tools; Plan, Goal,
 run status, attachments and cancellation retain their existing behavior.
 
 Appearance offers **User bubbles** (default) and **Single column** for comparing
-role layouts on the same conversation. **Work summaries** (default) shows each
-running round's process beneath an elapsed-time header. A spinner identifies
-the running session in the project list; the current-action label below the
-conversation has a text-only spotlight. Reasoning previews remain static, and
-reduced-motion settings keep status text readable without animation. At the actual terminal
-event, the process collapses behind the elapsed-time chevron and the last
-nonempty answer stays visible. Expand it to read intermediate explanations,
+role layouts on the same conversation. **Work summaries** (default) keeps the
+conversation body focused on prose: internal thinking, tool calls, retries and
+trace notices stay folded behind each round's single expandable elapsed-time
+header while the round is running as well as after it completes. Natural-language
+progress updates emitted by the model stay visible while the round is running
+(with inline reasoning hidden), and the current-action label below the
+conversation shows the active phase or tool with a text-only spotlight. A spinner
+identifies the running session in the project list; reduced-motion settings keep
+status text readable without animation. At the actual terminal event, intermediate
+progress updates join the round's process fold behind the elapsed-time chevron
+and the last nonempty answer stays visible. Click the round header at any time —
+while running or after completion — to inspect intermediate explanations,
 reasoning, retries and tool records; each tool's arguments and output retain
 their own disclosure. Known tools have action SVG icons, while unknown external
-tools use the generic icon. **All steps** keeps completed processes open.
+tools use the generic icon. **All steps** keeps both running and completed
+processes open.
 
-User inputs (including steering), approvals/questions, failed tools, permission
-refusals and non-completed turn endings stay visible. Display toggles preserve
-message identities, content and order; they do not change events or permissions.
-The elapsed clock stops on completion or disconnection. Historical message-based
-durations are approximate; missing timestamps remain unknown. Display settings
-are browser presentation preferences, and per-round toggles remain in the current
-conversation view.
+User inputs (including steering), approvals/questions, plan cards, permission
+refusals, failed tools on non-completed turns and non-completed turn endings
+stay visible. Display toggles preserve message identities, content and order;
+they do not change events or permissions. The elapsed clock stops on completion
+or disconnection. Historical message-based durations are approximate; missing
+timestamps remain unknown. Display settings are browser presentation
+preferences, and per-round toggles remain in the current conversation view.
 
 The conversation map contains one navigation mark per round rather than per
 model/tool step. A round is added when its question is admitted, before the
 round finishes. While it is still running, the hover preview uses the first
 reply; when the round finishes, that preview becomes the final answer.
 Assistant text emitted in a step that also calls tools is progress commentary:
-it stays inside the round's process fold and never becomes the round's final
-answer.
+it stays visible as live prose while the round is running, folds into the round's
+process once the round completes, and never becomes the round's final answer.
 Selecting a mark goes to that round's first message. Scrolled to the latest
 message, the map marks that round even when a short round leaves the previous
 one visible above it. Find and exact message navigation

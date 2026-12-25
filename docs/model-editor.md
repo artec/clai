@@ -152,8 +152,10 @@ CLAT's own `clat/<version>` User-Agent (Kimi's coding-agent allowlist gate was
 verified withdrawn on 2026-11-21; MiniMax/VA adopted the identity UA on
 2026-12-04 so the consoles' usage-source columns can name CLAT), the OpenCode
 Go presets additionally carry a
-stable `x-opencode-session` routing header, and the Hy presets always think
-server-side (no ladder). See [Providers](providers.md#built-in-presets)
+stable `x-opencode-session` routing header, and the Hy presets send no
+thinking parameters and leave thinking to the server (no ladder; internal
+utility tasks on the `hy4-flash` companion send `reasoning_effort: "none"`).
+See [Providers](providers.md#built-in-presets)
 before overriding those fields.
 
 GLM 5.3 Flash carries probe-verified native image input (including image tool
@@ -192,7 +194,7 @@ session naming, manual prompt suggestions and automatic Web/Desktop next steps: 
 `qwen4-max`, `qwen3.8-max`, `qwen3.8-flash`, `deepseek-v4.1-flash-1214`,
 `deepseek-v4-pro-0813` and `qwen-glm-5.3` use `qwen3.8-flash`,
 `k3.1-pro`, `k3.1-pro-highspeed` and `k3.2-flash` use `kimi-for-coding`, and
-`hy4` and the eight Hy Common presets use `hy4-flash`. The OpenCode Go
+`hy4` and the nine Hy Common presets use `hy4-flash`. The OpenCode Go
 flagships use the gateway's flash tiers —
 `opencode-glm-5.3` uses `opencode-glm-5.3-flash`, and presets without an
 in-family light tier (`opencode-deepseek-v4-pro`, `opencode-kimi-k3.1-pro`,

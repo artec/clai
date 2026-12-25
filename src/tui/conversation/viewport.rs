@@ -364,12 +364,11 @@ impl ConversationModel {
                 }
             }
             grouping::DisplaySlot::RoundFold { start } => {
-                let (true, fold_end) = self
+                let header = self
                     .items
                     .get(*start)
-                    .and_then(|(_, cache)| cache.round_header.as_ref())
-                    .and_then(|header| header.settled_fold())?
-                else {
+                    .and_then(|(_, cache)| cache.round_header.as_ref())?;
+                let (true, fold_end) = header.fold_control() else {
                     return Some(span);
                 };
                 span.end = self.expanded_round_end_row(
@@ -377,6 +376,7 @@ impl ConversationModel {
                     *start,
                     fold_end.min(self.items.len()),
                     span.end,
+                    header.is_running(),
                 );
             }
             _ => {}
@@ -390,13 +390,16 @@ impl ConversationModel {
         start: usize,
         fold_end: usize,
         initial_end: usize,
+        running: bool,
     ) -> usize {
-        let final_answer = (start + 1..fold_end).rev().find(|&index| {
-            matches!(
-                &self.items[index].0,
-                super::ConversationItem::Assistant { text, .. } if !text.trim().is_empty()
-            )
-        });
+        let final_answer = (!running).then(|| {
+            (start + 1..fold_end).rev().find(|&index| {
+                matches!(
+                    &self.items[index].0,
+                    super::ConversationItem::Assistant { text, .. } if !text.trim().is_empty()
+                )
+            })
+        }).flatten();
         let range = start + 1..fold_end;
         let mut end = initial_end;
         for block in following {

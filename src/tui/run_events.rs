@@ -349,7 +349,7 @@ impl App {
                 event: ModelEvent::TextDelta { .. } | ModelEvent::RefusalDelta { .. },
                 ..
             } => self.phases.advance(Phase::Responding),
-            RunEvent::ToolRequested { .. } => self.phases.advance(Phase::ExecutingTools),
+            RunEvent::ToolRequested { call } => self.phases.tool_requested(&call.name),
             _ => {}
         }
         match event {

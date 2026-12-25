@@ -1321,6 +1321,7 @@ function handleReplay(event) {
     updateConversationFind();
   }
   conversationRounds.replay(event,node);
+  runActivity.observeReplay(event);
   workbenchShell?.workProgress?.onReplayEvent(event);
 }
 
@@ -1343,7 +1344,7 @@ function handleLive(event) {
       state.turnTarget = state.nextTurnTarget;
       state.nextTurnTarget = null;
       state.turnRevision++;
-      runActivity.set(CLATI18n.msg('web.running'));
+      runActivity.begin();
       workbenchShell?.workProgress?.onRunStarted();
       // ORDER-1/CONT-1：新 run 开工即清配对与终态去重记忆——不同 run 的
       // 同名 call_id 不误合并，旧 run 的重复完成帧不再立第二张终态卡。
@@ -1363,7 +1364,7 @@ function handleLive(event) {
       break;
     }
     case 'model_requested':
-      runActivity.set(CLATI18n.msg('web.thinking_in_progress'));
+      runActivity.onModelRequested();
       outputSpeed?.onModelRequested(event);
       workbenchShell?.workProgress?.onModelRequested();
       // ORDER-LIVE-1/O1：不急开回复气泡——气泡由首个正文/reasoning 增量懒
@@ -1382,8 +1383,8 @@ function handleLive(event) {
       const inner = event.event || {};
       outputSpeed?.onModelStream(inner);
       workbenchShell?.workProgress?.onModelStream(inner);
+      runActivity.onModelStream(inner);
       if (inner.type === 'text_delta' || inner.type === 'refusal_delta') {
-        runActivity.set(CLATI18n.msg('round.responding'));
         ensureAssistant().appendBody(inner.delta || '');
       } else if (inner.type === 'reasoning_delta' || inner.type === 'reasoning_summary_delta') {
         const bubble = ensureAssistant();
@@ -1408,7 +1409,7 @@ function handleLive(event) {
       break;
     case 'tool_requested': {
       state.run = state.run || {};
-      runActivity.set(toolDisplayName(event.call?.name));
+      runActivity.onToolRequested(event.call);
       workbenchShell?.workProgress?.onToolRequested(event);
       const callId = event.call && event.call.id;
       state.lastCallId = callId || state.lastCallId;
@@ -1426,11 +1427,11 @@ function handleLive(event) {
       workbenchShell?.workProgress?.onPermissionDenied(state.lastCallId, event.tool);
       break;
     case 'tool_started':
-      runActivity.set(toolDisplayName(event.tool));
+      runActivity.onToolStarted(event);
       workbenchShell?.workProgress?.onToolStarted(event);
       break;
     case 'tool_finished': {
-      runActivity.set(CLATI18n.msg('web.running'));
+      runActivity.onToolFinished(event.result);
       workbenchShell?.workProgress?.onToolFinished(event);
       const result = event.result || {};
       settleToolCard(
@@ -1489,6 +1490,7 @@ function finishRun(event) {
   state.turnTarget = null;
   state.turnRevision++;
   state.run = null;
+  runActivity.clear();
   conversationRounds.finish(event.type === 'run_completed');
   const restoredText = finishTextSteering();
   // INV-OE3：未 claim 的乐观回显在终态一并移除（现代 input.submit 路径
@@ -2038,7 +2040,12 @@ async function submitQuestionAnswer(card, answer) {
 function appendTranscript(node) {
   hide(dom['empty-state']);
   const target=state.history.replayTarget || dom.transcript;
-  if(node.parentNode!==target)target.appendChild(node);
+  if(node.parentNode!==target){
+    // 新节点始终插入在底部实时状态锚点之前，避免每次追加都把 .run-activity 拆离重插导致滚动跳脱。
+    const anchor=target===dom.transcript?runActivity.anchor():null;
+    if(anchor)target.insertBefore(node,anchor);
+    else target.appendChild(node);
+  }
   conversationRounds.capture(node);
   runActivity.sync();
   return node;
@@ -2049,11 +2056,12 @@ function appendTranscript(node) {
 // Presentation only: journal identifiers, model text and tool payloads stay intact.
 const TOOL_PRESENTATION_KEYS = {
   web_search: 'search_web', web_fetch: 'read_web', web_search_prime: 'search_web',
-  read_file: 'read_file', list_files: 'list_files', search: 'search_files', tool_output_search: 'search_tool_output',
+  read_file: 'read_file', list_files: 'list_files', search: 'search_files', grep_search: 'search_files', tool_output_search: 'search_tool_output',
   edit_file: 'edit_file', write_file: 'write_file', apply_patch: 'edit_file',
-  run_command: 'run_command', skill: 'use_skill', view_image: 'view_image', ask_user: 'ask_user',
+  run_command: 'run_command', exec_command: 'run_command', write_stdin: 'run_command',
+  skill: 'use_skill', view_image: 'view_image', ask_user: 'ask_user',
   ui_apps: 'ui_apps', ui_tree: 'ui_tree', ui_wait: 'ui_wait', ui_act: 'ui_act',
-  ask_user_question: 'ask_user', update_plan: 'update_plan', exit_plan_mode: 'finish_plan',
+  ask_user_question: 'ask_user', update_plan: 'update_plan', todo_write: 'update_plan', exit_plan_mode: 'finish_plan',
   request_plan_mode: 'request_plan_mode', propose_goal: 'propose_goal',
 };
 function permissionEffectLabel(effect) {
@@ -2689,11 +2697,18 @@ function addAssistantMessage() {
   reasoning.append(reasoningSummary, reasoningCopy);
   msg.append(reasoning, body);
   appendTranscript(msg);
+  let hasBody = false;
+  let hasReasoning = false;
   return {
     node: msg,
     appendBody(text) {
       bodyChunks.push(text);
       bodyRendered = false;
+      if (!hasBody && String(text || '').trim()) {
+        hasBody = true;
+        msg.dataset.hasBody = 'true';
+        conversationRounds.syncNode(msg);
+      }
       bodyStream.schedule();
       updateConversationFind();
     },
@@ -2701,11 +2716,21 @@ function addAssistantMessage() {
       if (bodyRendered) return;
       bodyStream.flush(true);
       bodyRendered = true;
+      if (!hasBody && bodyChunks.join('').trim()) {
+        hasBody = true;
+        msg.dataset.hasBody = 'true';
+        conversationRounds.syncNode(msg);
+      }
       addMessageCopyAction(msg, () => bodyChunks.join(''), true);
     },
     appendReasoning(text) {
       show(reasoning);
       reasoningText += text;
+      if (!hasReasoning && reasoningText.trim()) {
+        hasReasoning = true;
+        msg.dataset.hasReasoning = 'true';
+        conversationRounds.syncNode(msg);
+      }
       reasoningStream.schedule();
       reasoning.dataset.running = 'true';
       const lines = reasoningText.split(/\r?\n/).filter((line) => line.trim());
@@ -2714,6 +2739,10 @@ function addAssistantMessage() {
     setReasoning(text) {
       show(reasoning);
       reasoningText = text;
+      if (String(text || '').trim()) {
+        hasReasoning = true;
+        msg.dataset.hasReasoning = 'true';
+      }
       reasoningStream.flush();
       delete reasoning.dataset.running;
       CLATI18n.bind(reasoningRunning, "textContent", () => '');
@@ -2792,6 +2821,9 @@ function openToolCard(name, argsText, rawId, key) {
   }
   const card = el('details', 'tool-card');
   card.dataset.state = 'pending';
+  card.dataset.toolName = String(name || '');
+  card.dataset.toolCategory = typeof activityToolCategory === 'function' ? activityToolCategory(name) : 'other';
+  card.dataset.toolTarget = typeof extractActivityTarget === 'function' ? extractActivityTarget(name, argsText, 96) : '';
   // data-call-id 是裸 call id（live 与 replay 一致，供检索/测试断言）；
   // 配对键（replay 带 turn 前缀）只进注册表。
   if (rawId) card.dataset.callId = rawId;
@@ -2836,6 +2868,9 @@ function settleToolCard(rawId, explicitKey, outputText, isError, toolName, state
     // 工具名；结果不许凭空消失。
     card = el('details', 'tool-card');
     card.dataset.state = 'pending';
+    card.dataset.toolName = String(toolName || '');
+    card.dataset.toolCategory = typeof activityToolCategory === 'function' ? activityToolCategory(toolName) : 'other';
+    card.dataset.toolTarget = '';
     const summary = el('summary');
     summary.append(svgIcon(toolPresentationIcon(toolName)), el('span', null, () => toolDisplayName(toolName)), el('span', 'tool-state'));
     card.append(summary, el('div', 'tool-body'));
@@ -2866,12 +2901,13 @@ function settleToolCard(rawId, explicitKey, outputText, isError, toolName, state
     output.replaceChildren(document.createTextNode(outputText || ''));
   }
   if (isError) {
-    card.classList.remove('round-process-hidden');
-    // 错误卡必须位于过程摘要之外（WEB-3 不变量），移出并回落计数。
+    // 错误卡必须位于过程摘要之外（WEB-3 不变量），移出并回落计数；
+    // 轮次折叠可见性统一由 conversationRounds 按进行中/完成/失败状态裁定。
     const group = card.closest('.work-summary');
     if (group) detachWorkRecord(card, group);
     if (!card.parentNode) appendTranscript(card);
   }
+  conversationRounds.syncNode(card);
   // R2-F3：fallback 卡也注册其稳定身份（显式键优先）——重复结果/
   // 迟到请求命中注册保持同一张卡；无 id 的兼容输入不伪造全局身份。
   const registerKey = explicitKey || key;
@@ -2885,8 +2921,8 @@ function denyToolCard(rawId, reason) {
   const card = key ? state.toolCards.get(key) : null;
   if (!card) return;
   card.dataset.state = 'denied';
-  card.classList.remove('round-process-hidden');
   card.classList.add('is-warning');
+  conversationRounds.syncNode(card);
   const stateSpan = card.querySelector('.tool-state');
   if (stateSpan) CLATI18n.bind(stateSpan, "textContent", () => CLATI18n.msg("web.denied_short",{},"Denied"));
   const body = card.querySelector('.tool-body');
@@ -3349,7 +3385,13 @@ async function refreshWorkbench() {
     const model = info.model || {};
     const permission = info.permission || {};
     observeComposerSession(session.id || null, state.selectionGeneration);
+    const previousSessionId = state.sessionId;
     state.sessionId = session.id || null;
+    if (state.sessionId !== previousSessionId) {
+      outputSpeed?.onSessionChange(state.sessionId);
+      workbenchShell?.workProgress?.onSessionChange(state.sessionId);
+      conversationRounds.scope(state.sessionId);
+    }
     // Scope usage to the new session and effective model after a switch,
     // not the previous session that existed before this Host response.
     void refreshUsage();
@@ -3361,6 +3403,7 @@ async function refreshWorkbench() {
     if (turnRevision === state.turnRevision) {
       state.runActive = Boolean(info.active_run);
       state.turnTarget = info.active_run?.turn_target || null;
+      if (info.active_run) workbenchShell?.workProgress?.syncActiveRun(info.active_run);
     }
     const rewind = state.activeRewind;
     if (rewind && info.active_run?.turn_target === rewind.target) {

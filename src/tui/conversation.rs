@@ -825,12 +825,21 @@ impl ConversationModel {
         if !self.assistant_open {
             return;
         }
+        let mut visibility_transition = false;
         if let Some((item, cache)) = self.items.last_mut()
             && matches!(item, ConversationItem::Assistant { .. })
         {
+            let (had_text, had_reasoning) = assistant_content_flags(item);
             with(item);
+            let (has_text, has_reasoning) = assistant_content_flags(item);
+            visibility_transition = had_text != has_text || had_reasoning != has_reasoning;
             cache.dirty = true;
             self.cached_round_summaries.get_mut().take();
+        }
+        // 正文或思考从空跃迁为非空时，按尾部增量失效刷新轮次可见性与折叠行统计，
+        // 既保证纯思考隐藏、自然语言首字即刻浮现，又不打断后台全历史渐进重排。
+        if visibility_transition {
+            self.invalidate_reflow_tail(self.items.len().saturating_sub(1));
         }
     }
 
@@ -2129,6 +2138,18 @@ fn render_followups(
 
 fn wrap_followup(text: &str, width: usize) -> Vec<String> {
     wrap_text(text, width.saturating_sub(2).max(1))
+}
+
+fn assistant_content_flags(item: &ConversationItem) -> (bool, bool) {
+    match item {
+        ConversationItem::Assistant {
+            text, reasoning, ..
+        } => (
+            !text.trim().is_empty(),
+            reasoning.as_deref().is_some_and(|v| !v.trim().is_empty()),
+        ),
+        _ => (false, false),
+    }
 }
 
 fn compaction_matches(

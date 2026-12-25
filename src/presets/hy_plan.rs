@@ -17,11 +17,12 @@
 //! - **全部挂 Common 档**（`min_plan_tier: Some("common")`）：官方
 //!   Hy 套餐名单只有混元系，第三方九模型仅通用套餐在列；hy4/
 //!   hy4-flash 两套餐都在列（保持无门槛）；
-//! - **思考参数零下发**（TC-0 探针结论对该端点的延续，hy4 先例）：
-//!   plan/v3 上 `reasoning_effort` 无可复现效果（2026-12-09 复测：
-//!   网关已解析该参数、无效值改回 400，但 low/max 效果仍不可复现）
-//!   ——不发 thinking 对象、不发 effort（服务端默认即 high，语义
-//!   等价），Shift+Tab 维持无档位（thinking.rs Tencent 厂商阶梯）；
+//! - **思考参数零下发（前台，由服务端控制）**：2026-12-25 受控复测确认
+//!   plan/v3 上 GA `hy4`/`hy4-flash` 可用 `reasoning_effort: "none"` /
+//!   `thinking.type: disabled` 关闭思考；`low`/`medium`/`high`/`xhigh`/`max`
+//!   均被接受但无稳定可复现的强度梯度，非法值返回 400——前台不发
+//!   thinking 对象、不发 effort（服务端默认），Shift+Tab 维持无档位；
+//!   内部轻量文本任务经伴生 `hy4-flash` 发送 `reasoning_effort: "none"`；
 //! - **规格钉值来源**：套餐文档不发布逐模型上下文/输出口径（仅
 //!   价格与名单；MiniMax-M3 的 ≤512k/>512k 是计费分档非上限）——
 //!   按各模型**原厂官方文档**钉值（DeepSeek/智谱/Kimi Code/
@@ -178,8 +179,8 @@ pub(super) const HY_MINIMAX_M31_FLASH: ModelPreset = hy_common_preset(
 /// 阶跃星辰旗舰；原厂规格 1M 窗 / 65,536 输出（"64K"——OC 网关快照
 /// 同值 65,536 互证）；输入 文本、图片、视频 → officially-declared
 ///（视频维持 CLAT 范围外）。原厂 Chat Completions 腿原生
-/// `reasoning_effort` low..max——但 TC-0 端点结论维持：plan/v3 上
-/// 零思考参数下发。
+/// `reasoning_effort` low..max——但 plan/v3 前台零思考参数下发
+///（由服务端控制）。
 pub(super) const HY_STEP_5: ModelPreset = hy_common_preset(
     "hy-step-5",
     OFFICIAL_VISION_CAPS,

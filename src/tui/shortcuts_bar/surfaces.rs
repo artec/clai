@@ -90,7 +90,9 @@ impl App {
                     ("Esc", "tui.shortcut_stop"),
                     ("Esc", "tui.shortcuts_recall_steer"),
                 ]);
-                items.extend(self.action_rows(&[Action::QueueAdd, Action::QueueRecall]));
+                items.extend(self.action_rows(&[
+                    Action::Round, Action::ToolAtViewport, Action::QueueAdd, Action::QueueRecall,
+                ]));
                 items
             }
             Surface::Conversation(context) => base_hints(context, &self.bindings),
@@ -510,6 +512,7 @@ impl App {
             _ => {}
         }
         items.extend(action_hints(&self.bindings, Action::Find));
+        items.extend(action_hints(&self.bindings, Action::Round));
         if matches!(enter, RunningEnter::Enqueue) {
             items.extend(action_hints(&self.bindings, Action::QueueAdd));
             items.push(hint("Ctrl+Enter", "tui.shortcut_steer"));

@@ -245,3 +245,24 @@ test('an interjection or a later manual scroll keeps the chosen reading position
   await sending;
   assert.equal(viewport.scrollTop, 500);
 });
+
+test('live status text updates and hidden node insertions keep auto-follow pinned against WebKit scroll clamps', () => {
+  const { viewport, follow, frame, scroll, wheel } = fixture();
+
+  // 模拟隐藏工具节点与底部实时状态文本刷新触发 syncLayout：即使 WebKit 随后回弹 40px，仍保持贴底不跳脱。
+  follow.syncLayout();
+  assert.equal(viewport.scrollTop, 800);
+  scroll(760);
+  assert.equal(follow.isPinned(), true, 'transient clamp within layoutFrames window must not unpin');
+  frame();
+  assert.equal(viewport.scrollTop, 800, 'follow snaps back to latest before paint');
+  frame();
+
+  // 真实向上滚轮仍立刻退出贴底，绝不与用户抢滚动权。
+  follow.syncLayout();
+  wheel(-6);
+  scroll(794);
+  frame();
+  assert.equal(follow.isPinned(), false, 'genuine upward wheel still pauses auto-follow immediately');
+  assert.equal(viewport.scrollTop, 794);
+});

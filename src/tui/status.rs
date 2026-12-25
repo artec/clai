@@ -68,12 +68,81 @@ impl Phase {
     }
 }
 
+/// 底部状态行文案最小驻留时间：避免高频工具或短说明导致 <0.1s 鬼闪。
+pub(super) const PHASE_LABEL_MIN_DWELL: Duration = Duration::from_millis(1200);
+
+/// 工具宏观分类：底部状态行只输出纯“人话”分类语义，绝不混入原始命令行或路径参数。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum ToolActivityCategory {
+    Read,
+    Search,
+    List,
+    Edit,
+    Command,
+    WebSearch,
+    WebFetch,
+    Plan,
+    Other,
+}
+
+impl ToolActivityCategory {
+    pub(super) fn from_tool(name: &str) -> Self {
+        let canonical = name.rsplit(":host:").next().unwrap_or(name);
+        match canonical {
+            "read_file" | "view_image" => Self::Read,
+            "search" | "grep_search" | "tool_output_search" => Self::Search,
+            "list_files" => Self::List,
+            "edit_file" | "write_file" | "apply_patch" => Self::Edit,
+            "run_command" | "exec_command" | "write_stdin" => Self::Command,
+            "web_search" | "web_search_prime" => Self::WebSearch,
+            "web_fetch" => Self::WebFetch,
+            "update_plan" | "todo_write" | "exit_plan_mode" | "request_plan_mode" => Self::Plan,
+            _ => Self::Other,
+        }
+    }
+
+    fn doing_key(self) -> &'static str {
+        match self {
+            Self::Read => "round.activity_doing_read",
+            Self::Search => "round.activity_doing_search",
+            Self::List => "round.activity_doing_list",
+            Self::Edit => "round.activity_doing_edit",
+            Self::Command => "round.activity_doing_command",
+            Self::WebSearch => "round.activity_doing_web_search",
+            Self::WebFetch => "round.activity_doing_web_fetch",
+            Self::Plan => "round.activity_doing_plan",
+            Self::Other => "round.activity_doing_other",
+        }
+    }
+
+    fn done_key(self) -> &'static str {
+        match self {
+            Self::Read => "round.activity_cat_read",
+            Self::Search => "round.activity_cat_search",
+            Self::List => "round.activity_cat_list",
+            Self::Edit => "round.activity_cat_edit",
+            Self::Command => "round.activity_cat_command",
+            Self::WebSearch => "round.activity_cat_web_search",
+            Self::WebFetch => "round.activity_cat_web_fetch",
+            Self::Plan => "round.activity_cat_plan",
+            Self::Other => "round.activity_cat_other",
+        }
+    }
+}
+
 /// 阶段与双时钟的纯状态机（G6 可直接单测）。
 #[derive(Default)]
 pub(super) struct PhaseTracker {
     pub(super) phase: Option<Phase>,
     pub(super) phase_started: Option<Instant>,
     pub(super) run_started: Option<Instant>,
+    /// 当前正在执行与最近完成过的工具宏观分类，仅用于纯“人话”状态提示。
+    pub(super) active_category: Option<ToolActivityCategory>,
+    pub(super) recent_categories: Vec<ToolActivityCategory>,
+    pub(super) step_count: usize,
+    /// 当前屏幕上正在显示的文案、起始时刻与是否为取消态，保证普通状态至少驻留 1.2s 防鬼闪，
+    /// 同时进出取消态立即生效绝不残留。
+    displayed_label: Option<(String, Instant, bool)>,
 }
 
 impl PhaseTracker {
@@ -82,6 +151,7 @@ impl PhaseTracker {
         self.phase = Some(Phase::WaitingFirstToken);
         self.phase_started = Some(Instant::now());
         self.run_started.get_or_insert_with(Instant::now);
+        self.active_category = None;
     }
 
     /// 步内只前进：Waiting→Thinking→Responding→ExecutingTools。
@@ -89,18 +159,127 @@ impl PhaseTracker {
         if self.phase.is_none() {
             return;
         }
+        if target != Phase::ExecutingTools {
+            self.active_category = None;
+        }
         if self.phase.is_some_and(|current| target > current) {
             self.phase = Some(target);
             self.phase_started = Some(Instant::now());
         }
     }
 
-    /// run 终态：全部计时状态清空，不留活计时器（G6）。
+    /// 记录当前正在执行的工具分类并推进到 ExecutingTools 阶段。
+    pub(super) fn tool_requested(&mut self, tool: impl AsRef<str>) {
+        self.advance(Phase::ExecutingTools);
+        let name = tool.as_ref();
+        if !name.is_empty() {
+            let category = ToolActivityCategory::from_tool(name);
+            self.step_count = self.step_count.saturating_add(1);
+            self.recent_categories.retain(|item| *item != category);
+            self.recent_categories.push(category);
+            if self.recent_categories.len() > 2 {
+                self.recent_categories.remove(0);
+            }
+            if self.phase == Some(Phase::ExecutingTools) {
+                self.active_category = Some(category);
+            }
+        }
+    }
+
+    /// 计算当前应展示的纯“人话”状态文案，并通过最小停留时间避免高频鬼闪。
+    pub(super) fn resolve_label(
+        &mut self,
+        now: Instant,
+        cancelling: bool,
+        locale: super::LocaleContext,
+    ) -> String {
+        let phase = self.phase.unwrap_or(Phase::WaitingFirstToken);
+        let desired = desired_phase_label(
+            phase,
+            self.active_category,
+            &self.recent_categories,
+            self.step_count,
+            cancelling,
+            locale,
+        );
+        if !cancelling
+            && let Some((current, since, was_cancelling)) = &self.displayed_label
+            && !*was_cancelling
+            && current != &desired
+            && now.saturating_duration_since(*since) < PHASE_LABEL_MIN_DWELL
+        {
+            return current.clone();
+        }
+        if self
+            .displayed_label
+            .as_ref()
+            .is_none_or(|(current, _, was_cancelling)| {
+                current != &desired || *was_cancelling != cancelling
+            })
+        {
+            self.displayed_label = Some((desired.clone(), now, cancelling));
+        }
+        desired
+    }
+
+    /// run 终态：全部计时状态与活动计数清空，不留活计时器（G6）。
     pub(super) fn finish(&mut self) {
         self.phase = None;
         self.phase_started = None;
         self.run_started = None;
+        self.active_category = None;
+        self.recent_categories.clear();
+        self.step_count = 0;
+        self.displayed_label = None;
     }
+}
+
+fn summarize_recent_categories(
+    categories: &[ToolActivityCategory],
+    locale: super::LocaleContext,
+) -> Option<String> {
+    match categories {
+        [] => None,
+        [only] => Some(locale.text(only.done_key()).to_owned()),
+        [.., first, second] => Some(locale.render(
+            &UiMessage::new("round.activity_join_pair")
+                .arg("first", locale.text(first.done_key()))
+                .arg("second", locale.text(second.done_key())),
+        )),
+    }
+}
+
+fn desired_phase_label(
+    phase: Phase,
+    active_category: Option<ToolActivityCategory>,
+    recent_categories: &[ToolActivityCategory],
+    step_count: usize,
+    cancelling: bool,
+    locale: super::LocaleContext,
+) -> String {
+    if cancelling {
+        return locale.text("tui.cancelling").to_owned();
+    }
+    if phase == Phase::ExecutingTools
+        && let Some(category) = active_category
+    {
+        return locale.text(category.doing_key()).to_owned();
+    }
+    if matches!(phase, Phase::Thinking | Phase::WaitingFirstToken)
+        && step_count > 0
+        && let Some(summary) = summarize_recent_categories(recent_categories, locale)
+    {
+        return locale
+            .render(&UiMessage::new("round.activity_thinking_after").arg("summary", summary));
+    }
+    locale
+        .text(match phase {
+            Phase::WaitingFirstToken => "tui.waiting_first_token",
+            Phase::Thinking => "tui.thinking_536",
+            Phase::Responding => "tui.responding",
+            Phase::ExecutingTools => "tui.executing_tools",
+        })
+        .to_owned()
 }
 
 /// 双时钟格式：<1 分钟 `8s`，≥1 分钟 `1m05s`。
@@ -152,9 +331,34 @@ pub(super) fn phase_line(
         super::LocaleContext::default(),
     )
 }
+#[cfg(test)]
 pub(super) fn phase_line_localized(
     tick: u64,
     phase: Phase,
+    phase_elapsed: Option<Duration>,
+    run_elapsed: Option<Duration>,
+    steering_queued: usize,
+    cancelling: bool,
+    locale: super::LocaleContext,
+) -> Line<'static> {
+    let label = desired_phase_label(phase, None, &[], 0, cancelling, locale);
+    phase_line_with_label_localized(
+        tick,
+        phase,
+        &label,
+        phase_elapsed,
+        run_elapsed,
+        steering_queued,
+        cancelling,
+        locale,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn phase_line_with_label_localized(
+    tick: u64,
+    phase: Phase,
+    label: &str,
     phase_elapsed: Option<Duration>,
     run_elapsed: Option<Duration>,
     steering_queued: usize,
@@ -175,16 +379,6 @@ pub(super) fn phase_line_localized(
     // 释）。
     // CANCEL-1（C1）：取消请求一旦发出，标签即切换为 Cancelling…，
     // 保留 spinner 与 run 总时钟——反馈即刻可见，不等待 run 真正停止。
-    let label = if cancelling {
-        locale.text("tui.cancelling")
-    } else {
-        locale.text(match phase {
-            Phase::WaitingFirstToken => "tui.waiting_first_token",
-            Phase::Thinking => "tui.thinking_536",
-            Phase::Responding => "tui.responding",
-            Phase::ExecutingTools => "tui.executing_tools",
-        })
-    };
     let len = label.chars().count() as u64;
     let cycle = len + 2 * SWEEP_MARGIN_CHARS;
     let center = ((tick / SWEEP_STEP_TICKS) % cycle) as f64 - SWEEP_MARGIN_CHARS as f64;
@@ -533,5 +727,51 @@ mod tests {
         assert_eq!(Phase::Thinking.tab_key(), "tui.thinking_536");
         assert_eq!(Phase::Responding.tab_key(), "tui.responding");
         assert_eq!(Phase::ExecutingTools.tab_key(), "tui.executing_tools");
+    }
+
+    #[test]
+    fn phase_tracker_uses_plain_language_and_enforces_minimum_display_dwell() {
+        use clat_core::client_ports::presentation::{Locale, LocaleContext};
+
+        let locale = LocaleContext::new(Locale::Simplified);
+        let t0 = Instant::now();
+        let mut tracker = PhaseTracker::default();
+        tracker.model_requested();
+        tracker.tool_requested("exec_command");
+        assert_eq!(tracker.phase, Some(Phase::ExecutingTools));
+        assert_eq!(tracker.active_category, Some(ToolActivityCategory::Command));
+        assert_eq!(tracker.step_count, 1);
+
+        // 首次展示立即呈现纯“人话”，不含原始工具名或命令行碎片。
+        let first = tracker.resolve_label(t0, false, locale);
+        assert_eq!(first, "正在运行终端命令");
+        assert!(!first.contains("exec_command"));
+
+        // 100ms 后快速切到下一轮思考：在 1.2s 最小停留期内保持原展示不鬼闪。
+        tracker.model_requested();
+        tracker.advance(Phase::Thinking);
+        let held = tracker.resolve_label(t0 + Duration::from_millis(100), false, locale);
+        assert_eq!(
+            held, "正在运行终端命令",
+            "status must hold for at least 1.2s to avoid sub-second ghost flicker"
+        );
+
+        // 取消态属于紧急反馈，立即穿透最小停留时间；退出取消态后也不得残留旧“取消中”文案。
+        let cancelled = tracker.resolve_label(t0 + Duration::from_millis(150), true, locale);
+        assert_eq!(cancelled, locale.text("tui.cancelling"));
+        let resumed = tracker.resolve_label(t0 + Duration::from_millis(200), false, locale);
+        assert_eq!(resumed, "已执行命令，正在思考下一步");
+
+        // 组合两类操作后超过 1.2s 平滑切换到自然连接短语。
+        tracker.tool_requested("read_file");
+        tracker.model_requested();
+        tracker.advance(Phase::Thinking);
+        let combined = tracker.resolve_label(t0 + Duration::from_millis(1600), false, locale);
+        assert_eq!(combined, "已执行命令并读取文件，正在思考下一步");
+
+        tracker.finish();
+        assert_eq!(tracker.active_category, None);
+        assert!(tracker.recent_categories.is_empty());
+        assert_eq!(tracker.step_count, 0);
     }
 }

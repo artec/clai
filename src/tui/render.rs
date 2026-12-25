@@ -369,7 +369,7 @@ impl App {
         true
     }
 
-    fn reanchor_conversation_after_toggle(&mut self, anchor_row: usize) {
+    pub(super) fn reanchor_conversation_after_toggle(&mut self, anchor_row: usize) {
         let relative = anchor_row.saturating_sub(self.conversation_start);
         let total = self.conversation.total_lines(self.card_visibility);
         let visible = self.conversation_visible_rows();

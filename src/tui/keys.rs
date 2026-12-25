@@ -569,9 +569,10 @@ impl App {
             self.flash_message(self.card_visibility.presentation());
             return true;
         }
-        // Alt+O：原地展开/折叠视口内首个只读探索分组或单张工具卡（TUI-OC-06）。
+        // Alt+O：原地展开/折叠视口内首个只读探索分组或单张工具卡；
+        // 当整个轮次已折叠隐藏内部工具时，回落切换当前可见轮次的展开/收起。
         if self.bindings.matches(keymap::Action::ToolAtViewport, key) {
-            return self.toggle_tool_or_group_at_viewport();
+            return self.toggle_tool_or_group_at_viewport() || self.toggle_round_at_viewport();
         }
         // Ctrl+P：打开/关闭全局模糊 Command Palette（仅在无其他模态弹窗阻塞时打开，TUI-OC-09）。
         if self.bindings.matches(keymap::Action::Palette, key) {

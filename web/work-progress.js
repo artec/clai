@@ -57,10 +57,47 @@ function createWorkProgressTracker() {
     return sessions.get(key);
   }
 
+  function commitPendingReplay(sessionId) {
+    if (sessions.has(REPLAY_KEY)) commitReplay(sessionId);
+  }
+
+  function ensureLive(sessionId, now = performance.now()) {
+    commitPendingReplay(sessionId);
+    const bucket = ensure(sessionId);
+    if (bucket.status !== 'running') {
+      bucket.status = 'running';
+      bucket.hasRun = true;
+      bucket.runStartMs = bucket.runStartMs ?? now;
+    }
+    return bucket;
+  }
+
   function materialize(newSessionId) {
-    if (!newSessionId || !sessions.has(FRESH_KEY) || sessions.has(newSessionId)) return;
-    sessions.set(newSessionId, sessions.get(FRESH_KEY));
+    if (!newSessionId || !sessions.has(FRESH_KEY)) return;
+    const fresh = sessions.get(FRESH_KEY);
     sessions.delete(FRESH_KEY);
+    const existing = sessions.get(newSessionId);
+    if (!existing) {
+      sessions.set(newSessionId, fresh);
+      return;
+    }
+    // 新会话物化时，若目标桶已先由 workflow.details 建壳，则合并 fresh 桶的实时运行态与工具轨迹。
+    if (fresh.status === 'running' || fresh.hasRun || fresh.toolCount > 0) {
+      existing.status = fresh.status;
+      existing.phase = fresh.phase;
+      existing.activeToolName = fresh.activeToolName;
+      existing.waitingKeys = fresh.waitingKeys;
+      existing.runStartMs = fresh.runStartMs ?? existing.runStartMs;
+      existing.elapsedBaseMs = Math.max(existing.elapsedBaseMs, fresh.elapsedBaseMs);
+      existing.toolCount = Math.max(existing.toolCount, fresh.toolCount);
+      if (fresh.openTools.size > 0) existing.openTools = fresh.openTools;
+      if (fresh.recentTools.length > 0) existing.recentTools = fresh.recentTools;
+      existing.hasRun = existing.hasRun || fresh.hasRun;
+    }
+    if (fresh.todos.length > 0 && existing.todos.length === 0) existing.todos = fresh.todos;
+    existing.planMode = existing.planMode || fresh.planMode;
+    existing.approvedPlan = existing.approvedPlan || fresh.approvedPlan;
+    existing.retainedPlan = existing.retainedPlan || fresh.retainedPlan;
   }
 
   function pushTrail(bucket, entry) {
@@ -174,6 +211,7 @@ function createWorkProgressTracker() {
   }
 
   function onRunStarted(sessionId, { now = performance.now() } = {}) {
+    commitPendingReplay(sessionId);
     const bucket = ensure(sessionId);
     bucket.status = 'running';
     bucket.phase = 'thinking';
@@ -184,17 +222,15 @@ function createWorkProgressTracker() {
     bucket.hasRun = true;
   }
 
-  function onModelRequested(sessionId) {
-    const bucket = ensure(sessionId);
-    if (bucket.status !== 'running') return;
+  function onModelRequested(sessionId, { now = performance.now() } = {}) {
+    const bucket = ensureLive(sessionId, now);
     bucket.phase = 'waiting_model';
     bucket.activeToolName = '';
   }
 
-  function onModelStream(sessionId, inner) {
+  function onModelStream(sessionId, inner, { now = performance.now() } = {}) {
     if (!inner || !inner.type) return;
-    const bucket = ensure(sessionId);
-    if (bucket.status !== 'running') return;
+    const bucket = ensureLive(sessionId, now);
     if (inner.type === 'text_delta' || inner.type === 'refusal_delta') {
       bucket.phase = 'streaming';
       bucket.activeToolName = '';
@@ -208,40 +244,41 @@ function createWorkProgressTracker() {
   }
 
   function onToolRequested(sessionId, { id = null, tool = '', now = performance.now() } = {}) {
-    const bucket = ensure(sessionId);
+    const bucket = ensureLive(sessionId, now);
     const name = String(tool || '');
     bucket.toolCount += 1;
     const entry = { id, tool: name, status: 'running', startedAt: now, durationMs: null };
     if (id) bucket.openTools.set(id, entry);
     pushTrail(bucket, entry);
-    if (bucket.status === 'running') {
-      bucket.phase = 'tool';
-      bucket.activeToolName = name;
-    }
+    bucket.phase = 'tool';
+    bucket.activeToolName = name;
   }
 
-  function onToolStarted(sessionId, { tool = '' } = {}) {
-    const bucket = ensure(sessionId);
-    if (bucket.status !== 'running') return;
+  function onToolStarted(sessionId, { tool = '', now = performance.now() } = {}) {
+    const bucket = ensureLive(sessionId, now);
     bucket.phase = 'tool';
     if (tool) bucket.activeToolName = String(tool);
   }
 
   function onToolFinished(sessionId, opts) {
+    commitPendingReplay(sessionId);
     settleTool(ensure(sessionId), opts);
   }
 
   function onPermissionDenied(sessionId, opts) {
+    commitPendingReplay(sessionId);
     settleTool(ensure(sessionId), { ...opts, isError: true });
   }
 
   function onWaitingChange(sessionId, { key = 'default', waiting = false, kind = 'waiting' } = {}) {
+    commitPendingReplay(sessionId);
     const bucket = ensure(sessionId);
     if (waiting) bucket.waitingKeys.set(String(key), kind);
     else bucket.waitingKeys.delete(String(key));
   }
 
   function onRunFinished(sessionId, { type = 'run_completed', now = performance.now() } = {}) {
+    commitPendingReplay(sessionId);
     const bucket = ensure(sessionId);
     if (bucket.runStartMs != null) {
       bucket.elapsedBaseMs += Math.max(0, now - bucket.runStartMs);
@@ -258,6 +295,29 @@ function createWorkProgressTracker() {
     bucket.status = type === 'run_failed' ? 'error' : type === 'run_cancelled' ? 'stopped' : 'complete';
     bucket.phase = 'idle';
     bucket.activeToolName = '';
+  }
+
+  function syncActiveRun(sessionId, activeRun, { now = performance.now(), wallNow = Date.now() } = {}) {
+    if (!activeRun) return;
+    commitPendingReplay(sessionId);
+    const bucket = ensure(sessionId);
+    bucket.status = 'running';
+    bucket.hasRun = true;
+    if (bucket.phase === 'idle') {
+      const open = [...bucket.openTools.values()].at(-1);
+      if (open) {
+        bucket.phase = 'tool';
+        bucket.activeToolName = open.tool;
+      } else {
+        bucket.phase = 'thinking';
+      }
+    }
+    if (bucket.runStartMs == null) {
+      const started = Number(activeRun.started);
+      bucket.runStartMs = Number.isFinite(started) && started > 0
+        ? now - Math.max(0, wallNow - started)
+        : now;
+    }
   }
 
   function syncWorkflow(sessionId, workflow, { now = performance.now(), runActive = false } = {}) {
@@ -339,6 +399,7 @@ function createWorkProgressTracker() {
     onPermissionDenied,
     onWaitingChange,
     onRunFinished,
+    syncActiveRun,
     syncWorkflow,
     snapshot,
   };
@@ -670,9 +731,10 @@ function installWorkProgressPanel(container) {
     },
     onModelStream(inner) {
       const sid = currentSession();
-      const prevPhase = tracker.snapshot(sid).phase;
+      const prev = tracker.snapshot(sid);
       tracker.onModelStream(sid, inner);
-      if (tracker.snapshot(sid).phase !== prevPhase) render();
+      const next = tracker.snapshot(sid);
+      if (next.phase !== prev.phase || next.status !== prev.status) render();
     },
     onToolRequested(event) {
       tracker.onToolRequested(currentSession(), {
@@ -704,6 +766,10 @@ function installWorkProgressPanel(container) {
     },
     onRunFinished(event) {
       tracker.onRunFinished(currentSession(), { type: event?.type || 'run_completed' });
+      render();
+    },
+    syncActiveRun(activeRun) {
+      tracker.syncActiveRun(currentSession(), activeRun);
       render();
     },
     syncWorkflow(workflow) {

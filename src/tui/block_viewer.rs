@@ -290,11 +290,13 @@ impl super::App {
                 });
                 true
             }
-            KeyCode::Enter | KeyCode::Char(' ') | KeyCode::Char('v')
-                if focused
-                    && (key.modifiers.is_empty() && key.code != KeyCode::Char('v')
-                        || alt && key.code == KeyCode::Char('v')) =>
-            {
+            KeyCode::Enter | KeyCode::Char(' ') if focused && key.modifiers.is_empty() => {
+                if !self.toggle_focused_fold() {
+                    self.open_focused_block();
+                }
+                true
+            }
+            KeyCode::Char('v') if focused && alt => {
                 self.open_focused_block();
                 true
             }
@@ -396,6 +398,24 @@ impl super::App {
             .iter()
             .find(|s| s.key == key)
             .map(|s| self.conversation.span_plain(s))
+    }
+
+    fn toggle_focused_fold(&mut self) -> bool {
+        let Some(key) = self.layout.block_focus else {
+            return false;
+        };
+        let width = super::selection::conversation_wrap_width(self.conversation_area);
+        self.conversation
+            .set_rounds_context(self.conversation_has_more);
+        self.conversation.ensure_rendered(width);
+        let Some(anchor_row) = self
+            .conversation
+            .toggle_focused_fold_by_key(key, self.card_visibility)
+        else {
+            return false;
+        };
+        self.reanchor_conversation_after_toggle(anchor_row);
+        true
     }
 
     pub(super) fn open_focused_block(&mut self) {

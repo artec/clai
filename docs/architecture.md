@@ -1493,9 +1493,12 @@ re-arms a new cache with the new generation. The full bounded message outline
 travels on `subscribed` and refreshes again at each durable `prompt.settled`
 boundary, so live navigation never guesses journal sequence numbers.
 Replay `assistant_message` events whose model step also called tools carry
-`phase: "commentary"`; clients keep that text inside the round's process fold
-and never choose it as the final answer. The phase is derived from
-`tool_calls`; the journal's `assistant/message` payload is unchanged.
+`phase: "commentary"`; in the default summary view, clients show that prose
+progress text while a round is running (keeping thinking and tool operations
+folded behind the round's expandable control), move it into the round's process
+fold once the round settles, and never choose it as the final answer. The phase
+is derived from `tool_calls`; the journal's `assistant/message` payload is
+unchanged.
 
 When a run is active, reconnect replays history strictly before its initial
 admitted user-message sequence, then the complete captured run-event prefix

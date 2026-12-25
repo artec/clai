@@ -30,16 +30,18 @@ pub fn tool_action(tool: &str) -> UiMessage {
         "ui_tree" => "web.tool_action.ui_tree",
         "ui_wait" => "web.tool_action.ui_wait",
         "ui_act" => "web.tool_action.ui_act",
-        "search" => "web.tool_action.search_files",
+        "search" | "grep_search" => "web.tool_action.search_files",
         "tool_output_search" => "web.tool_action.search_tool_output",
         // apply_patch 已于 2026-11-08 退役;该 arm 保留用于历史会话回放
         // 的展示映射(旧 journal 中的 tool/call 仍按名渲染)。
         "edit_file" | "apply_patch" => "web.tool_action.edit_file",
         "write_file" | "acp.write_text_file" => "web.tool_action.write_file",
-        "run_command" | "acp.terminal" => "web.tool_action.run_command",
+        "run_command" | "exec_command" | "write_stdin" | "acp.terminal" => {
+            "web.tool_action.run_command"
+        }
         "view_image" => "web.tool_action.view_image",
         "ask_user" | "ask_user_question" => "web.tool_action.ask_user",
-        "update_plan" => "web.tool_action.update_plan",
+        "update_plan" | "todo_write" => "web.tool_action.update_plan",
         "exit_plan_mode" => "web.tool_action.finish_plan",
         "request_plan_mode" => "web.tool_action.request_plan_mode",
         "propose_goal" => "web.tool_action.propose_goal",

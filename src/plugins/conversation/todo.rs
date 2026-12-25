@@ -32,13 +32,15 @@ const DESCRIPTOR: PluginDescriptor = PluginDescriptor {
 };
 
 // 简明任务规划规范：由 builtin.todo 自身持有，卸载/禁用时自动随租约撤回。
-pub(crate) const TODO_WORKFLOW_GUIDANCE: &str = "For multi-step, multi-file, or multi-turn tasks \
-    (roughly 3 or more distinct steps, or any non-trivial implementation, debugging, or \
-    refactoring work), call `todo_write` early to plan the ordered steps before starting \
-    substantial edits or commands; if a task grows into multiple steps mid-way, add a \
-    checklist as soon as you recognize the scope. Mark the active step `in_progress`, \
-    update statuses promptly as steps finish, and mark every completed step `completed` \
-    before the final reply. Skip `todo_write` for trivial single-step questions or one-off lookups.";
+pub(crate) const TODO_WORKFLOW_GUIDANCE: &str = "Make task planning your default workflow for \
+    any work that takes more than one quick step—including investigation, debugging, research, \
+    multi-file edits, testing, and verification. When a task has multiple steps, call `todo_write` \
+    early to plan the ordered steps (3–8 concise, concrete items) before starting substantial \
+    edits or commands, because this powers the user's live Task Progress checklist; if a task \
+    grows into multiple steps mid-way, add or revise the checklist right away. Keep the active \
+    step `in_progress`, update statuses promptly as each step finishes, and mark every completed \
+    step `completed` before the final reply. Skip `todo_write` only for trivial direct answers \
+    or single one-off lookups.";
 
 pub(crate) struct TodoPlugin;
 
@@ -98,10 +100,12 @@ impl Tool for TodoWriteTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition {
             name: "todo_write".into(),
-            description: "Maintain this session's visible task checklist. For non-trivial \
-                 multi-step work, call early to plan ordered steps (`pending` / `in_progress` / \
-                 `completed`) and update promptly as steps finish. Submit the complete list every \
-                 time (full-replacement semantics); omitted entries are dropped."
+            description: "Maintain the user's live Task Progress checklist for this session. \
+                 Prefer calling this early for any multi-step work (investigation, research, \
+                 debugging, coding, or verification) to break work into ordered steps (`pending` / \
+                 `in_progress` / `completed`), keep the current step `in_progress`, and update \
+                 promptly as each step finishes. Submit the complete list every time \
+                 (full-replacement semantics); omitted entries are dropped."
                 .into(),
             input_schema: json!({
                 "type": "object",

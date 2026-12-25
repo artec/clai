@@ -228,9 +228,13 @@ impl App {
             .pointer
             .is_some_and(|(x, y)| stop.contains((x, y).into()));
         let mut line = if let Some(phase) = self.phases.phase {
-            phase_line_localized(
+            let label = self
+                .phases
+                .resolve_label(Instant::now(), self.cancel_requested, self.locale);
+            phase_line_with_label_localized(
                 tick,
                 phase,
+                &label,
                 self.phase_elapsed(),
                 self.run_elapsed(),
                 self.conversation.pending_steering_count(),

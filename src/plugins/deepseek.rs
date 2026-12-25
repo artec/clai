@@ -111,12 +111,13 @@ const REMINDER_WEEKDAYS: [[&str; 7]; 8] = [
 /// third-party hosted DeepSeek routes). Keeps CLAT's cross-vendor 5-section
 /// default prompt untouched and never assumes L3 official-only endpoints.
 const DEEPSEEK_FAMILY_GUIDANCE: &str = "DeepSeek model-family execution discipline: \
-    When inspecting or modifying the project, emit structured tool calls with exact schema keys \
-    instead of describing intended tool calls in prose, and batch independent read-only tool \
-    calls in parallel when helpful. After a tool error, diagnose the root cause before retrying \
-    with a changed input. Reply in the user's language, keep pre-tool commentary to one short \
-    sentence, and treat the latest tail context and compacted summaries as authoritative state \
-    without repeating superseded history.";
+    Emit structured tool calls with exact schema keys instead of describing intended calls in \
+    prose, batch independent read-only calls in parallel, and plan multi-step work early with \
+    the task-checklist tool when available. After any tool error, diagnose the root cause \
+    before retrying with a changed input. Reply in the user's language with concise \
+    plain-language checkpoint updates (1–3 sentences) stating concrete new findings or changes \
+    rather than generic filler, since tools and thinking stay hidden by default, and treat \
+    tail context and compacted summaries as authoritative without repeating superseded history.";
 
 /// Supported reminder languages matching DSH `packages/context/latest-reminder`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

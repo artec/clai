@@ -133,3 +133,47 @@ test('replay staging commits cleanly to target session without corrupting previo
   assert.equal(snapA.toolCount, 1);
   assert.equal(snapA.elapsedMs, 1000);
 });
+
+test('fresh session materialization and mid-run reconnect preserve live progress sync', () => {
+  const { createWorkProgressTracker } = loadWorkProgress();
+  const tracker = createWorkProgressTracker();
+
+  // 1. 新会话首轮运行在 sessionId 尚未物化时启动，随后 workflow 先建壳，再物化到真实 sessionId。
+  tracker.onRunStarted(null, { now: 1000 });
+  tracker.onToolRequested(null, { id: 'c1', tool: 'read_file', now: 1200 });
+  tracker.syncWorkflow('sess-fresh-1', {
+    busy: true,
+    todos: [{ content: '检查配置', status: 'in_progress' }],
+  }, { now: 1250, runActive: true });
+  tracker.materialize('sess-fresh-1');
+
+  // 物化后后续实时事件继续驱动同一真实会话，不再掉回 idle。
+  tracker.onToolFinished('sess-fresh-1', { id: 'c1', tool: 'read_file', isError: false, now: 1500 });
+  tracker.onModelRequested('sess-fresh-1', { now: 1550 });
+  let snap = tracker.snapshot('sess-fresh-1', 2000);
+  assert.equal(snap.status, 'running');
+  assert.equal(snap.phase, 'waiting_model');
+  assert.equal(snap.orbMode, 'connecting');
+  assert.equal(snap.toolCount, 1);
+  assert.equal(snap.total, 1);
+  assert.equal(snap.elapsedMs, 1000);
+
+  // 2. 重连进入运行中会话：未收到 run_started 时，syncActiveRun 与实时事件均可激活运行态且不被残留 replay 桶遮蔽。
+  tracker.resetReplay();
+  tracker.onReplayEvent({ type: 'user_message', time_ms: 50_000 });
+  tracker.onReplayEvent({ type: 'tool_requested', time_ms: 50_100, call: { id: 'r1', name: 'search' } });
+  tracker.syncActiveRun('sess-reconn', { started: 95_000 }, { now: 10_000, wallNow: 100_000 });
+  snap = tracker.snapshot('sess-reconn', 12_000);
+  assert.equal(snap.status, 'running');
+  assert.equal(snap.phase, 'tool');
+  assert.equal(snap.activeToolName, 'search');
+  assert.equal(snap.orbMode, 'searching');
+  assert.equal(snap.elapsedMs, 7000);
+
+  tracker.onToolFinished('sess-reconn', { id: 'r1', tool: 'search', isError: false, now: 12_500 });
+  tracker.onModelStream('sess-reconn', { type: 'text_delta', delta: '结论如下' }, { now: 12_800 });
+  snap = tracker.snapshot('sess-reconn', 13_000);
+  assert.equal(snap.status, 'running');
+  assert.equal(snap.phase, 'streaming');
+  assert.equal(snap.orbMode, 'composing');
+});

@@ -1650,7 +1650,18 @@ impl App {
                     _ => {}
                 }
             }
-            "tool/call" => self.phases.advance(Phase::ExecutingTools),
+            "tool/call" => {
+                if let Some(name) = event
+                    .data
+                    .get("name")
+                    .or_else(|| event.data.get("tool"))
+                    .and_then(Value::as_str)
+                {
+                    self.phases.tool_requested(name);
+                } else {
+                    self.phases.advance(Phase::ExecutingTools);
+                }
+            }
             _ => {}
         }
         if event.event_type == "assistant/message"

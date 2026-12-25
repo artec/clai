@@ -290,10 +290,15 @@ fn shows_round_fold(items: &[(ConversationItem, ItemCache)], index: usize) -> bo
     let Some(header) = cache.round_header.as_ref() else {
         return false;
     };
-    let Some((_, end)) = header.settled_fold() else {
-        return false;
-    };
-    !fold_counts(items, index, end, header.folds_failed_tools()).is_empty()
+    let (_, end) = header.fold_control();
+    !fold_counts(
+        items,
+        index,
+        end,
+        header.is_running(),
+        header.folds_failed_tools(),
+    )
+    .is_empty()
 }
 
 const FOLD_KEYS: [&str; 10] = [
@@ -334,11 +339,12 @@ impl FoldCounts {
 }
 
 /// Counts exactly the members the round hide pass conceals. Thoughts are
-/// hidden assistant turns, plus reasoning kept off a still-visible final reply.
+/// hidden assistant turns, plus reasoning kept off still-visible prose replies.
 fn fold_counts(
     items: &[(ConversationItem, ItemCache)],
     start: usize,
     end: usize,
+    running: bool,
     fold_failed_tools: bool,
 ) -> FoldCounts {
     let end = end.min(items.len());
@@ -346,31 +352,43 @@ fn fold_counts(
     if start >= end {
         return FoldCounts(counts);
     }
-    let final_answer = (start + 1..end).rev().find(|&index| {
-        matches!(&items[index].0, ConversationItem::Assistant { text, tool_calls, .. } if !text.trim().is_empty() && tool_calls.is_empty())
-    });
+    let final_answer = (!running).then(|| {
+        (start + 1..end).rev().find(|&index| {
+            matches!(&items[index].0, ConversationItem::Assistant { text, tool_calls, .. } if !text.trim().is_empty() && tool_calls.is_empty())
+        })
+    }).flatten();
     for (index, item) in items.iter().enumerate().take(end).skip(start + 1) {
         match &item.0 {
-            ConversationItem::Assistant { reasoning, .. } if Some(index) == final_answer => {
-                if reasoning
-                    .as_ref()
-                    .is_some_and(|value| !value.trim().is_empty())
-                {
+            ConversationItem::Assistant { reasoning, .. } => {
+                let has_reasoning = reasoning.as_deref().is_some_and(|v| !v.trim().is_empty());
+                if running {
+                    if has_reasoning {
+                        counts[0] += 1;
+                    }
+                } else if Some(index) == final_answer {
+                    if has_reasoning {
+                        counts[0] += 1;
+                    }
+                } else {
                     counts[0] += 1;
                 }
             }
-            ConversationItem::Assistant { .. } => counts[0] += 1,
-            ConversationItem::ToolCard {
-                tool,
-                state: CardState::Settled { is_error, .. },
-                ..
-            } if !is_error || fold_failed_tools => {
-                if let Some(bucket) = fold_bucket(tool) {
-                    if *is_error {
-                        counts[9] += 1;
-                    } else {
-                        counts[bucket] += 1;
+            ConversationItem::ToolCard { tool, state, .. } => {
+                let Some(bucket) = fold_bucket(tool) else {
+                    continue;
+                };
+                match state {
+                    CardState::Pending if running => counts[bucket] += 1,
+                    CardState::Settled { is_error, .. }
+                        if running || !is_error || fold_failed_tools =>
+                    {
+                        if *is_error {
+                            counts[9] += 1;
+                        } else {
+                            counts[bucket] += 1;
+                        }
                     }
+                    _ => {}
                 }
             }
             _ => {}
@@ -383,7 +401,7 @@ fn fold_bucket(tool: &str) -> Option<usize> {
     let name = tool.rsplit(":host:").next().unwrap_or(tool);
     match name {
         "ask_user" | "exit_plan_mode" => None,
-        "run_command" => Some(1),
+        "run_command" | "exec_command" | "write_stdin" => Some(1),
         "bash" | "shell" => Some(2),
         "read_file" | "view_image" | "session_event_read" | "read_task" => Some(3),
         "search"
@@ -393,7 +411,7 @@ fn fold_bucket(tool: &str) -> Option<usize> {
         | "tool_output_search" => Some(4),
         "list_files" | "list_dir" | "job_list" | "schedule_list" | "ui_apps"
         | "query_capabilities" => Some(5),
-        "edit_file" | "write_file" => Some(6),
+        "edit_file" | "write_file" | "apply_patch" => Some(6),
         "web_search" | "web_search_prime" | "web_fetch" => Some(7),
         _ => Some(8),
     }
@@ -405,15 +423,14 @@ fn render_round_fold(
     locale: LocaleContext,
 ) -> Line<'static> {
     let header = items[start].1.round_header.as_ref();
-    let (expanded, end) = header
-        .and_then(|header| header.settled_fold())
-        .unwrap_or((false, start));
+    let (expanded, end) = header.map_or((false, start), |header| header.fold_control());
+    let running = header.is_some_and(|header| header.is_running());
     let fold_failed = header.is_some_and(|header| header.folds_failed_tools());
     let mark = if expanded { "- " } else { "+ " };
     Line::from(Span::styled(
         format!(
             "{mark}{}",
-            fold_counts(items, start, end, fold_failed).label(locale)
+            fold_counts(items, start, end, running, fold_failed).label(locale)
         ),
         theme::style(theme::Role::Dim),
     ))

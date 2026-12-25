@@ -49,14 +49,14 @@ pub(super) const KIMI_FOR_CODING: ModelPreset = ModelPreset {
 ///   输出——与 TC-2 钉值同口径，参数零变化）。旧 `hy4-preview` 不留
 ///   兼容别名（SF-1/K3.1 同款零回退纪律），持久化引用旧 id 的存量
 ///   配置不再解析为预设；
-/// - thinking 服务端常开（reasoning_content 恒在，disabled 被静默
-///   忽略，TC-0 实证）。GA 调用指南在 TokenHub 平台 API 上文档化了
-///   `reasoning_effort`（hy4/hy4-preview/hy3 默认 high），但那是
-///   `/v1` 按量端点；plan/v3 订阅端点未经重新探针，TC-0 结论
-///   （effort 无可复现效果、无效值静默接受）仍是我们对该端点的最近
-///   实证 → 预设不发 thinking 对象、不发 reasoning_effort（服务端
-///   默认即 high，语义等价），Shift+Tab 维持无档位（待对 plan/v3
-///   重新探针后再评估开档）；
+/// - thinking 由服务端控制：2026-11-30 GA 复测与 2026-12-25 受控复测
+///   均确认 plan/v3 上 `reasoning_effort: "none"` / `thinking.type:
+///   disabled` 可关闭思考（reasoning_tokens = 0）；`low`/`medium`/
+///   `high`/`xhigh`/`max` 均被接受但重复配对采样无稳定单调强度梯度，
+///   非法值返回 400 → 前台预设不发 thinking 对象、不发 reasoning_effort，
+///   由服务端默认控制；Shift+Tab 维持无档位（thinking.rs Tencent 阶梯）。
+///   内部轻量文本任务经 `internal_text_config` 对伴生 `hy4-flash` 发送
+///   `reasoning_effort: "none"` 关闭思考以降低 token、加快速度；
 /// - output_limit 65,536：网关无上限校验（1,048,576 也受理）、
 ///   max_tokens 遵守（64→length@64），最长自然生成实测 44,240
 ///   token——取其上的下一个 2 的幂留余量；GA 官方表 64k 最大输出

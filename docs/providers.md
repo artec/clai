@@ -61,57 +61,57 @@ them) and all remaining built-in presets with the OpenAI-compatible adapter:
 | DeepSeek V4.0 Pro | `deepseek-v4-pro` | 1M | 384K | `max` |
 | DeepSeek V4.1 Flash (OpenAI) | `deepseek-flash` | 1M | 384K | `max` |
 | DeepSeek V4.0 Pro (OpenAI) | `deepseek-v4-pro` | 1M | 384K | `max` |
-| GLM 5.4 Coding Plan | `glm-5.4` | 1M | 128K | `high` |
-| GLM 5.3 Coding Plan | `glm-5.3` | 1M | 128K | `high` |
-| GLM 5.3 Flash | `glm-5.3-flash` | 1M | 128K | `high` |
-| Kimi K3.1 Pro Coding Plan | `k3.1-pro` | 1M | 128K | `high` |
-| Kimi K3.1 Pro Highspeed · Kimi Coding Plan | `k3.1-pro-highspeed` | 1M | 128K | `high` |
+| GLM 5.4 Coding Plan | `glm-5.4` | 1M | 128K | `max` |
+| GLM 5.3 Coding Plan | `glm-5.3` | 1M | 128K | `max` |
+| GLM 5.3 Flash | `glm-5.3-flash` | 1M | 128K | `max` |
+| Kimi K3.1 Pro Coding Plan | `k3.1-pro` | 1M | 128K | `max` |
+| Kimi K3.1 Pro Highspeed · Kimi Coding Plan | `k3.1-pro-highspeed` | 1M | 128K | `max` |
 | Kimi K3.2 Flash · Kimi Coding Plan | `k3.2-flash` | 1M | 128K | `max` |
-| Kimi for Coding · Kimi Coding Plan | `kimi-for-coding` | 1M | 128K | `high` |
-| MiniMax M4 · MiniMax M Plan | `minimax-m4` | 1M | 256K | `high` |
-| MiniMax M3.1 Flash · MiniMax M Plan | `minimax-m3.1-flash` | 1M | 512K | `high` |
-| DeepSeek V4.1 Flash · MiniMax M Plan | `minimax-deepseek-flash` | 1M | 384K | `high` |
-| Qwen4 Max Token Plan | `qwen4-max` | 1M | 128K | `medium` |
-| Qwen3.8 Max Token Plan | `qwen3.8-max` | 1M | 128K | `medium` |
-| Qwen3.8 Flash Token Plan | `qwen3.8-flash` | 1M | 128K | `medium` |
-| DeepSeek V4.1 Flash · Qwen Token Plan | `deepseek-v4.1-flash-1214` | 1M | 384K | `high` |
-| DeepSeek V4.0 Pro · Qwen Token Plan | `deepseek-v4-pro-0813` | 1M | 384K | `high` |
-| GLM 5.3 · Qwen Token Plan | `qwen-glm-5.3` | 1M | 128K | `high` |
-| Hy 4 · Hy Token Plan | `hy4` | 1M | 64K | — (always on) |
-| Hy 4 Flash · Hy Token Plan | `hy4-flash` | 1M | 64K | — (always on) |
-| DeepSeek V4.1 Flash · Hy Common | `hy-deepseek-v4.1-flash-1214` | 1M | 384K | — (always on) |
-| GLM 5.4 · Hy Common | `hy-glm-5.4` | 1M | 128K | — (always on) |
-| GLM 5.3 · Hy Common | `hy-glm-5.3` | 1M | 128K | — (always on) |
-| GLM 5.3 Flash · Hy Common | `hy-glm-5.3-flash` | 1M | 128K | — (always on) |
-| Kimi K3.1 Pro · Hy Common | `hy-k3.1-pro` | 1M | 128K | — (always on) |
-| Kimi K3 · Hy Common | `hy-k3` | 1M | 128K | — (always on) |
-| MiniMax M4 · Hy Common | `hy-minimax-m4` | 1M | 256K | — (always on) |
-| MiniMax M3.1 Flash · Hy Common | `hy-minimax-m3.1-flash` | 1M | 128K | — (always on) |
-| Step 5 · Hy Common | `hy-step-5` | 1M | 64K | — (always on) |
+| Kimi for Coding · Kimi Coding Plan | `kimi-for-coding` | 1M | 128K | `max` |
+| MiniMax M4 · MiniMax M Plan | `minimax-m4` | 1M | 256K | `max` |
+| MiniMax M3.1 Flash · MiniMax M Plan | `minimax-m3.1-flash` | 1M | 512K | `max` |
+| DeepSeek V4.1 Flash · MiniMax M Plan | `minimax-deepseek-flash` | 1M | 384K | `max` |
+| Qwen4 Max Token Plan | `qwen4-max` | 1M | 128K | `xhigh` |
+| Qwen3.8 Max Token Plan | `qwen3.8-max` | 1M | 128K | `xhigh` |
+| Qwen3.8 Flash Token Plan | `qwen3.8-flash` | 1M | 128K | `xhigh` |
+| DeepSeek V4.1 Flash · Qwen Token Plan | `deepseek-v4.1-flash-1214` | 1M | 384K | `max` |
+| DeepSeek V4.0 Pro · Qwen Token Plan | `deepseek-v4-pro-0813` | 1M | 384K | `max` |
+| GLM 5.3 · Qwen Token Plan | `qwen-glm-5.3` | 1M | 128K | `max` |
+| Hy 4 · Hy Token Plan | `hy4` | 1M | 64K | — (server default) |
+| Hy 4 Flash · Hy Token Plan | `hy4-flash` | 1M | 64K | — (server default) |
+| DeepSeek V4.1 Flash · Hy Common | `hy-deepseek-v4.1-flash-1214` | 1M | 384K | — (server default) |
+| GLM 5.4 · Hy Common | `hy-glm-5.4` | 1M | 128K | — (server default) |
+| GLM 5.3 · Hy Common | `hy-glm-5.3` | 1M | 128K | — (server default) |
+| GLM 5.3 Flash · Hy Common | `hy-glm-5.3-flash` | 1M | 128K | — (server default) |
+| Kimi K3.1 Pro · Hy Common | `hy-k3.1-pro` | 1M | 128K | — (server default) |
+| Kimi K3 · Hy Common | `hy-k3` | 1M | 128K | — (server default) |
+| MiniMax M4 · Hy Common | `hy-minimax-m4` | 1M | 256K | — (server default) |
+| MiniMax M3.1 Flash · Hy Common | `hy-minimax-m3.1-flash` | 1M | 128K | — (server default) |
+| Step 5 · Hy Common | `hy-step-5` | 1M | 64K | — (server default) |
 | Doubao Seed 2.1 Pro · VA Token Plan | `va-doubao-seed-2.1-pro` | 1M | 256K | `high` |
 | Doubao Seed 2.1 Lite · VA Token Plan | `va-doubao-seed-2.1-lite` | 1M | 256K | `high` |
-| GLM 5.3 · VA Token Plan | `va-glm-5.3` | 1M | 128K | `high` |
-| GLM 5.3 Flash · VA Token Plan | `va-glm-5.3-flash` | 1M | 128K | `high` |
-| DeepSeek V4.1 Flash · VA Token Plan | `va-deepseek-v4.1-flash` | 1M | 384K | `high` |
-| DeepSeek V4.0 Pro · VA Token Plan | `va-deepseek-v4-pro` | 1M | 384K | `high` |
-| Kimi K3.1 Pro · VA Token Plan | `va-kimi-k3.1-pro` | 1M | 128K | `high` |
+| GLM 5.3 · VA Token Plan | `va-glm-5.3` | 1M | 128K | `max` |
+| GLM 5.3 Flash · VA Token Plan | `va-glm-5.3-flash` | 1M | 128K | `max` |
+| DeepSeek V4.1 Flash · VA Token Plan | `va-deepseek-v4.1-flash` | 1M | 384K | `max` |
+| DeepSeek V4.0 Pro · VA Token Plan | `va-deepseek-v4-pro` | 1M | 384K | `max` |
+| Kimi K3.1 Pro · VA Token Plan | `va-kimi-k3.1-pro` | 1M | 128K | `max` |
 | Kimi K3.2 Flash · VA Token Plan | `va-kimi-k3.2-flash` | 1M | 128K | `max` |
-| MiniMax M4 · VA Token Plan | `va-minimax-m4` | 1M | 256K | `high` |
-| DeepSeek V4 Pro · OpenCode Go | `opencode-deepseek-v4-pro` | 1M | 384K | `high` |
-| DeepSeek V4.1 Flash · OpenCode Go | `opencode-deepseek-v4.1-flash` | 1M | 384K | `high` |
-| Kimi K3.1 Pro · OpenCode Go | `opencode-kimi-k3.1-pro` | 1M | 256K | `high` |
-| Kimi K3 · OpenCode Go | `opencode-kimi-k3` | 1M | 256K | `max` |
-| GLM 5.3 · OpenCode Go | `opencode-glm-5.3` | 1M | 128K | `high` |
-| GLM 5.3 Flash · OpenCode Go | `opencode-glm-5.3-flash` | 1M | 128K | `high` |
+| MiniMax M4 · VA Token Plan | `va-minimax-m4` | 1M | 256K | `max` |
+| DeepSeek V4 Pro · OpenCode Go | `opencode-deepseek-v4-pro` | 1M | 384K | `max` |
+| DeepSeek V4.1 Flash · OpenCode Go | `opencode-deepseek-v4.1-flash` | 1M | 384K | `max` |
+| Kimi K3.1 Pro · OpenCode Go | `opencode-kimi-k3.1-pro` | 1M | 256K | `max` |
+| Kimi K3.2 Flash · OpenCode Go | `opencode-kimi-k3.2-flash` | 1M | 256K | `max` |
+| GLM 5.3 · OpenCode Go | `opencode-glm-5.3` | 1M | 128K | `max` |
+| GLM 5.3 Flash · OpenCode Go | `opencode-glm-5.3-flash` | 1M | 128K | `max` |
 | Qwen4 Max · OpenCode Go | `opencode-qwen4-max` | 1M | 262K | `high` |
-| Qwen3.8 Flash · OpenCode Go | `opencode-qwen3.8-flash` | 1M | 128K | `medium` |
-| MiniMax M4 · OpenCode Go | `opencode-minimax-m4` | 1M | 256K | `high` |
-| MiniMax M3.1 Flash · OpenCode Go | `opencode-minimax-m3.1-flash` | 1M | 512K | `high` |
+| Qwen3.8 Flash · OpenCode Go | `opencode-qwen3.8-flash` | 1M | 128K | `low` |
+| MiniMax M4 · OpenCode Go | `opencode-minimax-m4` | 1M | 256K | `max` |
+| MiniMax M3.1 Flash · OpenCode Go | `opencode-minimax-m3.1-flash` | 1M | 512K | `max` |
 | Step 5 · OpenCode Go | `opencode-step-5` | 1M | 64K | — (no effort array) |
-| Claude Haiku 5.5 · OpenCode Go | `opencode-claude-haiku-5-5` | 1M | 128K | `medium` |
-| GPT-6 Luna · OpenCode Go | `opencode-gpt-6-luna` | 1.05M | 128K | `medium` |
-| Gemini 4 Argon · OpenCode Go | `opencode-gemini-4-argon` | 1M | 64K | `medium` |
-| Grok 4.7 · OpenCode Go | `opencode-grok-4.7` | 500K | 256K | `medium` |
+| Claude Haiku 5.5 · OpenCode Go | `opencode-claude-haiku-5-5` | 1M | 128K | `max` |
+| GPT-6 Luna · OpenCode Go | `opencode-gpt-6-luna` | 1.05M | 128K | `max` |
+| Gemini 4 Argon · OpenCode Go | `opencode-gemini-4-argon` | 1M | 64K | `high` |
+| Grok 4.7 · OpenCode Go | `opencode-grok-4.7` | 500K | 256K | `high` |
 
 Vision capability is hardcoded per preset, never probed at runtime: the
 vendor-declared
@@ -397,14 +397,14 @@ qualifier, unlike `k3.1-pro`'s tier-window mechanism (262,144 on Plus,
 always-1M exception. The retired `kimi-k3` and replaced `k3` ids stay
 unresolved (the endpoint's silent fallback to the non-thinking K2.8 Preview
 for unknown ids remains a documented hazard). K3.2 Flash is always-on
-thinking: official levels low/high/max with the official default high pinned,
-and the official FAQ notes the K3.1 Pro series and K3.2 Flash reject
-thinking-off requests (changing the effort level also invalidates the
-context cache).
+thinking: official levels low/high/max with the official default high; the
+CLAT preset selects max, and the official FAQ notes the K3.1 Pro series and
+K3.2 Flash reject thinking-off requests (changing the effort level also
+invalidates the context cache).
 
 The preset uses `https://api.kimi.com/coding/v1`, top-level
 `reasoning_effort`, and automatic context caching. Low / High / Max map directly
-to the vendor ladder. `k3.1-pro`, `k3.1-pro-highspeed` and `k3` image input is
+to the vendor ladder. `k3.1-pro`, `k3.1-pro-highspeed` and `k3.2-flash` image input is
 declared by the official model documentation, so attach admission is open on
 those routes.
 
@@ -483,8 +483,8 @@ selected. The choice persists like the Kimi tier (`hyTier` in
 second owner ruling). The plan docs do
 not publish per-model context/output specs, so those presets pin each
 model's own vendor documentation values (sources per preset in
-`presets/hy_plan.rs`); thinking parameters stay unsent per the TC-0
-probe below, and the plan bills by credits per model id.
+`presets/hy_plan.rs`); thinking parameters stay unsent (server default; see
+the thinking behavior below), and the plan bills by credits per model id.
 Generate the key in the TokenHub console; the same key and URL serve both
 plans and deduct by model id.
 
@@ -548,14 +548,23 @@ Thinking behavior on `tokenhub.tencentmaas.com/plan/v3`:
   disabling thinking**. Both `reasoning_effort: "none"` and
   `thinking: {"type":"disabled"}` produce `reasoning_content = ""` and
   `reasoning_tokens = 0` (`enable_thinking: false` is still ignored).
-  `reasoning_effort` also differentiates `low` versus `high`.
-- **CLAT routing policy**: foreground chat presets for Hy continue to send no
-  thinking parameters (using server-default thinking with no `Shift+Tab`
-  ladder). One-shot internal text tasks (Git commit message generation,
-  session naming/summaries/suggestions, and quota activation probes) resolve
-  to the vendor's light companion (`hy4-flash`) when no custom utility profile
-  is configured and send `reasoning_effort: "none"` to disable thinking on
-  `hy4` and `hy4-flash`. The eight Hy Common third-party models have not been
+- **Controlled paired re-test (2026-12-25)** on `hy4` and `hy4-flash`:
+  `reasoning_effort: "none"` and `thinking: {"type":"disabled"}` again
+  produced `reasoning_tokens = 0`, `enable_thinking: false` was ignored, and
+  an invalid effort returned HTTP 400. `low`/`medium`/`high`/`xhigh`/`max`
+  were accepted, but repeated paired samples across two prompts showed no
+  stable monotonic intensity ordering (differences stayed within run-to-run
+  variance). CLAT therefore exposes no `Shift+Tab` effort ladder for Tencent
+  and sends no thinking parameters in foreground chat, leaving thinking to
+  the server default; internal utility tasks on the `hy4-flash` companion
+  send `reasoning_effort: "none"` to disable thinking.
+- **CLAT routing policy**: foreground chat presets for Hy send no thinking
+  parameters (using server-default thinking with no `Shift+Tab` ladder).
+  One-shot internal text tasks (Git commit message generation, session
+  naming/summaries/suggestions, and quota activation probes) resolve to the
+  vendor's light companion (`hy4-flash`) when no custom utility profile is
+  configured and send `reasoning_effort: "none"` to disable thinking on
+  `hy4` and `hy4-flash`. The nine Hy Common third-party models have not been
   re-probed with a Common-plan key, so they keep conservative fallback
   shaping (`low` when supported) and rely on `hy4-flash` companion routing
   plus input-scaled output limits (across naming, summaries, suggestions,
@@ -658,7 +667,7 @@ original "unified ladder" research reading was overturned by the 2026-11-19
 `/v1/models` audit — the first batch's `medium` pin was invalid on six of
 the eight open models). Each preset pins the highest CLAT ladder level its
 own model's array supports — `max` where available (DeepSeek V4 Pro/V4.1
-Flash, Kimi K3.1 Pro, GLM, MiniMax, Claude Haiku 5.5, GPT-6 Luna), `high`
+Flash, Kimi K3.1 Pro/K3.2 Flash, GLM, MiniMax, Claude Haiku 5.5, GPT-6 Luna), `high`
 for Qwen4 Max, Gemini 4 Argon, and Grok 4.7 (their ladders stop at High),
 `low` for Qwen3.8 Flash (its CLAT ladder offers only Low), and nothing for
 Step 5 (no effort array — the same send-no-ineffective-parameter precedent
@@ -744,12 +753,13 @@ per an official mapping table): each preset pins the highest tier its
 ladder offers — `high` for the Doubao 2.1 pair (its ladder stops at High)
 and `max` for the GLM/DeepSeek/Kimi/MiniMax rows. No `thinking` object is sent: the plan serves thinking-on
 defaults per family and the Kimi rows officially "do not use the thinking
-parameter". `kimi-k2.8-preview` has no thinking at all (no row in the
-effort table; Kimi's own K2.8 Preview is the non-thinking tier), so it
-sends no effort parameter. The Shift+Tab ladder is per model: Doubao 2.1
-offers Low/High (its table maps `max` back to `high`, so Max would be a
-no-op lie and is withheld), GLM/DeepSeek/Kimi K3.1 Pro offer all three
-levels, and unknown `volces.com` models get no ladder. Streaming usage is
+parameter". Kimi K3.2 Flash is always-on thinking with official
+low/high/max levels and the preset selects max; the retired
+`kimi-k2.8-preview` had no thinking row. The Shift+Tab ladder is per
+model: Doubao 2.1 offers Low/High (its table maps `max` back to `high`,
+so Max would be a no-op lie and is withheld), GLM/DeepSeek/Kimi K3.1
+Pro/Kimi K3.2 Flash offer all three levels, and unknown `volces.com`
+models get no ladder. Streaming usage is
 requested with `stream_options.include_usage`; the two DeepSeek V4.1
 Flash snapshots ignore the switch and return usage on their
 `finish_reason` chunk instead (officially documented), and
@@ -757,7 +767,7 @@ Flash snapshots ignore the switch and return usage on their
 percentage.
 
 The Lite and Pro plans share one model table (quota and TPM differ), so
-no preset carries a plan-tier gate. All eight presets send CLAT's own
+no preset carries a plan-tier gate. All nine presets send CLAT's own
 identity User-Agent
 `clat/<version>` (owner ruling 2026-12-04, same ruling as MiniMax): the
 console's usage source attribution reads the request User-Agent, and CLAT
@@ -777,7 +787,7 @@ page](https://docs.volcengine.com/docs/ark/agent-plan-personal-other-tools?lang=
 and it issues a **dedicated API key that is not interchangeable** with
 the Coding Plan key or a regular Ark key. The language-model table is
 identical to the Coding Plan's (doubao-seed / glm / deepseek / kimi
-rows), so the same eight presets ride both entries; the Agent Plan's
+rows), so the same nine presets ride both entries; the Agent Plan's
 video (Seedance, Large/Max only), image (Seedream) and voice models are
 outside CLAT's scope. **Settings → Models** shows a Coding/Agent radio on
 the VA card exactly like the GLM/MiniMax entry radios: the choice is
@@ -992,9 +1002,11 @@ Headers still wins. See the
 | High | `high` | `medium` | — | `high` | `high` | `high` |
 | Max | `max` | `xhigh` | — | `max` | `max` | `max` |
 
-Tencent Hy exposes no effective reasoning control (see above); the ladder is
-empty, `Shift+Tab` has no effect on that vendor, and the title bar shows
-`Thinking · Server` so the always-on state stays visible.
+Tencent Hy exposes no preset effort ladder (see above): CLAT sends no
+thinking parameters and lets the service use its own default, `Shift+Tab` has
+no effect on that vendor, and the title bar shows `Thinking · Server`.
+Internal utility tasks on the `hy4-flash` companion send
+`reasoning_effort: "none"` to turn thinking off.
 
 On OpenCode Go the mapping above is the vendor-wide default, and the actual
 ladder is narrowed per model from the gateway's effort arrays (see the
@@ -1007,9 +1019,10 @@ replacement; K3.2 Flash offers the full Low–Max range).
 
 On VA Token Plan the same applies with the platform's official per-model
 normalization table (see the VA Token Plan section): the Doubao 2.1 pair
-stops at High because the gateway maps `max` back to `high`, Kimi K2.8
-Preview and unknown `volces.com` models have no ladder, and the gateway
-accepts all effort spellings and normalizes them per model.
+stops at High because the gateway maps `max` back to `high`, Kimi K3.2
+Flash offers all three levels, and unknown `volces.com` models have no
+ladder; the gateway accepts all effort spellings and normalizes them per
+model.
 
 Known endpoint domains receive this mapping even for a custom profile. Unknown
 domains do not receive an inferred field. The raw Extra Body remains the
