@@ -48,6 +48,7 @@ fn active_compaction_aligns_parallel_replay_and_serial_live_without_consuming_ri
             image_parts: vec![ContentPart::Image {
                 path: "opaque-image".into(),
                 media_type: "image/png".into(),
+                meta: None,
             }],
             ..match result("recent") {
                 ModelItem::ToolResult(r) => r,

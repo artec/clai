@@ -132,11 +132,13 @@ impl OpenAiCompatibleModel {
             );
         }
         let replay_plain = messages::replay_plain_reasoning(&self.config.endpoint, &body);
+        let direct_tool_images = self.config.capabilities.accepts_image_tool_results();
         let mut mapped = messages::map_messages(
             request.instructions,
             request.items,
             &self.config.image_policy,
             replay_plain,
+            direct_tool_images,
         )?;
         let system_offset = usize::from(request.instructions.is_some());
         super::insert_request_prefix(&mut mapped, request.options, system_offset);
@@ -371,6 +373,57 @@ fn unavailable_image_part(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
+fn push_user_image_part(
+    parts: &mut Vec<Value>,
+    path: &str,
+    media_type: &str,
+    meta: Option<&crate::model::ImageHandleMeta>,
+    policy: &crate::model::ImageRequestPolicy,
+    image_failure: ImageFailureMode,
+    images_sent: &mut usize,
+    base64_total: &mut usize,
+) -> Result<(), ModelError> {
+    if *images_sent >= policy.max_images {
+        return unavailable_image_part(
+            parts,
+            format!(
+                "[image unavailable: this provider accepts at most {} images per message]",
+                policy.max_images
+            ),
+            image_failure,
+        );
+    }
+    let Some(prepared) =
+        crate::session::attachments::variants::prepare_request_image(path, media_type, policy)
+    else {
+        return unavailable_image_part(
+            parts,
+            "[image unavailable: the referenced attachment could not be read]",
+            image_failure,
+        );
+    };
+    let url = format!(
+        "data:{};base64,{}",
+        prepared.media_type,
+        base64_bytes(&prepared.bytes)
+    );
+    *base64_total = base64_total.saturating_add(url.len());
+    if *base64_total > MAX_REQUEST_IMAGE_BUDGET_BYTES {
+        return unavailable_image_part(
+            parts,
+            "[image unavailable: the message's images exceed the request image budget]",
+            image_failure,
+        );
+    }
+    *images_sent += 1;
+    if let Some(handle) = super::format_image_handle(meta, &prepared) {
+        parts.push(json!({"type": "text", "text": handle}));
+    }
+    parts.push(json!({"type": "image_url", "image_url": { "url": url }}));
+    Ok(())
+}
+
 fn user_content_with_mode(
     content: &[ContentPart],
     policy: &crate::model::ImageRequestPolicy,
@@ -387,53 +440,22 @@ fn user_content_with_mode(
     let mut base64_total = 0usize;
     for part in content {
         match part {
-            // Frontends preserve the legacy empty text block for an
-            // image-only submission. Empty multipart text is semantically
-            // inert, but some compatible APIs reject it as an invalid
-            // parameter, so omit it at the provider boundary.
             ContentPart::Text(text) if text.is_empty() => {}
-            ContentPart::Text(text) => parts.push(json!({
-                "type": "text",
-                "text": text,
-            })),
-            ContentPart::Image { path, media_type } => {
-                if images_sent >= policy.max_images {
-                    unavailable_image_part(
-                        &mut parts,
-                        format!(
-                            "[image unavailable: this provider accepts at most {} images per \
-                             message]",
-                            policy.max_images
-                        ),
-                        image_failure,
-                    )?;
-                    continue;
-                }
-                match image_data_url_for(path, media_type, policy) {
-                    Some(url) => {
-                        base64_total = base64_total.saturating_add(url.len());
-                        if base64_total > MAX_REQUEST_IMAGE_BUDGET_BYTES {
-                            // 累计预算前置：不再继续放大请求体。
-                            unavailable_image_part(
-                                &mut parts,
-                                "[image unavailable: the message's images exceed the request image budget]",
-                                image_failure,
-                            )?;
-                        } else {
-                            images_sent += 1;
-                            parts.push(json!({
-                                "type": "image_url",
-                                "image_url": { "url": url },
-                            }));
-                        }
-                    }
-                    None => unavailable_image_part(
-                        &mut parts,
-                        "[image unavailable: the referenced attachment could not be read]",
-                        image_failure,
-                    )?,
-                }
-            }
+            ContentPart::Text(text) => parts.push(json!({"type": "text", "text": text})),
+            ContentPart::Image {
+                path,
+                media_type,
+                meta,
+            } => push_user_image_part(
+                &mut parts,
+                path,
+                media_type,
+                meta.as_ref(),
+                policy,
+                image_failure,
+                &mut images_sent,
+                &mut base64_total,
+            )?,
         }
     }
     Ok(Value::Array(parts))
@@ -453,58 +475,35 @@ const MAX_REQUEST_IMAGE_BUDGET_BYTES: usize = 64 * 1024 * 1024;
 /// 句柄读（栅栏检查与读取之间的最终组件替换不再被跟随）。
 /// INV-MM2-6：读取**有界**（take 上限+1，超限即拒）——不在无界
 /// read_to_end 之后才发现超限。
+#[cfg(test)]
 pub(crate) fn image_data_url_for(
     path: &str,
     media_type: &str,
     policy: &crate::model::ImageRequestPolicy,
 ) -> Option<String> {
-    let encoded = read_verified_image_base64(path, media_type, policy)?;
-    Some(format!("data:{media_type};base64,{encoded}"))
+    let prepared =
+        crate::session::attachments::variants::prepare_request_image(path, media_type, policy)?;
+    Some(format!(
+        "data:{};base64,{}",
+        prepared.media_type,
+        base64_bytes(&prepared.bytes)
+    ))
 }
 
-/// INV-MM1-5 / INV-MM2-6 共享安全图片读取（no-follow 打开、有界读取、内容寻址、
-/// media 白名单与魔数校验）；供 OpenAI 兼容、Responses 与 DeepSeek Messages 共用。
-pub(super) fn read_verified_image_base64(
+/// INV-MM1-5 / INV-MM2-6 / INV-MMU4 共享安全图片准备（no-follow 打开、有界读取、
+/// 内容寻址、media 白名单、魔数校验与按需预览变体缓存）；供三协议适配器共用。
+pub(super) fn prepare_verified_image_base64(
     path: &str,
     media_type: &str,
     policy: &crate::model::ImageRequestPolicy,
-) -> Option<String> {
-    if !policy
-        .media_types
-        .iter()
-        .any(|allowed| allowed == media_type)
-    {
-        return None;
-    }
-    let bytes = read_attachment_nofollow(path, policy.max_bytes)?;
-    if bytes.len() as u64 > policy.max_bytes {
-        return None;
-    }
-    if !crate::media::media_type_matches_bytes(media_type, &bytes) {
-        return None;
-    }
-    Some(base64_bytes(&bytes))
-}
-
-/// 打开最终组件不跟随符号链接，再从句柄**有界**读取（上限 +1 字节：
-/// 读满即超限）。中间组件的 symlink 由会话层栅栏
-///（`fence_attachment_parts`）先行拒绝；这里是最终组件的 TOCTOU
-/// 收口。
-fn read_attachment_nofollow(path: &str, max_bytes: u64) -> Option<Vec<u8>> {
-    use std::io::Read as _;
-    let path = std::path::Path::new(path);
-    let (file, metadata) =
-        crate::session::attachments::open_private_regular_file_no_follow(path).ok()?;
-    if metadata.len() > max_bytes {
-        return None;
-    }
-    let mut bytes = Vec::with_capacity(metadata.len() as usize);
-    file.take(max_bytes.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .ok()?;
-    (bytes.len() as u64 == metadata.len()
-        && crate::session::attachments::content_address_matches(path, &bytes))
-    .then_some(bytes)
+) -> Option<(
+    crate::session::attachments::variants::PreparedRequestImage,
+    String,
+)> {
+    let prepared =
+        crate::session::attachments::variants::prepare_request_image(path, media_type, policy)?;
+    let encoded = base64_bytes(&prepared.bytes);
+    Some((prepared, encoded))
 }
 
 fn base64_bytes(bytes: &[u8]) -> String {
@@ -1200,7 +1199,7 @@ mod tests {
         items: &[ModelItem],
         policy: &crate::model::ImageRequestPolicy,
     ) -> Result<Vec<Value>, ModelError> {
-        messages::map_messages(instructions, items, policy, false)
+        messages::map_messages(instructions, items, policy, false, true)
     }
 
     use super::*;
@@ -1297,10 +1296,12 @@ mod tests {
                     ContentPart::Image {
                         path: green.display().to_string(),
                         media_type: "image/png".into(),
+                        meta: None,
                     },
                     ContentPart::Image {
                         path: yellow.display().to_string(),
                         media_type: "image/png".into(),
+                        meta: None,
                     },
                 ],
             }];
@@ -1342,6 +1343,7 @@ mod tests {
                         ContentPart::Image {
                             path: green.display().to_string(),
                             media_type: "image/png".into(),
+                            meta: None,
                         },
                     ],
                 },
@@ -1571,6 +1573,7 @@ mod tests {
                     content.push(ContentPart::Image {
                         path: path.display().to_string(),
                         media_type: media_type.into(),
+                        meta: None,
                     });
                 }
                 let preset = crate::preset_by_id("glm-5.3-flash").expect("GLM Flash preset");
@@ -1901,6 +1904,7 @@ mod tests {
                 ContentPart::Image {
                     path: image.display().to_string(),
                     media_type: "image/png".into(),
+                    meta: None,
                 },
             ],
             &crate::model::ImageRequestPolicy::default(),
@@ -1931,6 +1935,7 @@ mod tests {
                 ContentPart::Image {
                     path: image.display().to_string(),
                     media_type: "image/png".into(),
+                    meta: None,
                 },
             ],
             &crate::model::ImageRequestPolicy::default(),
@@ -1948,6 +1953,7 @@ mod tests {
                 ContentPart::Image {
                     path: "/nonexistent/probe.png".into(),
                     media_type: "image/png".into(),
+                    meta: None,
                 },
             ],
             &crate::model::ImageRequestPolicy::default(),
@@ -1974,6 +1980,7 @@ mod tests {
         let missing = || ContentPart::Image {
             path: "/nonexistent/current-image.png".into(),
             media_type: "image/png".into(),
+            meta: None,
         };
         let history = map_messages(
             None,
@@ -2055,6 +2062,7 @@ mod tests {
             None,
             &items,
             &crate::model::ImageRequestPolicy::default(),
+            true,
             true,
         )
         .expect("serialization");
@@ -2138,6 +2146,7 @@ mod tests {
             image_parts: vec![ContentPart::Image {
                 path: image.display().to_string(),
                 media_type: "image/png".into(),
+                meta: None,
             }],
         };
         let items = vec![
@@ -2167,6 +2176,127 @@ mod tests {
                 .contains(image.to_string_lossy().as_ref()),
             "provider payload must not expose the local path"
         );
+        let _ = std::fs::remove_file(image);
+    }
+
+    /// INV-MMU2 + INV-MMU3：非 GLM 第三方多模态路由不把图片塞进 `role: "tool"`，
+    /// 而是先连续输出全部纯文本 `tool` 响应，再在紧随的一条合成 `role: "user"`
+    /// 消息中带回本批全部图片与无路径句柄（若紧跟用户消息则合并为单条 `user`）。
+    #[test]
+    fn followup_user_projects_parallel_tool_images_after_all_tool_messages() {
+        let image = temp_attachment(
+            "followup-tool",
+            &crate::test_support::png_bytes(4, 4, [1, 2, 3]),
+            "png",
+        );
+        let meta = crate::model::ImageHandleMeta {
+            attachment_id: Some("att-table-1".into()),
+            display_name: Some("table_1.png".into()),
+            stored_width: Some(4),
+            stored_height: Some(4),
+            ..Default::default()
+        };
+        let items = vec![
+            ModelItem::assistant_text(""),
+            ModelItem::ToolCall(ToolCall {
+                id: "call-img-1".into(),
+                name: "view_image".into(),
+                arguments: json!({"project_relative_path": "table_1.png"}),
+            }),
+            ModelItem::ToolCall(ToolCall {
+                id: "call-read".into(),
+                name: "read_file".into(),
+                arguments: json!({"path": "README.md"}),
+            }),
+            ModelItem::ToolCall(ToolCall {
+                id: "call-img-2".into(),
+                name: "view_image".into(),
+                arguments: json!({"attachment_id": "att-table-1"}),
+            }),
+            ModelItem::ToolResult(ToolResult {
+                call_id: "call-img-1".into(),
+                tool_name: "view_image".into(),
+                output: json!({"viewed": true}),
+                is_error: false,
+                blocks: Vec::new(),
+                image_parts: vec![ContentPart::image_with_meta(
+                    image.display().to_string(),
+                    "image/png",
+                    meta.clone(),
+                )],
+            }),
+            ModelItem::ToolResult(ToolResult {
+                call_id: "call-read".into(),
+                tool_name: "read_file".into(),
+                output: json!({"content": "hello"}),
+                is_error: false,
+                blocks: Vec::new(),
+                image_parts: Vec::new(),
+            }),
+            ModelItem::ToolResult(ToolResult {
+                call_id: "call-img-2".into(),
+                tool_name: "view_image".into(),
+                output: json!({"viewed": true}),
+                is_error: false,
+                blocks: Vec::new(),
+                image_parts: vec![ContentPart::image_with_meta(
+                    image.display().to_string(),
+                    "image/png",
+                    meta,
+                )],
+            }),
+        ];
+        let mapped = messages::map_messages(
+            None,
+            &items,
+            &crate::model::ImageRequestPolicy::default(),
+            false,
+            false,
+        )
+        .expect("messages");
+        assert_eq!(mapped.len(), 5);
+        assert_eq!(mapped[0]["role"], json!("assistant"));
+        for msg in &mapped[1..=3] {
+            assert_eq!(msg["role"], json!("tool"));
+            assert!(
+                msg["content"].is_string(),
+                "third-party routes keep role:tool content as plain string"
+            );
+        }
+        assert_eq!(mapped[4]["role"], json!("user"));
+        let user_parts = mapped[4]["content"].as_array().expect("multipart user");
+        let img_count = user_parts
+            .iter()
+            .filter(|p| p["type"] == "image_url")
+            .count();
+        assert_eq!(img_count, 2);
+        let serialized = serde_json::to_string(&mapped[4]).unwrap();
+        assert!(serialized.contains("table_1.png"));
+        assert!(serialized.contains("att-table-1"));
+        assert!(
+            !serialized.contains(image.to_string_lossy().as_ref()),
+            "handle must never leak host path"
+        );
+
+        // 紧跟 steering User 消息时合并进单条 user，绝不产生连续双 user。
+        let mut with_user = items;
+        with_user.push(ModelItem::user_text("please compare row 3"));
+        let merged = messages::map_messages(
+            None,
+            &with_user,
+            &crate::model::ImageRequestPolicy::default(),
+            false,
+            false,
+        )
+        .expect("merged");
+        assert_eq!(
+            merged.len(),
+            5,
+            "tool images merge into following user turn"
+        );
+        assert_eq!(merged[4]["role"], json!("user"));
+        let last_text = merged[4]["content"].as_array().unwrap().last().unwrap();
+        assert_eq!(last_text["text"], json!("please compare row 3"));
         let _ = std::fs::remove_file(image);
     }
 
@@ -2484,6 +2614,7 @@ mod tests {
             media_types: vec!["image/png".into(), "image/jpeg".into()],
             max_images: 2,
             max_bytes: 4 * 1024 * 1024,
+            ..crate::model::ImageRequestPolicy::default()
         };
         let png = temp_attachment(
             "policy-ok",
@@ -2498,6 +2629,7 @@ mod tests {
                 ContentPart::Image {
                     path: png.display().to_string(),
                     media_type: "image/gif".into(),
+                    meta: None,
                 },
             ],
             &glp,
@@ -2523,14 +2655,17 @@ mod tests {
                 ContentPart::Image {
                     path: png.display().to_string(),
                     media_type: "image/png".into(),
+                    meta: None,
                 },
                 ContentPart::Image {
                     path: png.display().to_string(),
                     media_type: "image/png".into(),
+                    meta: None,
                 },
                 ContentPart::Image {
                     path: png.display().to_string(),
                     media_type: "image/png".into(),
+                    meta: None,
                 },
             ],
             &glp,
@@ -2553,6 +2688,7 @@ mod tests {
             media_types: vec!["image/png".into()],
             max_images: 8,
             max_bytes: 16,
+            ..crate::model::ImageRequestPolicy::default()
         };
         let mut small_bytes = b"\x89PNG\r\n\x1a\n".to_vec();
         small_bytes.resize(15, 0);
@@ -2565,10 +2701,12 @@ mod tests {
                 ContentPart::Image {
                     path: small.display().to_string(),
                     media_type: "image/png".into(),
+                    meta: None,
                 },
                 ContentPart::Image {
                     path: big.display().to_string(),
                     media_type: "image/png".into(),
+                    meta: None,
                 },
             ],
             &tiny,

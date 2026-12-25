@@ -307,17 +307,95 @@ fn dangling_call_indices(items: &[ModelItem]) -> std::collections::HashSet<usize
     dangling
 }
 
+fn flush_responses_tool_images(
+    input: &mut Vec<Value>,
+    pending_parts: &mut Vec<ContentPart>,
+    pending_reject: &mut bool,
+    policy: &crate::model::ImageRequestPolicy,
+) -> Result<(), ModelError> {
+    if pending_parts.is_empty() {
+        return Ok(());
+    }
+    let failure = if *pending_reject {
+        ImageFailureMode::RejectCurrent
+    } else {
+        ImageFailureMode::DegradeHistory
+    };
+    *pending_reject = false;
+    let parts = std::mem::take(pending_parts);
+    input.push(json!({
+        "role": "user",
+        "content": user_content_with_mode(&parts, policy, failure)?,
+    }));
+    Ok(())
+}
+
+fn push_responses_user_item(
+    input: &mut Vec<Value>,
+    content: &[ContentPart],
+    pending_tool_images: &mut Vec<ContentPart>,
+    pending_tool_reject: &mut bool,
+    image_failure: ImageFailureMode,
+    policy: &crate::model::ImageRequestPolicy,
+) -> Result<(), ModelError> {
+    let (merged, failure) = if pending_tool_images.is_empty() {
+        (content.to_vec(), image_failure)
+    } else {
+        let mut parts = std::mem::take(pending_tool_images);
+        parts.extend(content.iter().cloned());
+        let merged_failure =
+            if *pending_tool_reject || matches!(image_failure, ImageFailureMode::RejectCurrent) {
+                ImageFailureMode::RejectCurrent
+            } else {
+                ImageFailureMode::DegradeHistory
+            };
+        *pending_tool_reject = false;
+        (parts, merged_failure)
+    };
+    input.push(json!({
+        "role": "user",
+        "content": user_content_with_mode(&merged, policy, failure)?,
+    }));
+    Ok(())
+}
+
+fn push_responses_tool_result(
+    input: &mut Vec<Value>,
+    result: &ToolResult,
+    pending_tool_images: &mut Vec<ContentPart>,
+    pending_tool_reject: &mut bool,
+    image_failure: ImageFailureMode,
+) {
+    input.push(json!({
+        "type": "function_call_output",
+        "call_id": result.call_id,
+        "output": tool_output_text(result),
+    }));
+    // INV-MMU2：等本批所有 function_call_output 连续输出完后再追加一条
+    // 合成 user 图片消息，不打断并行调用配对。
+    if !result.image_parts.is_empty() {
+        if matches!(image_failure, ImageFailureMode::RejectCurrent) {
+            *pending_tool_reject = true;
+        }
+        pending_tool_images.push(ContentPart::Text(format!(
+            "[Tool image result for call {}]",
+            result.call_id
+        )));
+        pending_tool_images.extend(result.image_parts.iter().cloned());
+    }
+}
+
 fn map_input_items(
     items: &[ModelItem],
     policy: &crate::model::ImageRequestPolicy,
 ) -> Result<Vec<Value>, ModelError> {
     let mut input = Vec::new();
+    let mut pending_tool_images: Vec<ContentPart> = Vec::new();
+    let mut pending_tool_reject = false;
     let protected_start = items
         .iter()
         .rposition(|item| matches!(item, ModelItem::User { .. }))
         .unwrap_or(items.len());
-    // Responses API 要求每条 function_call 都有配对的 function_call_output；
-    // 按位置识别悬空调用并补一条诚实占位，与 Chat Completions 路径对齐。
     let dangling = dangling_call_indices(items);
     for (index, item) in items.iter().enumerate() {
         let image_failure = if index >= protected_start {
@@ -325,20 +403,27 @@ fn map_input_items(
         } else {
             ImageFailureMode::DegradeHistory
         };
+        if !matches!(item, ModelItem::ToolResult(_) | ModelItem::User { .. }) {
+            flush_responses_tool_images(
+                &mut input,
+                &mut pending_tool_images,
+                &mut pending_tool_reject,
+                policy,
+            )?;
+        }
         match item {
-            ModelItem::User { content } => input.push(json!({
-                "role": "user",
-                "content": user_content_with_mode(content, policy, image_failure)?,
-            })),
+            ModelItem::User { content } => push_responses_user_item(
+                &mut input,
+                content,
+                &mut pending_tool_images,
+                &mut pending_tool_reject,
+                image_failure,
+                policy,
+            )?,
             ModelItem::Assistant { content, .. } => {
                 let text = content_text(content);
-                // Responses API 仅在助手存在实际文本正文时输出 assistant 消息，
-                // 避免无正文工具调用步的边界项产生空消息或活体/回放前缀漂移。
                 if !text.is_empty() {
-                    input.push(json!({
-                        "role": "assistant",
-                        "content": text,
-                    }));
+                    input.push(json!({"role": "assistant", "content": text}));
                 }
             }
             ModelItem::ToolCall(call) => {
@@ -357,29 +442,25 @@ fn map_input_items(
                     }));
                 }
             }
-            ModelItem::ToolResult(result) => {
-                input.push(json!({
-                    "type": "function_call_output",
-                    "call_id": result.call_id,
-                    "output": tool_output_text(result),
-                }));
-                // Responses has no image-bearing function_call_output item.
-                // Project the typed result image as the immediately following
-                // user input item while retaining the paired textual output.
-                if !result.image_parts.is_empty() {
-                    input.push(json!({
-                        "role": "user",
-                        "content": user_content_with_mode(&result.image_parts, policy, image_failure)?,
-                    }));
-                }
-            }
+            ModelItem::ToolResult(result) => push_responses_tool_result(
+                &mut input,
+                result,
+                &mut pending_tool_images,
+                &mut pending_tool_reject,
+                image_failure,
+            ),
             ModelItem::ProviderState(state) if state.provider == "openai" => {
                 input.push(state.data.clone())
             }
             ModelItem::ProviderState(_) => {}
         }
     }
-
+    flush_responses_tool_images(
+        &mut input,
+        &mut pending_tool_images,
+        &mut pending_tool_reject,
+        policy,
+    )?;
     Ok(input)
 }
 
@@ -451,7 +532,11 @@ fn user_content_with_mode(
                 "type": "input_text",
                 "text": text,
             })),
-            ContentPart::Image { path, media_type } => {
+            ContentPart::Image {
+                path,
+                media_type,
+                meta,
+            } => {
                 if images_sent >= policy.max_images {
                     unavailable_image_part(
                         &mut parts,
@@ -463,12 +548,20 @@ fn user_content_with_mode(
                     )?;
                     continue;
                 }
-                match super::openai_compatible::image_data_url_for(path, media_type, policy) {
-                    Some(url) => {
+                match super::openai_compatible::prepare_verified_image_base64(
+                    path, media_type, policy,
+                ) {
+                    Some((prepared, encoded)) => {
                         images_sent += 1;
+                        if let Some(handle) = super::format_image_handle(meta.as_ref(), &prepared) {
+                            parts.push(json!({
+                                "type": "input_text",
+                                "text": handle,
+                            }));
+                        }
                         parts.push(json!({
                             "type": "input_image",
-                            "image_url": url,
+                            "image_url": format!("data:{};base64,{}", prepared.media_type, encoded),
                         }));
                     }
                     None => unavailable_image_part(
@@ -1161,6 +1254,7 @@ mod tests {
                 ContentPart::Image {
                     path: path.display().to_string(),
                     media_type: "image/png".into(),
+                    meta: None,
                 },
             ],
             &crate::model::ImageRequestPolicy::default(),
@@ -1202,6 +1296,7 @@ mod tests {
                 ContentPart::Image {
                     path: path.display().to_string(),
                     media_type: "image/png".into(),
+                    meta: None,
                 },
             ],
             &crate::model::ImageRequestPolicy::default(),
@@ -1220,6 +1315,7 @@ mod tests {
         let missing = || ContentPart::Image {
             path: "/nonexistent/current-image.png".into(),
             media_type: "image/png".into(),
+            meta: None,
         };
         let history = map_input_items(
             &[
@@ -1282,20 +1378,24 @@ mod tests {
             media_types: vec!["image/png".into()],
             max_images: 2,
             max_bytes: 1024,
+            ..crate::model::ImageRequestPolicy::default()
         };
         let content = user_content(
             &[
                 ContentPart::Image {
                     path: path.display().to_string(),
                     media_type: "image/png".into(),
+                    meta: None,
                 },
                 ContentPart::Image {
                     path: path.display().to_string(),
                     media_type: "image/png".into(),
+                    meta: None,
                 },
                 ContentPart::Image {
                     path: path.display().to_string(),
                     media_type: "image/png".into(),
+                    meta: None,
                 },
             ],
             &policy,
@@ -1333,6 +1433,7 @@ mod tests {
             image_parts: vec![ContentPart::Image {
                 path: path.display().to_string(),
                 media_type: "image/png".into(),
+                meta: None,
             }],
         })];
         let input =
@@ -1340,13 +1441,65 @@ mod tests {
         assert_eq!(input.len(), 2);
         assert_eq!(input[0]["type"], json!("function_call_output"));
         assert_eq!(input[1]["role"], json!("user"));
-        assert_eq!(input[1]["content"][0]["type"], json!("input_image"));
+        let parts = input[1]["content"].as_array().expect("multipart user");
+        assert_eq!(parts[0]["type"], json!("input_text"));
+        assert!(
+            parts[0]["text"]
+                .as_str()
+                .is_some_and(|t| t.contains("view-1"))
+        );
+        assert_eq!(parts[1]["type"], json!("input_image"));
         assert!(
             !serde_json::to_string(&input)
                 .unwrap()
                 .contains(path.to_string_lossy().as_ref()),
             "provider payload must not expose the local path"
         );
+
+        // 并行调用：两条 function_call_output 必须连续出现，再紧跟一条合成 user 图片消息。
+        let parallel_items = vec![
+            ModelItem::ToolResult(ToolResult {
+                call_id: "view-a".into(),
+                tool_name: "view_image".into(),
+                output: json!({"viewed": true}),
+                is_error: false,
+                blocks: Vec::new(),
+                image_parts: vec![ContentPart::image(path.display().to_string(), "image/png")],
+            }),
+            ModelItem::ToolResult(ToolResult {
+                call_id: "read-b".into(),
+                tool_name: "read_file".into(),
+                output: json!({"ok": true}),
+                is_error: false,
+                blocks: Vec::new(),
+                image_parts: Vec::new(),
+            }),
+            ModelItem::ToolResult(ToolResult {
+                call_id: "view-c".into(),
+                tool_name: "view_image".into(),
+                output: json!({"viewed": true}),
+                is_error: false,
+                blocks: Vec::new(),
+                image_parts: vec![ContentPart::image(path.display().to_string(), "image/png")],
+            }),
+        ];
+        let parallel = map_input_items(
+            &parallel_items,
+            &crate::model::ImageRequestPolicy::default(),
+        )
+        .expect("parallel input");
+        assert_eq!(parallel.len(), 4);
+        assert_eq!(parallel[0]["type"], json!("function_call_output"));
+        assert_eq!(parallel[1]["type"], json!("function_call_output"));
+        assert_eq!(parallel[2]["type"], json!("function_call_output"));
+        assert_eq!(parallel[3]["role"], json!("user"));
+        let img_count = parallel[3]["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["type"] == "input_image")
+            .count();
+        assert_eq!(img_count, 2);
         let _ = std::fs::remove_file(path);
     }
 

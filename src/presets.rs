@@ -1003,6 +1003,7 @@ impl ModelPreset {
                 .collect(),
             max_images: self.capabilities.image_max_per_message,
             max_bytes: self.capabilities.image_max_bytes,
+            preview_max_long_edge: crate::model::DEFAULT_PREVIEW_MAX_LONG_EDGE,
         }
     }
 

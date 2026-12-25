@@ -90,6 +90,7 @@ mod tests {
                     crate::model::ContentPart::Image {
                         path: "/session/blobs/valid".into(),
                         media_type: "image/png".into(),
+                        meta: None,
                     },
                 ],
             },

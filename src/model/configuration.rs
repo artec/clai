@@ -151,11 +151,18 @@ impl ModelCapabilities {
         self.input_modalities.contains(&Modality::Image) && self.image_input_verified
     }
 
-    /// Visual tool results are stricter than ordinary input: the route must
-    /// be probe-verified and explicitly accept image results as well as image
-    /// input. This single predicate drives the W5 catalog gate.
+    /// 原生 `role: "tool"` 直接内联图片的能力判定（如 GLM 实证路线）；
+    /// 未声明该能力的视觉模型由 provider adapter 通过紧随工具结果之后的
+    /// `role: "user"` 图片消息安全投递（INV-MMU2）。
     pub fn accepts_image_tool_results(&self) -> bool {
         self.accepts_image_input() && self.tool_result_modalities.contains(&Modality::Image)
+    }
+
+    /// `view_image` 工具可见性的唯一判据（INV-MMU1）：任何已验证或官方声明
+    /// 支持图片输入的模型（含全部第三方多模态预设与 `/vision-probe` 自定义模型）
+    /// 均可使用 `view_image`。
+    pub fn can_use_view_image(&self) -> bool {
+        self.accepts_image_input()
     }
 
     pub fn supports_in_history_system_updates(&self) -> bool {
@@ -167,7 +174,14 @@ impl ModelCapabilities {
     }
 }
 
-/// 请求侧图片策略（F-2/F-3/F-5 的词表冻结；MM-2 W6 请求投影消费并
+/// 请求侧整图预览长边默认上限（与高清持久原图解耦，INV-MMU4）。
+pub const DEFAULT_PREVIEW_MAX_LONG_EDGE: u32 = 2048;
+
+fn default_preview_max_long_edge() -> u32 {
+    DEFAULT_PREVIEW_MAX_LONG_EDGE
+}
+
+/// 请求侧图片策略（F-2/F-3/F-5 的词表冻结；MM-2 W6 与 MM-U3 消费并
 /// 强制）。custom 配置默认 = CLAT 全局 admission 口径。
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -176,6 +190,9 @@ pub struct ImageRequestPolicy {
     pub media_types: Vec<String>,
     pub max_images: usize,
     pub max_bytes: u64,
+    /// 发往模型的整图预览长边上限（小图与局部裁片若未超过则直通原分辨率）。
+    #[serde(default = "default_preview_max_long_edge")]
+    pub preview_max_long_edge: u32,
 }
 
 impl Default for ImageRequestPolicy {
@@ -184,6 +201,7 @@ impl Default for ImageRequestPolicy {
             media_types: vec!["image/png".into(), "image/jpeg".into()],
             max_images: 8,
             max_bytes: 4 * 1024 * 1024,
+            preview_max_long_edge: DEFAULT_PREVIEW_MAX_LONG_EDGE,
         }
     }
 }

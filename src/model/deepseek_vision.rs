@@ -126,11 +126,24 @@ pub(crate) fn estimate_deepseek_image_tokens_from_dimensions(
 /// Model-family-aware image token estimator. Non-DeepSeek routes keep CLAT's
 /// conservative 512px tile formula untouched (INV-DSF1).
 pub(crate) fn estimate_image_tokens_for_family(path: &Path, family: Option<ModelFamily>) -> u64 {
+    estimate_image_tokens_for_route(path, family, None)
+}
+
+/// Route-aware image token estimator: when `preview_max_long_edge` is set,
+/// projects stored high-resolution dimensions to the exact preview dimensions
+/// that the request variant cache sends on the wire (MM-I7 / INV-MMU4).
+pub(crate) fn estimate_image_tokens_for_route(
+    path: &Path,
+    family: Option<ModelFamily>,
+    preview_max_long_edge: Option<u32>,
+) -> u64 {
+    let dims = crate::media::image_dimensions(path).map(|(w, h)| match preview_max_long_edge {
+        Some(cap) => crate::session::attachments::variants::preview_dimensions(w, h, cap),
+        None => (w, h),
+    });
     match family {
-        Some(ModelFamily::DeepSeek) => {
-            estimate_deepseek_image_tokens_from_dimensions(crate::media::image_dimensions(path))
-        }
-        None => crate::media::estimate_image_tokens(path),
+        Some(ModelFamily::DeepSeek) => estimate_deepseek_image_tokens_from_dimensions(dims),
+        None => crate::media::estimate_image_tokens_from_dimensions(dims),
     }
 }
 

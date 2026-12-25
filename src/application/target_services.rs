@@ -101,9 +101,9 @@ impl TargetServices {
             goal,
             plan,
             access: access.clone(),
-            mode,
+            mode: mode.clone(),
             instructions: instructions.clone(),
-            view_image: app.view_image.for_session(),
+            view_image: app.view_image.for_session(app.asker_slot.clone(), mode),
             runtime: RuntimeBindings {
                 instructions: instructions.0.clone(),
                 tools: app.tools.clone(),

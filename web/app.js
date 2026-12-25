@@ -4691,7 +4691,7 @@ window.addEventListener('resize', () => {
 /* —— Composer ————————————————————————————————————————————— */
 
 const MAX_DRAFT_IMAGES = 8;
-const MAX_DRAFT_IMAGE_BYTES = 8 * 1024 * 1024;
+const MAX_DRAFT_IMAGE_BYTES = 12 * 1024 * 1024;
 const MAX_DRAFT_BATCH_BYTES = 32 * 1024 * 1024;
 const MAX_DRAFT_PIXELS = 16 * 1024 * 1024;
 
@@ -4708,7 +4708,7 @@ function formatBytes(bytes) {
 }
 
 function uploadDisplayName(file, index) {
-  const extension = file.type === 'image/jpeg' ? 'jpg' : 'png';
+  const extension = file.type === 'image/jpeg' ? 'jpg' : file.type === 'image/webp' ? 'webp' : 'png';
   const original = String(file.name || '').replace(/[^\x20-\x7e]/g, '_').replace(/[\\/\r\n]/g, '_');
   const stem = original.replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9._ -]/g, '_').slice(0, 170) || `image-${index + 1}`;
   return `${stem}.${extension}`;
@@ -4898,8 +4898,8 @@ async function addDraftFiles(files) {
   let nextBytes = totalDraftBytes();
   for (const file of list) {
     if (accepted.length >= available) { issues.push(CLATI18n.msg("web.dynamic_at_most_value_images_per_message", {value1:(MAX_DRAFT_IMAGES)}, "at most {value1} images per message")); break; }
-    if (!(file instanceof File) || !['image/png', 'image/jpeg'].includes(file.type)) {
-      issues.push(CLATI18n.msg("web.dynamic_value_is_not_a_png_or_jpeg", {value1:(file && file.name ? file.name : 'file')}, "{value1} is not a PNG or JPEG"));
+    if (!(file instanceof File) || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      issues.push(CLATI18n.msg("web.dynamic_value_is_not_a_png_or_jpeg", {value1:(file && file.name ? file.name : 'file')}, "{value1} is not a PNG, JPEG, or WebP"));
       continue;
     }
     if (file.size === 0 || file.size > MAX_DRAFT_IMAGE_BYTES) {

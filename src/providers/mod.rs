@@ -150,6 +150,67 @@ pub(super) fn read_error_body_capped_cancellable<R: Read>(
     }
 }
 
+/// 为三协议适配器统一生成确定性、零路径泄露的轻量图片元信息句柄（INV-MMU3）。
+/// 当图片不带任何描述元数据且未经过预览缩放时返回 `None`，避免对裸测试夹具引入噪声。
+pub(super) fn format_image_handle(
+    meta: Option<&crate::model::ImageHandleMeta>,
+    prepared: &crate::session::attachments::variants::PreparedRequestImage,
+) -> Option<String> {
+    if meta.is_none() && !prepared.resized {
+        return None;
+    }
+    let clean_name = meta
+        .and_then(|m| m.display_name.as_deref())
+        .and_then(|raw| raw.rsplit(['/', '\\']).next())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let id = meta
+        .and_then(|m| m.attachment_id.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let crop = meta
+        .and_then(|m| m.crop_summary.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let stored_w = meta
+        .and_then(|m| m.stored_width)
+        .unwrap_or(prepared.stored_width);
+    let stored_h = meta
+        .and_then(|m| m.stored_height)
+        .unwrap_or(prepared.stored_height);
+    let sent_w = prepared.sent_width;
+    let sent_h = prepared.sent_height;
+
+    let mut head = if crop.is_some() {
+        String::from("[Image crop")
+    } else {
+        String::from("[Image")
+    };
+    if let Some(name) = clean_name {
+        head.push_str(": ");
+        head.push_str(name);
+    }
+    if let Some(crop_text) = crop {
+        head.push(' ');
+        head.push_str(crop_text);
+    }
+    if let Some(attachment_id) = id {
+        head.push_str(" | id: ");
+        head.push_str(attachment_id);
+    }
+    if prepared.resized && stored_w > 0 && stored_h > 0 && sent_w > 0 && sent_h > 0 {
+        head.push_str(&format!(
+            " | stored: {stored_w}x{stored_h}px, preview: {sent_w}x{sent_h}px — use view_image with crop for fine details"
+        ));
+    } else if sent_w > 0 && sent_h > 0 {
+        head.push_str(&format!(" | {sent_w}x{sent_h}px"));
+    } else if stored_w > 0 && stored_h > 0 {
+        head.push_str(&format!(" | {stored_w}x{stored_h}px"));
+    }
+    head.push(']');
+    Some(head)
+}
+
 /// Serialize into the one outbound allocation without first materializing an
 /// unbounded JSON `String`. `String::from_utf8` reuses this `Vec` allocation,
 /// so a successful request has one final body buffer, while an oversized one

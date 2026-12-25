@@ -39,12 +39,12 @@ fn prepare(
         .content_type
         .as_deref()
         .map(str::trim)
-        .filter(|m| matches!(*m, "image/png" | "image/jpeg"))
+        .filter(|m| matches!(*m, "image/png" | "image/jpeg" | "image/webp"))
         .ok_or_else(|| {
             Some((
                 400,
                 RpcError::bad_request(
-                    "image upload requires Content-Type: image/png or image/jpeg",
+                    "image upload requires Content-Type: image/png, image/jpeg, or image/webp",
                 ),
             ))
         })?;

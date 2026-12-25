@@ -1706,18 +1706,24 @@ bytes or a host path. Only routes with a
 probe-verified image capability receive native image input; unreadable or
 route-rejected parts degrade to a path-free notice.
 
-On a route whose frozen capabilities also permit image tool results, the agent
-receives the read-only `view_image` tool when `builtin.view_image` is enabled. It accepts one of
-an attachment ID
-already reachable from the active session, a project-relative PNG/JPEG path,
-or a core-minted current-run scratch reference. It never accepts an absolute
-path, including in Full Access, and read-only subagents do not receive it. A
-successful call sends the admitted image to the configured model provider,
-then journals only the descriptor so the result remains replayable after a
-restart.
+On any visual route (`accepts_image_input()`), the agent receives the read-only
+`view_image` tool when `builtin.view_image` is enabled. It accepts one of an
+attachment ID already reachable from the active session, a project-relative
+PNG/JPEG/WebP path, a core-minted current-run scratch reference, or an explicit
+`absolute_path` for external images (which prompts for approval in Read Only /
+Project Write, skips prompting in Full Access, fails closed in headless runs,
+and always blocks sensitive credential/system directories). `view_image` also
+supports optional `crop` zooming (default normalized `0..1` coordinates, or
+`pixels`) directly against the high-resolution stored source image so models can
+read dense tables and small text without falling back to OCR. Read-only
+subagents do not receive `view_image`. A successful call sends the admitted
+image to the configured model provider, then journals only the descriptor so
+the result remains replayable after a restart without storing any host path.
 
 In the local web workbench, use **Add images**, paste an image into the
-composer, or drop PNG/JPEG files onto it. The rail supports multiple images,
+composer, or drop PNG, JPEG, or WebP files onto it (up to 12 MiB per image;
+WebP inputs are normalized to standard PNG/JPEG for universal gateway
+compatibility). The rail supports multiple images,
 ordering, removal, image-only messages, and retry after an upload failure.
 The workbench saves original draft images in local browser storage and stages
 them with the Host under a short-lived scope. A restored draft stages its images

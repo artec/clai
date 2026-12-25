@@ -42,12 +42,27 @@ impl ImageToolPort {
     pub(super) fn enabled(&self) -> bool {
         self.0.is_some()
     }
-    pub(super) fn for_session(&self) -> Self {
-        Self(
-            self.0
-                .as_ref()
-                .map(|_| Arc::new(crate::view_image::ViewImageState::default())),
-        )
+    pub(super) fn for_session(
+        &self,
+        asker: Arc<crate::interaction::AskUserSlot>,
+        permission_mode: Option<Arc<std::sync::RwLock<crate::permission::PermissionMode>>>,
+    ) -> Self {
+        Self(self.0.as_ref().map(|_| {
+            let external = Arc::new(
+                crate::view_image::external::ExternalImagePolicy::interactive(
+                    asker,
+                    permission_mode,
+                ),
+            );
+            Arc::new(crate::view_image::ViewImageState::with_external_policy(
+                external,
+            ))
+        }))
+    }
+    pub(super) fn clear_external_grants(&self) {
+        if let Some(s) = &self.0 {
+            s.clear_external_grants();
+        }
     }
     pub(super) fn begin_run(&self) {
         if let Some(s) = &self.0 {
@@ -61,9 +76,10 @@ impl ImageToolPort {
     }
     pub(super) fn tool(&self, sessions: Arc<SessionService>) -> Option<Arc<dyn crate::tool::Tool>> {
         self.0.as_ref().map(|state| {
-            Arc::new(crate::view_image::ViewImageTool::new(
+            Arc::new(crate::view_image::ViewImageTool::with_external_policy(
                 sessions,
                 state.clone(),
+                state.external_policy(),
             )) as Arc<dyn crate::tool::Tool>
         })
     }

@@ -206,6 +206,7 @@ pub(super) fn text_request(m: &Manifest) -> Result<Value, String> {
                 crate::ContentPart::Image {
                     path: path.to_string_lossy().into_owned(),
                     media_type: "image/png".into(),
+                    meta: None,
                 },
             ],
         };

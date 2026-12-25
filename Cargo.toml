@@ -48,7 +48,7 @@ cap-std = "4.0.2"
 command-group = "5.0.1"
 crossterm = "0.29"
 ctrlc = { version = "3", features = ["termination"] }
-image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
 jiff = "=0.2.38"
 hmac = "0.12"
 ratatui = "0.30.2"

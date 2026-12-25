@@ -264,12 +264,11 @@ fn read_sources(paths: &[PathBuf]) -> Result<Vec<(Vec<u8>, &'static str)>, HostC
                 "image changed while being read; submit again after editing finishes".into(),
             );
         }
-        let media_type = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-            "image/png"
-        } else if bytes.starts_with(b"\xff\xd8\xff") {
-            "image/jpeg"
-        } else {
-            return Err("host attachments require PNG or JPEG images".into());
+        let media_type = match crate::media::sniff_image_family_bytes(&bytes) {
+            Some(crate::media::ImageFamily::Png) => "image/png",
+            Some(crate::media::ImageFamily::Jpeg) => "image/jpeg",
+            Some(crate::media::ImageFamily::Webp) => "image/webp",
+            _ => return Err("host attachments require PNG, JPEG, or WebP images".into()),
         };
         sources.push((bytes, media_type));
     }

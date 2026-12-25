@@ -349,10 +349,32 @@ pub(crate) fn model_tool_result(data: &Value) -> Result<ModelItem, String> {
         .into_iter()
         .filter(|block| matches!(block, crate::message::ContentBlock::Image { .. }))
         .collect();
-    let image_parts = content_parts(&result["content"])
+    let output_text = content_parts(&result["content"])
+        .into_iter()
+        .filter_map(|part| match part {
+            crate::model::ContentPart::Text(text) => Some(text),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let crop_summary = serde_json::from_str::<Value>(&output_text)
+        .ok()
+        .and_then(|v| {
+            v.pointer("/crop/summary")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        });
+    let mut image_parts: Vec<crate::model::ContentPart> = content_parts(&result["content"])
         .into_iter()
         .filter(|part| matches!(part, crate::model::ContentPart::Image { .. }))
         .collect();
+    if let Some(summary) = crop_summary {
+        for part in &mut image_parts {
+            if let crate::model::ContentPart::Image { meta, .. } = part {
+                meta.get_or_insert_with(Default::default).crop_summary = Some(summary.clone());
+            }
+        }
+    }
     Ok(ModelItem::ToolResult(crate::tool::ToolResult {
         blocks,
         image_parts,
@@ -362,15 +384,7 @@ pub(crate) fn model_tool_result(data: &Value) -> Result<ModelItem, String> {
             .ok_or("tool-result block without toolCallId")?
             .to_owned(),
         tool_name: String::new(),
-        output: content_parts(&result["content"])
-            .into_iter()
-            .filter_map(|part| match part {
-                crate::model::ContentPart::Text(text) => Some(text),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-            .into(),
+        output: output_text.into(),
         is_error: result
             .get("isError")
             .and_then(Value::as_bool)
@@ -437,10 +451,13 @@ fn content_parts(blocks: &Value) -> Vec<crate::model::ContentPart> {
                     .map(str::to_owned)
                     .or_else(|| attachment_id.map(|id| format!("blobs/{id}")));
                 if let (Some(reference), Some(media_type)) = (reference, media_type) {
-                    parts.push(crate::model::ContentPart::Image {
-                        path: reference,
-                        media_type: media_type.to_owned(),
-                    });
+                    let meta_id = attachment_id.filter(|_| legacy_path.is_none());
+                    let meta = image_handle_meta_from_block(block, meta_id);
+                    parts.push(crate::model::ContentPart::image_with_meta(
+                        reference,
+                        media_type.to_owned(),
+                        meta,
+                    ));
                 }
             }
             _ => {}
@@ -452,6 +469,41 @@ fn content_parts(blocks: &Value) -> Vec<crate::model::ContentPart> {
         parts.push(crate::model::ContentPart::Text(String::new()));
     }
     parts
+}
+
+fn image_handle_meta_from_block(
+    block: &Value,
+    attachment_id: Option<&str>,
+) -> crate::model::ImageHandleMeta {
+    crate::model::ImageHandleMeta {
+        attachment_id: attachment_id.filter(|id| !id.is_empty()).map(str::to_owned),
+        display_name: block
+            .get("displayName")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned),
+        stored_width: block
+            .get("width")
+            .and_then(Value::as_u64)
+            .filter(|&w| w > 0),
+        stored_height: block
+            .get("height")
+            .and_then(Value::as_u64)
+            .filter(|&h| h > 0),
+        original_width: block
+            .get("originalWidth")
+            .and_then(Value::as_u64)
+            .filter(|&w| w > 0),
+        original_height: block
+            .get("originalHeight")
+            .and_then(Value::as_u64)
+            .filter(|&h| h > 0),
+        crop_summary: block
+            .get("cropSummary")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned),
+    }
 }
 
 /// journal content blocks → 冻结 `ContentBlock`（MM-1A replay 侧）。
@@ -770,6 +822,15 @@ mod tests {
                 crate::model::ContentPart::Image {
                     path: "blobs/att-1".into(),
                     media_type: "image/png".into(),
+                    meta: Some(crate::model::ImageHandleMeta {
+                        attachment_id: Some("att-1".into()),
+                        display_name: None,
+                        stored_width: Some(1024),
+                        stored_height: Some(768),
+                        original_width: None,
+                        original_height: None,
+                        crop_summary: None,
+                    }),
                 },
             ]
         );
@@ -812,6 +873,7 @@ mod tests {
                 crate::model::ContentPart::Image {
                     path: "/old/attachments/x.png".into(),
                     media_type: "image/png".into(),
+                    meta: None,
                 },
             ]
         );

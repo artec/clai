@@ -378,6 +378,7 @@ mod tests {
                 crate::model::ContentPart::Image {
                     path: path.display().to_string(),
                     media_type: "image/png".into(),
+                    meta: None,
                 },
             ],
         };

@@ -353,17 +353,31 @@ DSH-aligned rule that reading is not project-confined. Project-relative paths
 still reject `..` traversal and use symlink-aware capability resolution.
 
 Image authority is deliberately narrower than this ambient read rule.
-`view_image` is a `Read` tool, but it is registered in a run's model-facing
-catalog only when the frozen model route has a vision-capable image-input and
-tool-result policy (officially-declared built-in presets, or a custom route
-unlocked by a passing `/vision-probe`). Its argument must resolve through
-exactly one of three
-authorities: an attachment id reachable from the active session, a
-project-relative no-follow path, or an unforgeable current-run scratch ref
-minted by core. Absolute host paths are rejected even in Full Access, and Full
-Access does not widen the visual catalog. A successful invocation returns a
-typed image tool result to the provider; journal and client events retain only
-the fenced reference and metadata, never the host path or image bytes.
+`view_image` is a `Read` tool, and it is registered in a run's model-facing
+catalog whenever the frozen model route accepts image input (officially-declared
+built-in visual presets across every vendor, or a custom route unlocked by a
+passing `/vision-probe`). Routes that do not natively carry images on `role:
+"tool"` still use `view_image` safely through a deterministic follow-up `user`
+image message after the tool-result batch. Its argument must resolve through
+exactly one of four authorities:
+
+- an `attachment_id` reachable from the active session (also supports `crop`
+  zooming against the high-resolution stored image);
+- a `project_relative_path` resolved through the project's no-follow reader;
+- an unforgeable current-run `run_scratch_ref` minted by core; or
+- an explicit `absolute_path` for images outside the project: sensitive system
+  and credential directories (`.ssh`, `.gnupg`, `.aws`, `.kube`, `.clat`,
+  `/etc`, etc.) are blocked in every mode including Full Access; **Read Only**
+  and **Project Write** require interactive user confirmation (showing path,
+  file size, and model-provider transfer notice, with once / folder-for-session
+  / deny choices); **Full Access** skips the prompt while keeping the sensitive
+  directory fence and no-follow regular-file/magic checks; headless runs fail
+  closed.
+
+Full Access does not widen the visual catalog to text-only routes, and read-only
+subagents never receive `view_image`. A successful invocation returns a typed
+image tool result to the provider; journal and client events retain only the
+fenced reference and metadata, never the host path or image bytes.
 
 PWA draft upload ids follow a different boundary. They are random, short-lived,
 Host-authentication- and selection-generation-bound capabilities for pre-admission raw

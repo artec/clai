@@ -17,10 +17,8 @@
 use std::path::Path;
 
 /// 单个附件的字节上限：入口拒绝，不进会话目录（M7 防线三）。
-/// MM-3 入口启用后的源图上限。S3 已保证完整解码、长边 2048 resize 与
-/// 单图规范化 ≤4,000,000 bytes，因此源可放宽到冻结方案的 8 MiB；
-/// provider 请求仍只看到规范化后的更窄预算。
-pub const MAX_ATTACHMENT_BYTES: u64 = 8 * 1024 * 1024;
+/// 放宽至 12 MiB 以容纳高分屏长 PNG 截图；规范化与请求预览变体各有独立硬上限。
+pub const MAX_ATTACHMENT_BYTES: u64 = 12 * 1024 * 1024;
 
 /// INV-MM1-2：单图解码像素上限（16M px）。读头阶段先判（方案 MM-1
 /// 硬默认）——这是权威闸。S3 解码器的 Limits 是更宽的内存兜底而非
@@ -92,7 +90,7 @@ pub(crate) fn sniff_image_family(path: &Path) -> Option<ImageFamily> {
     sniff_image_family_bytes(&header[..read])
 }
 
-fn sniff_image_family_bytes(header: &[u8]) -> Option<ImageFamily> {
+pub(crate) fn sniff_image_family_bytes(header: &[u8]) -> Option<ImageFamily> {
     if header.starts_with(&[0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n']) {
         return Some(ImageFamily::Png);
     }
@@ -382,6 +380,7 @@ fn jpeg_dimensions_bytes(data: &[u8]) -> Option<(u64, u64)> {
 /// 尺寸不可得时保守常数 ×2.0。宁可高估（早触发压缩）不可低估
 ///（撑爆窗口）。压缩/context 计量/steering 共用本函数（统一
 /// image walker 的当前形态）。
+#[cfg(test)]
 pub(crate) fn estimate_image_tokens(path: &Path) -> u64 {
     estimate_image_tokens_from_dimensions(image_dimensions(path))
 }

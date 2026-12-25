@@ -120,9 +120,7 @@ impl TrustedProjectApplication {
         };
         access
             .with_subagents(self.subagents_enabled())
-            .with_view_image(
-                self.view_image.enabled() && config.capabilities.accepts_image_tool_results(),
-            )
+            .with_view_image(self.view_image.enabled() && config.capabilities.can_use_view_image())
             .with_task_progress(task)
     }
 
@@ -241,6 +239,7 @@ pub(super) fn route_header(config: &ModelConfig) -> serde_json::Map<String, Valu
                 "mediaTypes": config.image_policy.media_types,
                 "maxImages": config.image_policy.max_images,
                 "maxBytes": config.image_policy.max_bytes,
+                "previewMaxLongEdge": config.image_policy.preview_max_long_edge,
             },
             "estimatorVersion": crate::media::IMAGE_TOKEN_ESTIMATOR_VERSION,
             "calibrationVersion": crate::media::IMAGE_TOKEN_CALIBRATION_VERSION,
@@ -585,9 +584,7 @@ impl TrustedProjectApplication {
             crate::tool::ToolAccessPolicy::all()
         }
         .without_workflow_requests()
-        .with_view_image(
-            target.view_image.enabled() && config.capabilities.accepts_image_tool_results(),
-        );
+        .with_view_image(target.view_image.enabled() && config.capabilities.can_use_view_image());
         let (plan_instructions, plan_header) = plan_layers(state, self.plan_mode.is_some());
         Ok(ContextSources {
             prompts: self.freeze_prompts()?,

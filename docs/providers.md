@@ -251,9 +251,17 @@ latest user turn is never silently degraded. Final adapter projection applies
 the same boundary to storage/integrity failures: an unavailable current image
 or current-turn tool image fails before network I/O with a path-free error,
 while an unavailable historical image remains a visible path-free notice so a
-damaged old session can still continue. Because these routes also verified
-direct image tool results, visual runs expose CLAT's fenced `view_image` tool;
-text-only presets do not.
+damaged old session can still continue. Every visual route (officially-declared multimodal presets across all vendors as
+well as custom routes unlocked by `/vision-probe`) exposes CLAT's fenced
+`view_image` tool (including `crop` zooming against the high-resolution stored
+attachment) when `builtin.view_image` is enabled; routes that verified native
+`role: "tool"` images (such as GLM 5.3 Flash and GLM 5.4) inline them on the
+tool message, while all other OpenAI-compatible and OpenAI Responses visual
+routes emit plain-text tool results followed by one deterministic synthetic
+`user` image message after the tool batch completes. Text-only presets never
+expose `view_image`. Every sent image is accompanied by a deterministic,
+path-free metadata handle naming the file, `attachment_id`, and stored/preview
+dimensions.
 
 When this preset and its API key are active at project mount, the MCP adapter
 also prepares the GLM Coding Plan server pack. See

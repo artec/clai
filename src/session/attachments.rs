@@ -54,23 +54,27 @@ use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
+#[path = "attachments/variants.rs"]
+pub(crate) mod variants;
+
 /// Deterministic normalized-blob encoder identity recorded in request/header.
 /// Bump whenever resize, alpha, orientation, PNG, or JPEG encoding semantics
 /// change, even if the public attachment descriptor remains compatible.
-pub(crate) const ATTACHMENT_ENCODER_VERSION: &str = "clat-image-normalize-v1";
+pub(crate) const ATTACHMENT_ENCODER_VERSION: &str = "clat-image-normalize-v2";
 
 /// 单消息图片张数上限（方案 MM-1 硬默认）。
 pub const MAX_IMAGES_PER_MESSAGE: usize = 8;
 /// 单消息原始总量上限。
 pub const MAX_RAW_BATCH_BYTES: u64 = 32 * 1024 * 1024;
-/// 单消息规范化总量上限。
-pub(crate) const MAX_NORMALIZED_BATCH_BYTES: u64 = 16 * 1024 * 1024;
-/// 单图规范化字节上限（超过则换编码/降采样）。
-const MAX_NORMALIZED_SINGLE_BYTES: usize = 4_000_000;
-/// 规范化长边上限。
-const MAX_LONG_EDGE: u32 = 2048;
+/// 单消息规范化总量上限（升级支持高清长截图持久存储，INV-MMU4）。
+pub(crate) const MAX_NORMALIZED_BATCH_BYTES: u64 = 24 * 1024 * 1024;
+/// 单图持久规范化字节上限（超过则换编码/降采样）。
+pub(super) const MAX_NORMALIZED_SINGLE_BYTES: usize = 8 * 1024 * 1024;
+/// 持久高清规范化长边上限（受 16M 总像素红线约束，完整保留长表/高分屏截图细节；
+/// 请求侧整图预览按 `ImageRequestPolicy::preview_max_long_edge` 另行生成变体）。
+const MAX_STORED_LONG_EDGE: u32 = 8192;
 /// 降采样阶梯下限（长边）：低于此仍超界则拒绝（异常图）。
-const MIN_LONG_EDGE: u32 = 512;
+pub(super) const MIN_LONG_EDGE: u32 = 512;
 /// orphan/staging 回收 TTL。
 const ORPHAN_TTL_SECS: u64 = 24 * 60 * 60;
 /// 单次 sweep 的工作上限（不阻塞会话打开）。
@@ -653,6 +657,7 @@ impl AttachmentStore {
         // for session correctness. A failed save safely causes repeat work on
         // the next arm; removal decisions above remain valid on their own.
         let _ = self.save_sweep_cursor(cursor);
+        variants::sweep_session_variants(&self.root);
         SweepStats {
             inspected,
             removed_staging,
@@ -828,11 +833,11 @@ pub(crate) fn validate_draft_source(path: &Path) -> Result<(), String> {
 
 /// 规范化产物（编码后字节 + 元数据）。
 #[derive(Debug)]
-struct Normalized {
-    bytes: Vec<u8>,
-    media_type: &'static str,
-    width: u64,
-    height: u64,
+pub(super) struct Normalized {
+    pub(super) bytes: Vec<u8>,
+    pub(super) media_type: &'static str,
+    pub(super) width: u64,
+    pub(super) height: u64,
 }
 
 /// INV-MM1-S3：完整解码（分配前 Limits）→ orientation → 缩放 →
@@ -862,7 +867,7 @@ fn normalize_image(bytes: &[u8], family: ImageFamily) -> Result<Normalized, Stri
         .decode()
         .map_err(|error| format!("image decode failed: {error}"))?;
     decoded.apply_orientation(orientation);
-    let (mut width, mut height) = (decoded.width(), decoded.height());
+    let (width, height) = (decoded.width(), decoded.height());
     if width == 0 || height == 0 {
         return Err("image decodes to an empty canvas".into());
     }
@@ -883,35 +888,58 @@ fn normalize_image(bytes: &[u8], family: ImageFamily) -> Result<Normalized, Stri
         }
         decoded = image::DynamicImage::ImageRgb8(rgb);
     }
+    encode_bounded_image(
+        decoded,
+        MAX_STORED_LONG_EDGE,
+        MAX_NORMALIZED_SINGLE_BYTES,
+        90,
+        true,
+        true,
+    )
+}
+
+/// 共享的确定性缩放与编码阶梯：供持久规范化（高清上限）与请求预览变体缓存共用。
+pub(super) fn encode_bounded_image(
+    mut decoded: image::DynamicImage,
+    max_long_edge: u32,
+    max_bytes: usize,
+    jpeg_quality: u8,
+    allow_png: bool,
+    allow_jpeg: bool,
+) -> Result<Normalized, String> {
+    let (mut width, mut height) = (decoded.width(), decoded.height());
+    let edge_cap = max_long_edge.max(MIN_LONG_EDGE);
     loop {
-        if width > MAX_LONG_EDGE || height > MAX_LONG_EDGE {
-            decoded = decoded.thumbnail(MAX_LONG_EDGE, MAX_LONG_EDGE);
+        if width > edge_cap || height > edge_cap {
+            decoded = decoded.thumbnail(edge_cap, edge_cap);
             width = decoded.width();
             height = decoded.height();
         }
-        // 编码阶梯：PNG →（超界）JPEG q85 →（仍超）降采样 ×0.8。
-        let png = encode_png(&decoded)?;
-        if png.len() <= MAX_NORMALIZED_SINGLE_BYTES {
-            return Ok(Normalized {
-                bytes: png,
-                media_type: "image/png",
-                width: width as u64,
-                height: height as u64,
-            });
+        if allow_png {
+            let png = encode_png(&decoded)?;
+            if png.len() <= max_bytes {
+                return Ok(Normalized {
+                    bytes: png,
+                    media_type: "image/png",
+                    width: width as u64,
+                    height: height as u64,
+                });
+            }
         }
-        let jpeg = encode_jpeg(&decoded, 85)?;
-        if jpeg.len() <= MAX_NORMALIZED_SINGLE_BYTES {
-            return Ok(Normalized {
-                bytes: jpeg,
-                media_type: "image/jpeg",
-                width: width as u64,
-                height: height as u64,
-            });
+        if allow_jpeg {
+            let jpeg = encode_jpeg(&decoded, jpeg_quality)?;
+            if jpeg.len() <= max_bytes {
+                return Ok(Normalized {
+                    bytes: jpeg,
+                    media_type: "image/jpeg",
+                    width: width as u64,
+                    height: height as u64,
+                });
+            }
         }
         if width.max(height) <= MIN_LONG_EDGE {
             return Err(format!(
-                "normalized image stays above {} bytes at the minimum scale",
-                MAX_NORMALIZED_SINGLE_BYTES
+                "normalized image stays above {max_bytes} bytes at the minimum scale"
             ));
         }
         let next_width = ((width as f64 * 0.8) as u32).max(MIN_LONG_EDGE);
@@ -926,16 +954,12 @@ fn decoder_format(family: ImageFamily) -> Result<image::ImageFormat, String> {
     match family {
         ImageFamily::Png => Ok(image::ImageFormat::Png),
         ImageFamily::Jpeg => Ok(image::ImageFormat::Jpeg),
-        // 负责人裁定（2026-08-27 审计 M1-F）：解码器只采购 png+jpeg。
-        // S1 的四族 magic 识别保留（格式无关）；gif/webp 在此以点名
-        // 格式的可行动错误干净拒绝——不 panic、不静默。加回 webp 的
-        // 触发条件见实施计划 S3 采购记录（dogfood 粘贴被拒 ≥2 次）。
-        ImageFamily::Gif => {
-            Err("GIF images are not supported yet; please re-save the image as PNG or JPEG".into())
-        }
-        ImageFamily::Webp => {
-            Err("WebP images are not supported yet; please re-save the image as PNG or JPEG".into())
-        }
+        // INV-MMU6：纯 Rust WebP 解码入库并规范化为 PNG/JPEG，所有网关透明兼容。
+        ImageFamily::Webp => Ok(image::ImageFormat::WebP),
+        ImageFamily::Gif => Err(
+            "GIF images are not supported yet; please re-save the image as PNG, JPEG, or WebP"
+                .into(),
+        ),
     }
 }
 
@@ -2047,8 +2071,9 @@ mod tests {
         std::fs::remove_file(path).ok();
     }
 
-    /// INV-MM1-S3：S1 magic 通过但内容损坏（截断）在解码阶段拒绝；
-    /// 超长边输入被缩到 ≤2048；transparent alpha 图输出不透明 PNG。
+    /// INV-MM1-S3 + INV-MMU4：S1 magic 通过但内容损坏（截断）在解码阶段拒绝；
+    /// 高清源图（≤8192px 且 ≤16M px）在持久层完整保留清晰度，超出 8192px 再缩；
+    /// 请求预览变体层另行缩至 `preview_max_long_edge`（2048px）并落盘缓存。
     #[test]
     fn normalize_validates_decodes_and_scales() {
         // 截断 PNG：magic 完好，解码必败。
@@ -2056,19 +2081,58 @@ mod tests {
         let error = normalize_image(&full[..full.len() - 10], ImageFamily::Png).unwrap_err();
         assert!(error.contains("decode failed"), "{error}");
 
-        // 3000×2000 → 长边 2048（等比）。
+        // 3000×2000（6M px ≤ 16M px，长边 3000 ≤ 8192）：持久原图完整保留 3000×2000 清晰度。
         let big = valid_png(3000, 2000, [5, 5, 5]);
         let normalized = normalize_image(&big, ImageFamily::Png).expect("normalize");
-        assert_eq!(normalized.width.max(normalized.height), 2048);
+        assert_eq!((normalized.width, normalized.height), (3000, 2000));
 
-        // 带真实尺寸的端到端：admit 的 original_* 记源尺寸。
+        // 超过持久长边上限（9000×1000 = 9M px）：长边压至 MAX_STORED_LONG_EDGE (8192)。
+        let ultra_wide = valid_png(9000, 1000, [5, 5, 5]);
+        let stored_wide = normalize_image(&ultra_wide, ImageFamily::Png).expect("normalize wide");
+        assert_eq!(
+            stored_wide.width.max(stored_wide.height),
+            MAX_STORED_LONG_EDGE as u64
+        );
+
+        // 带真实尺寸的端到端：admit 保留清晰原图尺寸，original_* 同样记源尺寸。
         let (store, root) = temp_store("scale");
         let source = source_file("big", "png", &big);
         let stored = store.admit(&[source]).expect("admit");
-        assert_eq!(stored[0].width, 2048);
-        assert_eq!(stored[0].height, 1365); // 2000 × 2048/3000
+        assert_eq!(stored[0].width, 3000);
+        assert_eq!(stored[0].height, 2000);
         assert_eq!(stored[0].original_width, 3000);
         assert_eq!(stored[0].original_height, 2000);
+
+        // 请求预览变体：按默认 2048 缩图并写入 variants/ 磁盘缓存，二次请求直接命中。
+        let policy = crate::model::ImageRequestPolicy::default();
+        let preview = variants::prepare_request_image(&stored[0].blob_path, "image/png", &policy)
+            .expect("preview variant");
+        assert!(preview.resized);
+        assert_eq!((preview.stored_width, preview.stored_height), (3000, 2000));
+        assert_eq!(preview.sent_width, 2048);
+        assert_eq!(preview.sent_height, 1365);
+        assert_eq!(
+            std::fs::read_dir(root.join("variants")).unwrap().count(),
+            1,
+            "preview variant is cached on disk"
+        );
+        let cached = variants::prepare_request_image(&stored[0].blob_path, "image/png", &policy)
+            .expect("cached preview variant");
+        assert_eq!(cached.bytes, preview.bytes);
+
+        // 小图零拷贝直通：不写多余变体文件。
+        let small = source_file("small", "png", &valid_png(640, 480, [2, 3, 4]));
+        let small_stored = store.admit(&[small]).expect("admit small");
+        let direct =
+            variants::prepare_request_image(&small_stored[0].blob_path, "image/png", &policy)
+                .expect("direct small image");
+        assert!(!direct.resized);
+        assert_eq!((direct.sent_width, direct.sent_height), (640, 480));
+        assert_eq!(
+            std::fs::read_dir(root.join("variants")).unwrap().count(),
+            1,
+            "small image does not create a redundant variant file"
+        );
         std::fs::remove_dir_all(&root).ok();
     }
 
@@ -2150,28 +2214,22 @@ mod tests {
         std::fs::remove_dir_all(&root).ok();
     }
 
-    /// M1-F（2026-08-27 负责人裁定：解码器裁剪为 png+jpeg）红测：
-    /// gif/webp 的 S1 magic 识别保留（格式无关），接纳在 S3 以点名
-    /// 格式的可行动错误干净拒绝——不 panic、不静默、零产物。删命名
-    /// 分支（落回解码器泛型 unsupported 错误、丢失可行动文案）即红。
+    /// M1-F + INV-MMU6：GIF 仍以点名格式的可行动错误拒绝；
+    /// 真实 WebP 通过纯 Rust `image-webp` 解码并规范化为标准 PNG/JPEG，
+    /// 损坏的 WebP 字节被解码器明确拒绝且零残留。
     #[test]
     fn unsupported_families_are_recognized_then_rejected_with_actionable_errors() {
         let (store, root) = temp_store("unsupported");
 
-        // WebP：VP8L 头（S1 可识别、尺寸可得）。
-        let webp = source_file("pic", "webp", &webp_vp8l_bytes(64, 48));
-        let (family, dims) = media::validate_source(&webp).expect("S1 still recognizes WebP");
+        // 坏 WebP 头（非完整合法流）：S1 识别为 WebP，S3 解码明确拒绝且零残留。
+        let bad_webp = source_file("pic", "webp", &webp_vp8l_bytes(64, 48));
+        let (family, dims) = media::validate_source(&bad_webp).expect("S1 recognizes WebP");
         assert_eq!(family, ImageFamily::Webp);
         assert_eq!(dims, Some((64, 48)));
-        let error = store.admit(&[webp]).unwrap_err();
-        let message = error.to_string();
-        assert!(message.contains("WebP"), "{message}");
-        assert!(
-            message.contains("re-save the image as PNG or JPEG"),
-            "the rejection names the format and the remedy: {message}"
-        );
+        let error = store.admit(&[bad_webp]).unwrap_err();
+        assert!(error.to_string().contains("decode failed"), "{error}");
 
-        // GIF：logical screen 头同理。
+        // GIF：logical screen 头仍识别并明确拒绝。
         let gif = source_file("anim", "gif", &gif_bytes(320, 240));
         let (family, _) = media::validate_source(&gif).expect("S1 still recognizes GIF");
         assert_eq!(family, ImageFamily::Gif);
@@ -2179,13 +2237,36 @@ mod tests {
         let message = error.to_string();
         assert!(message.contains("GIF"), "{message}");
         assert!(
-            message.contains("re-save the image as PNG or JPEG"),
+            message.contains("re-save the image as PNG, JPEG, or WebP"),
             "{message}"
         );
 
         // 干净拒绝：零 blob、零 staging 残件。
         assert_eq!(std::fs::read_dir(root.join("blobs")).unwrap().count(), 0);
         assert_eq!(std::fs::read_dir(root.join("staging")).unwrap().count(), 0);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn webp_images_admit_and_normalize_to_standard_png_or_jpeg() {
+        let (store, root) = temp_store("webp-ok");
+        let img = image::RgbaImage::from_pixel(40, 24, image::Rgba([20, 120, 200, 128]));
+        let mut webp_bytes = Vec::new();
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(
+                &mut std::io::Cursor::new(&mut webp_bytes),
+                image::ImageFormat::WebP,
+            )
+            .expect("encode lossless webp");
+        let source = source_file("shot", "webp", &webp_bytes);
+        let stored = store.admit(&[source]).expect("admit valid webp");
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].media_type, "image/png");
+        assert_eq!((stored[0].width, stored[0].height), (40, 24));
+        assert_eq!(
+            (stored[0].original_width, stored[0].original_height),
+            (40, 24)
+        );
         std::fs::remove_dir_all(&root).ok();
     }
 

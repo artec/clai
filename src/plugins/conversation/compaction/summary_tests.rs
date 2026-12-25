@@ -807,6 +807,7 @@ fn summary_job_batches_neighboring_text_around_an_image() {
         content.push(crate::model::ContentPart::Image {
             path: path.to_string_lossy().into_owned(),
             media_type: "image/png".into(),
+            meta: None,
         });
     }
     run.summarize_context(&items, true, "", &[]).unwrap();
@@ -885,6 +886,7 @@ fn summary_fits_accounts_for_replayed_reasoning_image_limits_and_zero_output() {
                 crate::model::ContentPart::Image {
                     path: img.to_string_lossy().into_owned(),
                     media_type: "image/png".into(),
+                    meta: None,
                 },
             ],
         })

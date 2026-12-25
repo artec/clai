@@ -28,6 +28,51 @@ use crate::tool::{ToolCall, ToolDefinition, ToolResult};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// 模型可见的图片轻量元信息句柄（INV-MMU3）：仅承载不可变展示与尺寸信息，
+/// 严禁包含宿主机绝对路径或密钥，供三协议统一输出确定性句柄文本。
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ImageHandleMeta {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachment_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stored_width: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stored_height: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_width: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_height: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crop_summary: Option<String>,
+}
+
+impl ImageHandleMeta {
+    pub fn from_descriptor(descriptor: &crate::message::AttachmentDescriptor) -> Self {
+        Self {
+            attachment_id: (!descriptor.attachment_id.is_empty())
+                .then(|| descriptor.attachment_id.clone()),
+            display_name: descriptor.display_name.clone(),
+            stored_width: (descriptor.width > 0).then_some(descriptor.width),
+            stored_height: (descriptor.height > 0).then_some(descriptor.height),
+            original_width: descriptor.original_width.filter(|&w| w > 0),
+            original_height: descriptor.original_height.filter(|&h| h > 0),
+            crop_summary: None,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.attachment_id.is_none()
+            && self.display_name.is_none()
+            && self.stored_width.is_none()
+            && self.stored_height.is_none()
+            && self.original_width.is_none()
+            && self.original_height.is_none()
+            && self.crop_summary.is_none()
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum ContentPart {
     Text(String),
@@ -40,7 +85,31 @@ pub enum ContentPart {
     Image {
         path: String,
         media_type: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        meta: Option<ImageHandleMeta>,
     },
+}
+
+impl ContentPart {
+    pub fn image(path: impl Into<String>, media_type: impl Into<String>) -> Self {
+        Self::Image {
+            path: path.into(),
+            media_type: media_type.into(),
+            meta: None,
+        }
+    }
+
+    pub fn image_with_meta(
+        path: impl Into<String>,
+        media_type: impl Into<String>,
+        meta: ImageHandleMeta,
+    ) -> Self {
+        Self::Image {
+            path: path.into(),
+            media_type: media_type.into(),
+            meta: (!meta.is_empty()).then_some(meta),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

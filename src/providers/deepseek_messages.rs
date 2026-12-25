@@ -668,11 +668,16 @@ fn map_content_parts(
                 blocks.push(json!({"type": "text", "text": text}));
             }
             ContentPart::Text(_) => {}
-            ContentPart::Image { path, media_type } => {
+            ContentPart::Image {
+                path,
+                media_type,
+                meta,
+            } => {
                 push_image_part(
                     &mut blocks,
                     path,
                     media_type,
+                    meta.as_ref(),
                     policy,
                     failure_mode,
                     &mut images_sent,
@@ -684,10 +689,12 @@ fn map_content_parts(
     Ok(blocks)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_image_part(
     blocks: &mut Vec<Value>,
     path: &str,
     media_type: &str,
+    meta: Option<&crate::model::ImageHandleMeta>,
     policy: &ImageRequestPolicy,
     failure_mode: ImageFailureMode,
     images_sent: &mut usize,
@@ -703,7 +710,8 @@ fn push_image_part(
             failure_mode,
         );
     }
-    let Some(data) = super::openai_compatible::read_verified_image_base64(path, media_type, policy)
+    let Some((prepared, data)) =
+        super::openai_compatible::prepare_verified_image_base64(path, media_type, policy)
     else {
         return unavailable_image_block(
             blocks,
@@ -720,11 +728,14 @@ fn push_image_part(
         );
     }
     *images_sent += 1;
+    if let Some(handle) = super::format_image_handle(meta, &prepared) {
+        blocks.push(json!({"type": "text", "text": handle}));
+    }
     blocks.push(json!({
         "type": "image",
         "source": {
             "type": "base64",
-            "media_type": media_type,
+            "media_type": prepared.media_type,
             "data": data,
         }
     }));
@@ -747,11 +758,17 @@ fn map_tool_result_blocks(
     let mut images_sent = 0usize;
     let mut base64_total = 0usize;
     for part in &result.image_parts {
-        if let ContentPart::Image { path, media_type } = part {
+        if let ContentPart::Image {
+            path,
+            media_type,
+            meta,
+        } = part
+        {
             push_image_part(
                 &mut blocks,
                 path,
                 media_type,
+                meta.as_ref(),
                 policy,
                 failure_mode,
                 &mut images_sent,
@@ -1816,6 +1833,7 @@ mod tests {
         let missing = ContentPart::Image {
             path: "/nonexistent/clat-audit-missing-image.png".into(),
             media_type: "image/png".into(),
+            meta: None,
         };
         let cancel = CancelToken::new();
         let options = crate::model::ModelOptions::default();

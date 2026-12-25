@@ -126,6 +126,7 @@ mod tests {
                 image_parts: vec![ContentPart::Image {
                     path: "live-only-reference".into(),
                     media_type: "image/png".into(),
+                    meta: None,
                 }],
             }),
             ModelItem::ProviderState(ProviderState {

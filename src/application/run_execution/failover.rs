@@ -519,7 +519,7 @@ impl FailoverController {
     }
 
     fn commit_route_switch(&mut self, pending: PendingPreSwitch) -> Result<(), String> {
-        let strip_view_image = !pending.config.capabilities.accepts_image_tool_results();
+        let strip_view_image = !pending.config.capabilities.can_use_view_image();
         let route_patch = super::super::run_context::route_header(&pending.config);
         {
             let mut recorder = self
@@ -694,7 +694,7 @@ fn restrict_image_tool(
     {
         return (None, None);
     }
-    if config.capabilities.accepts_image_tool_results() {
+    if config.capabilities.can_use_view_image() {
         return (
             Some(base_access.clone()),
             Some(Arc::from(base_definitions.to_vec())),

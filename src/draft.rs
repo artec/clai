@@ -157,7 +157,8 @@ impl DraftImageStore {
         let (format, extension) = match extension {
             "png" => (image::ImageFormat::Png, "png"),
             "jpg" | "jpeg" => (image::ImageFormat::Jpeg, "jpg"),
-            _ => return Err("remote image must be PNG or JPEG".into()),
+            "webp" => (image::ImageFormat::WebP, "webp"),
+            _ => return Err("remote image must be PNG, JPEG, or WebP".into()),
         };
         self.stage_image_bytes(bytes, format, "wechat", extension)
     }
@@ -261,7 +262,12 @@ impl DraftImageStore {
         let extension = match media_type {
             "image/png" => "png",
             "image/jpeg" => "jpg",
-            _ => return Err("upload Content-Type must be image/png or image/jpeg".into()),
+            "image/webp" => "webp",
+            _ => {
+                return Err(
+                    "upload Content-Type must be image/png, image/jpeg, or image/webp".into(),
+                );
+            }
         };
         let display_name = sanitize_display_name(display_name, extension)?;
         {
@@ -548,10 +554,11 @@ fn sanitize_display_name(value: Option<&str>, extension: &str) -> Result<String,
         .extension()
         .and_then(|value| value.to_str())
         .map(str::to_ascii_lowercase);
-    let allowed = if extension == "png" {
-        actual.as_deref() == Some("png")
-    } else {
-        matches!(actual.as_deref(), Some("jpg" | "jpeg"))
+    let allowed = match extension {
+        "png" => actual.as_deref() == Some("png"),
+        "jpg" => matches!(actual.as_deref(), Some("jpg" | "jpeg")),
+        "webp" => actual.as_deref() == Some("webp"),
+        _ => false,
     };
     if !allowed {
         return Err("display filename extension must match upload Content-Type".into());
@@ -1246,6 +1253,80 @@ mod tests {
             !web_root.exists() || std::fs::read_dir(&web_root).unwrap().next().is_none(),
             "failed upload directory must be empty"
         );
+        drop(store);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn webp_remote_and_web_upload_staging_succeeds() {
+        let root = std::env::temp_dir().join(format!("clat-webp-draft-{}", uuid::Uuid::new_v4()));
+        let store = Arc::new(DraftImageStore::new(&root));
+        let mut webp = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            8,
+            8,
+            image::Rgba([20, 120, 220, 255]),
+        ))
+        .write_to(&mut webp, image::ImageFormat::WebP)
+        .expect("encode webp");
+        let bytes = webp.into_inner();
+
+        // 1. 远端 IM WebP 图片暂存
+        let remote = store
+            .stage_remote_image(&bytes, "webp")
+            .expect("stage webp");
+        assert_eq!(remote.extension().and_then(|e| e.to_str()), Some("webp"));
+        assert!(store.release_clipboard_path(&remote));
+
+        // 2. Web/PWA 上传 WebP 草稿
+        let scope = store
+            .open_scope(
+                "browser-webp",
+                1,
+                1,
+                DraftTarget::PendingSession { nonce: "n".into() },
+            )
+            .expect("open scope");
+        // 后缀与 Content-Type 不匹配时仍必须拒绝
+        assert!(
+            store
+                .begin_upload(
+                    &scope.draft_scope_id,
+                    1,
+                    1,
+                    bytes.len() as u64,
+                    "image/webp",
+                    Some("wrong.png"),
+                )
+                .is_err()
+        );
+        let mut writer = store
+            .begin_upload(
+                &scope.draft_scope_id,
+                1,
+                1,
+                bytes.len() as u64,
+                "image/webp",
+                Some("table.webp"),
+            )
+            .expect("begin webp upload");
+        writer.write_all(&bytes).expect("write webp");
+        let uploaded = writer.finish().expect("finish webp upload");
+        assert_eq!(uploaded.bytes, bytes.len() as u64);
+        let paths = store
+            .reserve_uploads(
+                &scope.draft_scope_id,
+                1,
+                1,
+                std::slice::from_ref(&uploaded.upload_id),
+            )
+            .expect("reserve webp upload");
+        assert_eq!(paths[0].extension().and_then(|e| e.to_str()), Some("webp"));
+        store.commit_uploads(
+            &scope.draft_scope_id,
+            std::slice::from_ref(&uploaded.upload_id),
+        );
+
         drop(store);
         let _ = std::fs::remove_dir_all(root);
     }

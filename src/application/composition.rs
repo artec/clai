@@ -614,7 +614,10 @@ fn project_runtime_catalog(
             input.project.clone(),
         )),
         Arc::new(crate::plugins::ToolPipelinePlugin),
-        Arc::new(crate::plugins::ViewImagePlugin),
+        Arc::new(crate::plugins::ViewImagePlugin::new(
+            input.asker_slot.clone(),
+            input.interactive_permission_mode(),
+        )),
         Arc::new(crate::plugins::ToolResultPrunerPlugin),
         Arc::new(crate::plugins::OutputShieldPlugin),
         Arc::new(crate::plugins::CompactionPlugin),

@@ -1,19 +1,26 @@
-//! MM-2/W5 core-native visual inspection tool.
+//! MM-2/W5 + MM-U4/U6 核心原生视觉检查工具。
 //!
-//! Authority is intentionally narrower than ordinary native reads:
-//! attachment ids must already be reachable from the active session,
-//! project paths must be relative and cross the project's no-follow reader,
-//! and run-scratch refs must have been minted into the current run's bounded
-//! registry by trusted core code. Full Access never changes these rules.
+//! 权威源四选一（互斥）：
+//! - `attachment_id`：当前会话已可达的附件（支持从高清源图直接 `crop` 局部放大）；
+//! - `project_relative_path`：项目内纯相对路径（零确认 no-follow 读取）；
+//! - `run_scratch_ref`：当前 run 核心铸造的不可伪造临时引用；
+//! - `absolute_path`：项目外绝对路径（敏感目录永久硬拦截；ReadOnly/ProjectWrite 交互审批；
+//!   FullAccess 免弹窗；Headless fail-closed；路径永不落盘 journal/SSE）。
 
-use crate::message::{AttachmentDescriptor, ContentBlock, JournalImage};
-use crate::model::{CancelToken, ContentPart};
-use crate::project::Project;
-use crate::session::use_cases::SessionService;
-use crate::tool::{Tool, ToolDefinition, ToolEffect, ToolError, ToolResult, ToolResultTransformer};
+#[path = "view_image/crop.rs"]
+mod crop;
+#[path = "view_image/external.rs"]
+pub(crate) mod external;
+#[path = "view_image/tool.rs"]
+mod tool;
+
+pub(crate) use tool::ViewImageTool;
+
+use crate::message::{ContentBlock, JournalImage};
+use crate::model::{ContentPart, ImageHandleMeta};
+use crate::tool::{ToolError, ToolResult, ToolResultTransformer};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 const SCRATCH_PREFIX: &str = "run-scratch:";
@@ -26,8 +33,8 @@ const MAX_PENDING_IMAGES: usize = 12;
 
 #[derive(Clone)]
 struct ScratchImage {
-    bytes: Vec<u8>,
-    display_name: String,
+    pub(super) bytes: Vec<u8>,
+    pub(super) display_name: String,
 }
 
 #[derive(Default)]
@@ -45,12 +52,35 @@ struct State {
 /// Project-owned runtime slot shared by the tool, its result transformer, and
 /// future trusted screenshot producers. It stores only bounded current-run
 /// bytes and transient attachment paths; `clear` revokes the whole generation.
-#[derive(Default)]
 pub(crate) struct ViewImageState {
     inner: Mutex<State>,
+    external: Arc<external::ExternalImagePolicy>,
+}
+
+impl Default for ViewImageState {
+    fn default() -> Self {
+        Self {
+            inner: Mutex::new(State::default()),
+            external: Arc::new(external::ExternalImagePolicy::default()),
+        }
+    }
 }
 
 impl ViewImageState {
+    pub(crate) fn with_external_policy(external: Arc<external::ExternalImagePolicy>) -> Self {
+        Self {
+            inner: Mutex::new(State::default()),
+            external,
+        }
+    }
+
+    pub(crate) fn external_policy(&self) -> Arc<external::ExternalImagePolicy> {
+        Arc::clone(&self.external)
+    }
+
+    pub(crate) fn clear_external_grants(&self) {
+        self.external.clear_session_grants();
+    }
     pub(crate) fn begin_run(&self) {
         let mut state = self.inner.lock().expect("view-image state");
         *state = State {
@@ -132,147 +162,6 @@ impl ViewImageState {
     }
 }
 
-pub(crate) struct ViewImageTool {
-    sessions: Arc<SessionService>,
-    state: Arc<ViewImageState>,
-}
-
-impl ViewImageTool {
-    pub(crate) fn new(sessions: Arc<SessionService>, state: Arc<ViewImageState>) -> Self {
-        Self { sessions, state }
-    }
-
-    fn select_image(
-        &self,
-        arguments: &Value,
-        project: &Project,
-    ) -> Result<JournalImage, ToolError> {
-        let attachment_id = arguments.get("attachment_id").and_then(Value::as_str);
-        let project_path = arguments
-            .get("project_relative_path")
-            .and_then(Value::as_str);
-        let scratch_ref = arguments.get("run_scratch_ref").and_then(Value::as_str);
-        if [attachment_id, project_path, scratch_ref]
-            .into_iter()
-            .flatten()
-            .count()
-            != 1
-        {
-            return Err(ToolError::new(
-                "view_image requires exactly one of attachment_id, project_relative_path, or run_scratch_ref",
-            ));
-        }
-
-        if let Some(id) = attachment_id {
-            return self
-                .sessions
-                .resolve_active_attachment(id)
-                .map_err(|error| ToolError::new(format!("view_image: {error}")));
-        }
-        if let Some(relative) = project_path {
-            let relative = Path::new(relative);
-            // `is_absolute()` alone accepts Windows' drive-less rooted form
-            // (`/tmp/x`) and drive-relative form (`C:x`); matching components
-            // the way `validate_relative_path` does keeps the fence meaning
-            // "purely relative" on every platform.
-            if relative.components().any(|component| {
-                matches!(
-                    component,
-                    std::path::Component::Prefix(_) | std::path::Component::RootDir
-                )
-            }) {
-                return Err(ToolError::new(
-                    "view_image project_relative_path must be project-relative; Full Access does not permit absolute image reads",
-                ));
-            }
-            let bytes = project
-                .read_file_limited(relative, crate::media::MAX_ATTACHMENT_BYTES as usize + 1)
-                .map_err(|error| ToolError::new(format!("view_image: {error}")))?
-                .ok_or_else(|| ToolError::new("view_image: project image does not exist"))?;
-            if bytes.len() as u64 > crate::media::MAX_ATTACHMENT_BYTES {
-                return Err(ToolError::new(
-                    "view_image: project image exceeds the byte limit",
-                ));
-            }
-            let display_name = relative
-                .file_name()
-                .and_then(|name| name.to_str())
-                .ok_or_else(|| ToolError::new("view_image: image path has no UTF-8 file name"))?;
-            return self
-                .sessions
-                .import_attachment_bytes(&bytes, display_name)
-                .map_err(|error| ToolError::new(format!("view_image: {error}")));
-        }
-
-        let reference = scratch_ref.expect("one selector was present");
-        if !reference.starts_with(SCRATCH_PREFIX) {
-            return Err(ToolError::new("view_image: malformed run_scratch_ref"));
-        }
-        let scratch = self.state.scratch(reference).ok_or_else(|| {
-            ToolError::new("view_image: run_scratch_ref is not valid for this run")
-        })?;
-        self.sessions
-            .import_attachment_bytes(&scratch.bytes, &scratch.display_name)
-            .map_err(|error| ToolError::new(format!("view_image: {error}")))
-    }
-}
-
-impl Tool for ViewImageTool {
-    fn definition(&self) -> ToolDefinition {
-        ToolDefinition {
-            name: "view_image".into(),
-            description: "Inspect one image with the active visual model. The image is sent to the configured model provider. Accepts only an attachment id reachable from this session, a project-relative path, or a core-minted current-run scratch ref; absolute paths are never accepted, including in Full Access.".into(),
-            input_schema: json!({
-                "type": "object",
-                "properties": {
-                    "attachment_id": {
-                        "type": "string",
-                        "description": "Opaque image attachment id already reachable from this session"
-                    },
-                    "project_relative_path": {
-                        "type": "string",
-                        "description": "Project-relative PNG or JPEG path; absolute paths are rejected"
-                    },
-                    "run_scratch_ref": {
-                        "type": "string",
-                        "description": "Opaque image ref minted by a trusted tool in this run"
-                    }
-                },
-                "additionalProperties": false
-            }),
-            effect: ToolEffect::Read,
-            strict: false,
-        }
-    }
-
-    fn invoke(
-        &self,
-        arguments: &Value,
-        project: &Project,
-        cancel: &CancelToken,
-    ) -> Result<Value, ToolError> {
-        if cancel.is_cancelled() {
-            return Err(ToolError::new("view_image cancelled"));
-        }
-        let image = self.select_image(arguments, project)?;
-        self.state.remember(image.clone())?;
-        Ok(json!({
-            "viewed": true,
-            "attachment": image.descriptor,
-            "note": "image attached to this tool result"
-        }))
-    }
-
-    fn result_blocks(&self, output: &Value) -> Vec<ContentBlock> {
-        output
-            .get("attachment")
-            .cloned()
-            .and_then(|value| serde_json::from_value::<AttachmentDescriptor>(value).ok())
-            .map(|attachment| vec![ContentBlock::Image { attachment }])
-            .unwrap_or_default()
-    }
-}
-
 pub(crate) struct ViewImageResultTransformer {
     state: Arc<ViewImageState>,
 }
@@ -288,6 +177,11 @@ impl ToolResultTransformer for ViewImageResultTransformer {
         if result.tool_name != "view_image" || result.is_error {
             return;
         }
+        let crop_summary = result
+            .output
+            .pointer("/crop/summary")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         let mut parts = Vec::new();
         for block in &result.blocks {
             let ContentBlock::Image { attachment } = block else {
@@ -302,10 +196,13 @@ impl ToolResultTransformer for ViewImageResultTransformer {
                 result.image_parts.clear();
                 return;
             };
-            parts.push(ContentPart::Image {
-                path: image.path,
-                media_type: image.descriptor.media_type,
-            });
+            let mut meta = ImageHandleMeta::from_descriptor(&image.descriptor);
+            meta.crop_summary = crop_summary.clone();
+            parts.push(ContentPart::image_with_meta(
+                image.path,
+                image.descriptor.media_type.clone(),
+                meta,
+            ));
         }
         result.image_parts = parts;
     }
@@ -314,6 +211,8 @@ impl ToolResultTransformer for ViewImageResultTransformer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::message::AttachmentDescriptor;
+    use crate::model::CancelToken;
 
     fn pending_image(id: &str) -> JournalImage {
         JournalImage {
@@ -380,5 +279,154 @@ mod tests {
         assert!(repeated.take_pending("same-attachment").is_some());
         assert!(repeated.take_pending("same-attachment").is_some());
         assert!(repeated.take_pending("same-attachment").is_none());
+    }
+
+    #[test]
+    fn view_image_crop_zooms_into_high_res_source_with_normalized_and_pixel_coords() {
+        use image::GenericImageView as _;
+        // 构造 600×3000 上红下蓝高清长图，验证裁剪从高清原图直切而非 2048 预览缩略图。
+        let mut img = image::RgbImage::new(600, 3000);
+        for (x, y, px) in img.enumerate_pixels_mut() {
+            let _ = x;
+            *px = if y < 1500 {
+                image::Rgb([220, 20, 20])
+            } else {
+                image::Rgb([20, 40, 230])
+            };
+        }
+        let mut source = Vec::new();
+        image::DynamicImage::ImageRgb8(img)
+            .write_to(
+                &mut std::io::Cursor::new(&mut source),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+
+        let spec = crop::parse_crop_spec(&json!({
+            "crop": { "x": 0.0, "y": 0.5, "width": 1.0, "height": 0.5 }
+        }))
+        .unwrap()
+        .unwrap();
+        let cropped = crop::apply_crop_to_bytes(&source, "table.png", &spec).unwrap();
+        assert_eq!(cropped.pixel_rect, (0, 1500, 600, 1500));
+        assert_eq!(cropped.source_dims, (600, 3000));
+        assert!(cropped.summary.contains("600x3000px"));
+        let decoded = image::load_from_memory(&cropped.bytes).unwrap();
+        assert_eq!(decoded.dimensions(), (600, 1500));
+        assert_eq!(decoded.get_pixel(10, 10), image::Rgba([20, 40, 230, 255]));
+
+        // 像素坐标模式。
+        let px_spec = crop::parse_crop_spec(&json!({
+            "crop": { "x": 100, "y": 100, "width": 200, "height": 100, "unit": "pixels" }
+        }))
+        .unwrap()
+        .unwrap();
+        let px_cropped = crop::apply_crop_to_bytes(&source, "table.png", &px_spec).unwrap();
+        assert_eq!(px_cropped.pixel_rect, (100, 100, 200, 100));
+
+        // 越界与过小区域必须被拒绝。
+        let oob = crop::parse_crop_spec(&json!({
+            "crop": { "x": 0.9, "y": 0.0, "width": 0.5, "height": 0.5 }
+        }))
+        .unwrap()
+        .unwrap();
+        assert!(crop::apply_crop_to_bytes(&source, "table.png", &oob).is_err());
+
+        let tiny = crop::parse_crop_spec(&json!({
+            "crop": { "x": 0, "y": 0, "width": 4, "height": 4, "unit": "pixels" }
+        }))
+        .unwrap()
+        .unwrap();
+        assert!(crop::apply_crop_to_bytes(&source, "table.png", &tiny).is_err());
+    }
+
+    #[test]
+    fn external_absolute_path_enforces_consent_full_access_headless_and_sensitive_fence() {
+        let base = std::env::temp_dir().join(format!(
+            "clat-ext-view-image-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let shots = base.join("shots");
+        let ssh = base.join(".ssh");
+        std::fs::create_dir_all(&shots).unwrap();
+        std::fs::create_dir_all(&ssh).unwrap();
+        let shot1 = shots.join("s1.png");
+        let shot2 = shots.join("s2.png");
+        let leak = ssh.join("leak.png");
+        let png = crate::test_support::png_bytes(8, 8, [5, 10, 15]);
+        std::fs::write(&shot1, &png).unwrap();
+        std::fs::write(&shot2, &png).unwrap();
+        std::fs::write(&leak, &png).unwrap();
+        let cancel = CancelToken::new();
+
+        // 1. Headless（无 asker）→ fail-closed 拒绝。
+        let headless = external::ExternalImagePolicy::default();
+        assert!(
+            external::read_external_image_bytes(shot1.to_str().unwrap(), &headless, &cancel)
+                .is_err()
+        );
+
+        // 2. ProjectWrite + 用户拒绝 → 拒绝。
+        let mode = Arc::new(std::sync::RwLock::new(
+            crate::permission::PermissionMode::ProjectWrite,
+        ));
+        let asker_slot = crate::interaction::AskUserSlot::shared();
+        let deny_asker = Arc::new(crate::test_support::ScriptedAsker {
+            selected: "deny".into(),
+            asked: Mutex::new(Vec::new()),
+        });
+        asker_slot.install(Some(
+            Arc::clone(&deny_asker) as Arc<dyn crate::interaction::UserAsker>
+        ));
+        let policy =
+            external::ExternalImagePolicy::interactive(Arc::clone(&asker_slot), Some(mode.clone()));
+        assert!(
+            external::read_external_image_bytes(shot1.to_str().unwrap(), &policy, &cancel).is_err()
+        );
+        assert_eq!(deny_asker.asked.lock().unwrap().len(), 1);
+
+        // 3. ProjectWrite + 用户选 allow_dir → 首次询问，同目录第二张免询问且仅返文件名。
+        let allow_asker = Arc::new(crate::test_support::ScriptedAsker {
+            selected: "allow_dir".into(),
+            asked: Mutex::new(Vec::new()),
+        });
+        asker_slot.install(Some(
+            Arc::clone(&allow_asker) as Arc<dyn crate::interaction::UserAsker>
+        ));
+        let (bytes1, name1) =
+            external::read_external_image_bytes(shot1.to_str().unwrap(), &policy, &cancel)
+                .expect("allow_dir permits first shot");
+        assert_eq!(bytes1, png);
+        assert_eq!(name1, "s1.png");
+        assert_eq!(allow_asker.asked.lock().unwrap().len(), 1);
+        let (_, name2) =
+            external::read_external_image_bytes(shot2.to_str().unwrap(), &policy, &cancel)
+                .expect("second shot in approved folder skips prompt");
+        assert_eq!(name2, "s2.png");
+        assert_eq!(allow_asker.asked.lock().unwrap().len(), 1);
+
+        // 4. FullAccess → 普通外部目录免询问放行，但 .ssh 敏感目录仍然硬拒绝！
+        policy.clear_session_grants();
+        *mode.write().unwrap() = crate::permission::PermissionMode::FullAccess;
+        let full_asker = Arc::new(crate::test_support::ScriptedAsker {
+            selected: "deny".into(),
+            asked: Mutex::new(Vec::new()),
+        });
+        asker_slot.install(Some(
+            Arc::clone(&full_asker) as Arc<dyn crate::interaction::UserAsker>
+        ));
+        assert!(
+            external::read_external_image_bytes(shot1.to_str().unwrap(), &policy, &cancel).is_ok()
+        );
+        assert!(
+            full_asker.asked.lock().unwrap().is_empty(),
+            "FullAccess skips interactive prompt for non-sensitive external images"
+        );
+        assert!(
+            external::read_external_image_bytes(leak.to_str().unwrap(), &policy, &cancel).is_err(),
+            "sensitive directories (.ssh) stay blocked even in FullAccess"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

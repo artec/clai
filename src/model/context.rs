@@ -89,6 +89,14 @@ pub(crate) fn estimate_model_item_tokens_for_family(
     item: &ModelItem,
     family: Option<ModelFamily>,
 ) -> u64 {
+    estimate_model_item_tokens_for_route(item, family, None)
+}
+
+pub(crate) fn estimate_model_item_tokens_for_route(
+    item: &ModelItem,
+    family: Option<ModelFamily>,
+    preview_max_long_edge: Option<u32>,
+) -> u64 {
     let mut tokens = 16usize;
     match item {
         ModelItem::User { content } | ModelItem::Assistant { content, .. } => {
@@ -97,11 +105,15 @@ pub(crate) fn estimate_model_item_tokens_for_family(
                     ContentPart::Text(text) => {
                         tokens += estimate_tokens_conservative(text);
                     }
-                    ContentPart::Image { path, .. } => {
-                        tokens += super::deepseek_vision::estimate_image_tokens_for_family(
+                    ContentPart::Image { path, meta, .. } => {
+                        tokens += super::deepseek_vision::estimate_image_tokens_for_route(
                             std::path::Path::new(path),
                             family,
+                            preview_max_long_edge,
                         ) as usize;
+                        if meta.is_some() {
+                            tokens += 32;
+                        }
                     }
                 }
             }
@@ -115,11 +127,15 @@ pub(crate) fn estimate_model_item_tokens_for_family(
                     ContentPart::Text(text) => {
                         tokens += estimate_tokens_conservative(text);
                     }
-                    ContentPart::Image { path, .. } => {
-                        tokens += super::deepseek_vision::estimate_image_tokens_for_family(
+                    ContentPart::Image { path, meta, .. } => {
+                        tokens += super::deepseek_vision::estimate_image_tokens_for_route(
                             std::path::Path::new(path),
                             family,
+                            preview_max_long_edge,
                         ) as usize;
+                        if meta.is_some() {
+                            tokens += 32;
+                        }
                     }
                 }
             }
@@ -221,7 +237,11 @@ pub(crate) fn estimate_single_item_tokens_for_config(
             return 0;
         }
     }
-    let mut tokens = estimate_model_item_tokens_for_family(item, config.model_family);
+    let mut tokens = estimate_model_item_tokens_for_route(
+        item,
+        config.model_family,
+        Some(config.image_policy.preview_max_long_edge),
+    );
     if let ModelItem::Assistant {
         reasoning: Some(reasoning),
         ..

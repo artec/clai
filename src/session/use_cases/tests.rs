@@ -893,6 +893,7 @@ fn fence_resolves_blob_references_within_the_root() {
                 path: "blobs/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
                     .into(),
                 media_type: "image/png".into(),
+                meta: None,
             },
         ],
     };
@@ -918,6 +919,7 @@ fn fence_resolves_blob_references_within_the_root() {
             content: vec![crate::model::ContentPart::Image {
                 path: malformed.into(),
                 media_type: "image/png".into(),
+                meta: None,
             }],
         };
         fence_attachment_parts(&mut item, &root);
@@ -953,6 +955,7 @@ fn fence_rejects_paths_outside_the_session_store() {
             content: vec![crate::model::ContentPart::Image {
                 path,
                 media_type: "image/png".into(),
+                meta: None,
             }],
         };
         fence_attachment_parts(&mut item, &root);

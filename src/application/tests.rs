@@ -5442,6 +5442,7 @@ fn request_header_appends_once_and_only_again_on_change() {
                 "mediaTypes": ["image/png", "image/jpeg"],
                 "maxImages": 8,
                 "maxBytes": 4 * 1024 * 1024,
+                "previewMaxLongEdge": 2048,
             },
             "estimatorVersion": crate::media::IMAGE_TOKEN_ESTIMATOR_VERSION,
             "calibrationVersion": crate::media::IMAGE_TOKEN_CALIBRATION_VERSION,
@@ -6142,7 +6143,7 @@ impl TestModelScript for ViewImageLoopScript {
                 assert_eq!(result.blocks.len(), 1);
                 assert!(matches!(
                     result.image_parts.as_slice(),
-                    [crate::model::ContentPart::Image { path, media_type }]
+                    [crate::model::ContentPart::Image { path, media_type, .. }]
                         if std::path::Path::new(path).is_file() && media_type == "image/png"
                 ));
                 let crate::message::ContentBlock::Image { attachment } = &result.blocks[0] else {
@@ -6225,7 +6226,7 @@ impl TestModelScript for ViewImageLoopScript {
                 assert_eq!(replayed.blocks.len(), 1);
                 assert!(matches!(
                     replayed.image_parts.as_slice(),
-                    [crate::model::ContentPart::Image { path, media_type }]
+                    [crate::model::ContentPart::Image { path, media_type, .. }]
                         if std::path::Path::new(path).is_file() && media_type == "image/png"
                 ));
                 Self::completed("cold replay complete", events)

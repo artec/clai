@@ -16,7 +16,8 @@ async function inputPreview(item, index) {
   const key = JSON.stringify([item.id,item.version,index]);
   if (!inputPreviews.has(key)) inputPreviews.set(key, rpc('input.image', { id: item.id, version: item.version, index }).then(value => {
     const bytes = Uint8Array.from(atob(value.base64), c => c.charCodeAt(0));
-    const type = bytes[0] === 255 && bytes[1] === 216 ? 'image/jpeg' : 'image/png';
+    const isWebp = bytes.length >= 12 && bytes[0] === 82 && bytes[1] === 73 && bytes[2] === 70 && bytes[3] === 70 && bytes[8] === 87 && bytes[9] === 69 && bytes[10] === 66 && bytes[11] === 80;
+    const type = bytes[0] === 255 && bytes[1] === 216 ? 'image/jpeg' : isWebp ? 'image/webp' : 'image/png';
     const blob = new Blob([bytes], { type });
     return { ...value, blob, url: URL.createObjectURL(blob) };
   }).catch(error => { inputPreviews.delete(key); throw error; }));

@@ -707,6 +707,7 @@ impl TrustedProjectApplication {
     /// 会话边界调用：mount 恢复、/resume 切换安装之后。同会话快速路径
     /// 不调——journal 写失败的内存档位不在此被静默回滚。
     pub(super) fn reseed_permission_mode_from_session(&self) {
+        self.view_image.clear_external_grants();
         if !self.permission_modes_enabled {
             return;
         }

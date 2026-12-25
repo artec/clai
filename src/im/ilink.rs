@@ -584,15 +584,7 @@ impl Client {
                 "decrypted image exceeds CLAT's attachment byte limit".into(),
             ));
         }
-        let extension = if plaintext.starts_with(b"\x89PNG\r\n\x1a\n") {
-            "png"
-        } else if plaintext.starts_with(&[0xff, 0xd8]) {
-            "jpg"
-        } else {
-            return Err(Error::InvalidResponse(
-                "decrypted media is not a supported PNG or JPEG image".into(),
-            ));
-        };
+        let extension = detect_decrypted_image_extension(&plaintext)?;
         Ok(DownloadedImage {
             bytes: plaintext,
             extension,
@@ -738,6 +730,17 @@ impl PollBackoff {
         let random = uuid::Uuid::new_v4().as_u128() as u64;
         let jitter_ms = random % (base_seconds.saturating_mul(250).saturating_add(1));
         Duration::from_secs(base_seconds).saturating_add(Duration::from_millis(jitter_ms))
+    }
+}
+
+fn detect_decrypted_image_extension(bytes: &[u8]) -> Result<&'static str, Error> {
+    match crate::media::sniff_image_family_bytes(bytes) {
+        Some(crate::media::ImageFamily::Png) => Ok("png"),
+        Some(crate::media::ImageFamily::Jpeg) => Ok("jpg"),
+        Some(crate::media::ImageFamily::Webp) => Ok("webp"),
+        _ => Err(Error::InvalidResponse(
+            "decrypted media is not a supported PNG, JPEG, or WebP image".into(),
+        )),
     }
 }
 

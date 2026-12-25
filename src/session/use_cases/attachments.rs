@@ -105,7 +105,9 @@ impl SessionService {
             match item {
                 ModelItem::User { content } | ModelItem::Assistant { content, .. } => {
                     for part in content {
-                        if let crate::model::ContentPart::Image { path, media_type } = part
+                        if let crate::model::ContentPart::Image {
+                            path, media_type, ..
+                        } = part
                             && attachment_path_matches(&path, attachment_id)
                         {
                             return journal_image_from_path(

@@ -314,10 +314,7 @@ fn run_probe_request(
     let items = vec![ModelItem::User {
         content: vec![
             ContentPart::Text(question),
-            ContentPart::Image {
-                path: staged.display().to_string(),
-                media_type: "image/png".into(),
-            },
+            ContentPart::image(staged.display().to_string(), "image/png"),
         ],
     }];
     let tools: [crate::tool::ToolDefinition; 0] = [];

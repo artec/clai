@@ -1155,7 +1155,7 @@ fn ga1_rework_model_switch_invalidates_check_and_matches_actual_tool_visibility(
             .tool_definitions
             .iter()
             .any(|t| t.name == "view_image");
-        assert_eq!(available, config.capabilities.accepts_image_tool_results());
+        assert_eq!(available, config.capabilities.can_use_view_image());
         assert_eq!(check.missing_tools.is_empty(), available);
         assert!(
             app.task_validate_resume(&old).is_err(),

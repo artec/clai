@@ -1548,6 +1548,7 @@ fn run_applies_image_projection_before_model_io_and_fails_closed_for_latest_turn
     let part = || ContentPart::Image {
         path: image.to_string_lossy().into_owned(),
         media_type: "image/png".into(),
+        meta: None,
     };
     let options = ModelOptions {
         image_projection: Some(crate::model::ImageProjectionBudget {
@@ -1666,6 +1667,7 @@ fn image_part_in_temp_dir(tag: &str) -> (std::path::PathBuf, ContentPart) {
     let part = ContentPart::Image {
         path: image.to_string_lossy().into_owned(),
         media_type: "image/png".into(),
+        meta: None,
     };
     (dir, part)
 }
@@ -1754,7 +1756,10 @@ fn modality_preflight_passes_when_the_model_accepts_images() {
 #[test]
 fn offloaded_history_images_do_not_trip_the_modality_preflight() {
     let (dir, image) = image_part_in_temp_dir("offload");
-    let ContentPart::Image { path, media_type } = image else {
+    let ContentPart::Image {
+        path, media_type, ..
+    } = image
+    else {
         unreachable!()
     };
     let original = crate::session::event::SessionEvent::new(

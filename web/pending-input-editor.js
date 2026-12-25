@@ -30,7 +30,7 @@ function buildInputEditor(item, editor) {
     const remove=pendingButton('delete_image',()=>{URL.revokeObjectURL(image.url);editor.added.splice(index,1);renderPendingInputPopup();},'trash-2');
     remove.disabled=editor.busy || !current;images.append(thumb,remove);
   });
-  const picker=el('input');picker.type='file';picker.accept='image/png,image/jpeg';picker.multiple=true;picker.hidden=true;
+  const picker=el('input');picker.type='file';picker.accept='image/png,image/jpeg,image/webp';picker.multiple=true;picker.hidden=true;
   picker.onchange=()=>void stagePendingInputFiles(editor,[...picker.files]);
   const add=el('button','text-action',()=>inputText('add_images'));add.type='button';add.disabled=!current || editor.busy;add.onclick=()=>picker.click();
   const actions=el('div','pending-input-actions');
@@ -51,7 +51,7 @@ async function stagePendingInputFiles(editor,files) {
     if(editor.keep.size+editor.added.length+files.length>MAX_DRAFT_IMAGES)throw CLATI18n.error(inputText('merge_limit'));
     editor.scope ||= await rpc('draft.open',{clientDraftId:newOpaqueClientId('input-editor')});
     for(const file of files){
-      if(!['image/png','image/jpeg'].includes(file.type)||!file.size||file.size>MAX_DRAFT_IMAGE_BYTES)throw CLATI18n.error(inputText('merge_limit'));
+      if(!['image/png','image/jpeg','image/webp'].includes(file.type)||!file.size||file.size>MAX_DRAFT_IMAGE_BYTES)throw CLATI18n.error(inputText('merge_limit'));
       const dimensions=await imageDimensions(file);if(dimensions.width*dimensions.height>MAX_DRAFT_PIXELS)throw CLATI18n.error(inputText('merge_limit'));
       const response=await fetch(`${workspacePrefix}/api/drafts/${encodeURIComponent(editor.scope.draftScopeId)}/images`,{method:'POST',headers:{...authHeaders(),'Content-Type':file.type,'X-CLAT-Display-Name':uploadDisplayName(file,editor.added.length)},body:file,signal:editor.controller.signal});
       const result=await response.json().catch(()=>null);if(!response.ok||!result?.ok)throw CLATI18n.error(CLATI18n.present(result?.error?.presentation,inputText('failed')));

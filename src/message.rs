@@ -299,10 +299,11 @@ impl PendingMessage {
                                 attachment.attachment_id
                             )
                         })?;
-                    parts.push(crate::model::ContentPart::Image {
-                        path: image.path.clone(),
-                        media_type: image.descriptor.media_type.clone(),
-                    });
+                    parts.push(crate::model::ContentPart::image_with_meta(
+                        image.path.clone(),
+                        image.descriptor.media_type.clone(),
+                        crate::model::ImageHandleMeta::from_descriptor(&image.descriptor),
+                    ));
                 }
             }
         }

@@ -25,7 +25,22 @@ const DESCRIPTOR: PluginDescriptor = PluginDescriptor {
     optional: &[],
 };
 
-pub(crate) struct ViewImagePlugin;
+pub(crate) struct ViewImagePlugin {
+    asker: Option<Arc<crate::interaction::AskUserSlot>>,
+    permission_mode: Option<Arc<std::sync::RwLock<crate::permission::PermissionMode>>>,
+}
+
+impl ViewImagePlugin {
+    pub(crate) fn new(
+        asker: Arc<crate::interaction::AskUserSlot>,
+        permission_mode: Option<Arc<std::sync::RwLock<crate::permission::PermissionMode>>>,
+    ) -> Self {
+        Self {
+            asker: Some(asker),
+            permission_mode,
+        }
+    }
+}
 
 impl Plugin for ViewImagePlugin {
     fn descriptor(&self) -> &'static PluginDescriptor {
@@ -44,18 +59,31 @@ impl Plugin for ViewImagePlugin {
         let pipeline = context
             .require(TOOL_PIPELINE_SERVICE)
             .map_err(|error| PluginError::new(error.to_string()))?;
-        let state = Arc::new(crate::view_image::ViewImageState::default());
+        let external = match &self.asker {
+            Some(asker) => Arc::new(
+                crate::view_image::external::ExternalImagePolicy::interactive(
+                    Arc::clone(asker),
+                    self.permission_mode.clone(),
+                ),
+            ),
+            None => Arc::new(crate::view_image::external::ExternalImagePolicy::default()),
+        };
+        let state = Arc::new(crate::view_image::ViewImageState::with_external_policy(
+            Arc::clone(&external),
+        ));
         let cleanup = state.clone();
         context.defer(move || {
             cleanup.clear();
+            cleanup.clear_external_grants();
             Ok(())
         });
         let tool_lease = tools
             .register(
                 context.owner(),
-                Arc::new(crate::view_image::ViewImageTool::new(
+                Arc::new(crate::view_image::ViewImageTool::with_external_policy(
                     sessions,
                     Arc::clone(&state),
+                    external,
                 )),
             )
             .map_err(|error| PluginError::new(error.to_string()))?;

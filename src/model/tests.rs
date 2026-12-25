@@ -42,10 +42,12 @@ fn request_estimator_counts_tool_result_images_in_projection_order() {
         ContentPart::Image {
             path: first.to_string_lossy().into_owned(),
             media_type: "image/png".into(),
+            meta: None,
         },
         ContentPart::Image {
             path: second.to_string_lossy().into_owned(),
             media_type: "image/png".into(),
+            meta: None,
         },
     ];
 
@@ -84,6 +86,7 @@ fn modality_preflight_counts_user_and_tool_result_images() {
     let image = ContentPart::Image {
         path: "/tmp/clat-modality-probe.png".into(),
         media_type: "image/png".into(),
+        meta: None,
     };
     let history = vec![ModelItem::User {
         content: vec![ContentPart::Text("look".into()), image.clone()],
@@ -268,6 +271,7 @@ fn image_projection_cannot_implicitly_offload_any_turn() {
     let image_part = || ContentPart::Image {
         path: image.to_string_lossy().into_owned(),
         media_type: "image/png".into(),
+        meta: None,
     };
     let items = vec![
         ModelItem::User {
@@ -336,6 +340,7 @@ fn image_projection_capacity_rejects_without_durable_offload() {
                 ContentPart::Image {
                     path: image.to_string_lossy().into_owned(),
                     media_type: "image/png".into(),
+                    meta: None,
                 },
             ],
         })
@@ -1409,4 +1414,38 @@ fn model_family_protocol_and_capabilities_round_trip_and_default_from_legacy_jso
         SystemPromptUpdateMode::Head
     );
     assert_eq!(legacy.capabilities.tool_update, ToolUpdateMode::Full);
+}
+
+#[test]
+fn third_party_multimodal_presets_unlock_view_image_and_preserve_text_only_gate() {
+    for vision_id in [
+        "va-deepseek-v4.1-flash",
+        "qwen4-max",
+        "k3.1-pro",
+        "minimax-m4",
+        "minimax-deepseek-flash",
+        "hy4",
+        "opencode-gpt-6-luna",
+        "opencode-deepseek-v4.1-flash",
+        "deepseek-flash",
+        "deepseek-flash-openai",
+        "glm-5.4",
+    ] {
+        let caps = crate::presets::preset_by_id(vision_id)
+            .unwrap_or_else(|| panic!("missing preset {vision_id}"))
+            .owned_capabilities();
+        assert!(
+            caps.can_use_view_image(),
+            "visual preset `{vision_id}` must unlock view_image"
+        );
+    }
+    for text_id in ["deepseek-v4-pro", "va-deepseek-v4-pro", "glm-5.3"] {
+        let caps = crate::presets::preset_by_id(text_id)
+            .unwrap_or_else(|| panic!("missing preset {text_id}"))
+            .owned_capabilities();
+        assert!(
+            !caps.can_use_view_image(),
+            "text-only preset `{text_id}` must not unlock view_image"
+        );
+    }
 }

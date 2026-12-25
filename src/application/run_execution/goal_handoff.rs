@@ -339,7 +339,7 @@ impl RunWorker {
     }
 
     fn restrict_goal_image_tool(&mut self) {
-        if self.deps.config.capabilities.accepts_image_tool_results()
+        if self.deps.config.capabilities.can_use_view_image()
             || !self
                 .context
                 .tool_definitions
