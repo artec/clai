@@ -100,6 +100,8 @@ pub(crate) const RPC_METHODS: &[&str] = &[
     "plugin.cancel",
     "plugin.remove",
     "host.describe",
+    "host.focus",
+    "host.focus.status",
     "host.runtime_status",
     "host.account_allowances",
     "host.stop",

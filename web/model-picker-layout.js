@@ -14,6 +14,9 @@ function compactPickerCurrent(view) {
   const display = () => current.vendor && modelName
     ? CLATI18n.msg('web.model_route_label', { provider: current.vendor, model: modelName })
     : modelName || CLATI18n.msg('web.not_configured');
+  if (typeof renderModelPickerIcon === 'function') {
+    renderModelPickerIcon({ ...current, name: modelName });
+  }
   const title = dom['model-picker-current'];
   title.replaceChildren(el('span', 'model-picker-current-name', display));
   if (current.image_input) {
@@ -38,9 +41,12 @@ function compactModelChoice(choice) {
   CLATI18n.attribute(button, 'aria-label', () =>
     CLATI18n.msg('web.dynamic_use_value', { value1: choice.label }) +
     (choice.imageInput ? ' · ' + CLATI18n.msg('web.accepts_images') : ''));
+  const family = el('span', 'model-choice-family');
+  family.setAttribute('aria-hidden', 'true');
+  family.append(svgIcon(typeof modelFamilyIcon === 'function' ? modelFamilyIcon(choice) : 'model-default'));
   const label = el('span', 'model-choice-content');
   label.append(el('strong', '', choice.label));
-  button.append(label);
+  button.append(family, label);
   // Selection goes before capability so the eye stays at the far right.
   if (choice.active) button.append(el('span', 'model-choice-mark', '✓'));
   if (choice.imageInput) {
@@ -125,7 +131,7 @@ function compactPickerRender(view) {
   if (compactPickerMode === 'custom') {
     heading.textContent = '';
     const profiles = (view.profiles || []).map(name => ({
-      label: name, active: view.active_profile === name,
+      label: name, model: view.profile_models?.[name], active: view.active_profile === name,
       method: 'model.profile.activate', params: { name },
       preset: false, imageInput: view.profile_image_input?.[name],
     }));
@@ -153,6 +159,7 @@ function compactPickerRender(view) {
   heading.textContent = compactPickerSource || '';
   compactPickerRows((groups.get(compactPickerSource) || []).map(preset => ({
     label: compactPresetName(preset),
+    model: preset.model,
     active: !view.active_profile && view.current.preset === preset.id,
     method: 'model.preset.select', params: { id: preset.id },
     preset: true, imageInput: preset.image_input,

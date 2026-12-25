@@ -292,16 +292,151 @@ function renderShellWorkSummary(value){
   workbenchShell?.workProgress?.syncWorkflow(value);
 }
 
+const CONTEXT_RESOURCE_COLLAPSE_LIMIT = 9;
+let shellResourcesExpanded = false;
+let shellResourcesRenderedSources = [];
+let shellResourcesSessionId = '';
+let shellResourcesRenderedExpanded = false;
+
+function contextResourceLayout(count) {
+  if (count <= 1) return 'single';
+  if (count === 2) return 'pair';
+  if (count === 4) return 'quad';
+  return 'grid';
+}
+
+function syncContextResourceTile(tile, source, displayIndex) {
+  const thumb = tile.querySelector('.context-resource-thumb');
+  const sourceImg = source.querySelector('.message-attachment-preview');
+  const unavailable = source.classList.contains('is-unavailable');
+  const loaded = Boolean(sourceImg?.src && !sourceImg.classList.contains('is-loading') && !unavailable);
+  const label = () => source.dataset.displayName
+    || shellText('resources_image_index', { index: displayIndex });
+  CLATI18n.attribute(tile, 'aria-label', label);
+  CLATI18n.attribute(tile, 'title', label);
+  tile.classList.toggle('is-loading', !loaded && !unavailable);
+  tile.classList.toggle('is-unavailable', unavailable);
+  if (!thumb) return;
+  if (loaded) {
+    if (thumb.src !== sourceImg.src) thumb.src = sourceImg.src;
+    thumb.classList.remove('is-loading');
+    const blob = transcriptImageBlobs.get(sourceImg);
+    if (blob) transcriptImageBlobs.set(thumb, blob);
+  } else {
+    thumb.removeAttribute('src');
+    thumb.classList.add('is-loading');
+    transcriptImageBlobs.delete(thumb);
+  }
+}
+
+function createContextResourceTile(source, displayIndex, grid) {
+  const tile = el('button', 'context-resource-tile');
+  tile.type = 'button';
+  const thumb = el('img', 'context-resource-thumb is-loading');
+  thumb.alt = '';
+  const placeholder = el('span', 'context-resource-placeholder');
+  placeholder.setAttribute('aria-hidden', 'true');
+  placeholder.append(svgIcon('vision'));
+  const badge = el('span', 'context-resource-index', String(displayIndex).padStart(2, '0'));
+  badge.setAttribute('aria-hidden', 'true');
+  tile.append(thumb, placeholder, badge);
+  syncContextResourceTile(tile, source, displayIndex);
+  tile.addEventListener('click', event => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (thumb.src && !tile.classList.contains('is-loading') && !tile.classList.contains('is-unavailable')) {
+      void openImageLightbox(thumb, { rail: grid, navSelector: '.context-resource-thumb' });
+      return;
+    }
+    source.click();
+  });
+  return tile;
+}
+
+function createContextResourceOverflowTile(hiddenCount, totalCount) {
+  const tile = el('button', 'context-resource-tile context-resource-more', `+${hiddenCount}`);
+  tile.type = 'button';
+  const label = () => shellText('resources_show_all', { count: totalCount });
+  CLATI18n.attribute(tile, 'aria-label', label);
+  CLATI18n.attribute(tile, 'title', label);
+  tile.addEventListener('click', () => {
+    shellResourcesExpanded = true;
+    refreshShellResources();
+    document.querySelector('#context-resources .context-resources-toggle')?.focus({ preventScroll: true });
+  });
+  return tile;
+}
+
 function refreshShellResources() {
   const target = document.getElementById('context-resources');
-  target.replaceChildren(el('h2', '', () => shellText('resources')));
-  const sources = [...dom.transcript.querySelectorAll('.message-attachment')];
-  target.hidden = sources.length === 0; if(!sources.length)return;
-  for (const source of sources.slice(-8)) {
-    const button = shellButton('', 'vision', () => source.getAttribute('aria-label') || '', () => source.click());
-    target.append(button);
+  if (!target) return;
+  const sessionId = state.sessionId || '';
+  if (sessionId !== shellResourcesSessionId) {
+    shellResourcesSessionId = sessionId;
+    shellResourcesExpanded = false;
+    shellResourcesRenderedSources = [];
   }
-  target.append(shellButton('context-resources-files', 'folder', () => shellText('reference_file'), () => document.getElementById('files-open').click()));
+  const sources = [...dom.transcript.querySelectorAll('.message-attachment')];
+  target.hidden = sources.length === 0;
+  if (!sources.length) {
+    shellResourcesRenderedSources = [];
+    shellResourcesExpanded = false;
+    target.replaceChildren();
+    return;
+  }
+  const overflowed = sources.length > CONTEXT_RESOURCE_COLLAPSE_LIMIT;
+  const showAll = !overflowed || shellResourcesExpanded;
+  const visibleSources = showAll ? sources : sources.slice(-(CONTEXT_RESOURCE_COLLAPSE_LIMIT - 1));
+  const startIndex = sources.length - visibleSources.length;
+
+  // 若图片节点集合与展开状态未变，仅原地同步加载状态与缩略图地址，避免闪烁或丢失焦点。
+  const sameSources = shellResourcesRenderedExpanded === shellResourcesExpanded
+    && shellResourcesRenderedSources.length === sources.length
+    && shellResourcesRenderedSources.every((node, idx) => node === sources[idx]);
+  if (sameSources) {
+    const tiles = target.querySelectorAll('.context-resource-tile:not(.context-resource-more)');
+    visibleSources.forEach((source, idx) => {
+      if (tiles[idx]) syncContextResourceTile(tiles[idx], source, startIndex + idx + 1);
+    });
+    return;
+  }
+  shellResourcesRenderedSources = sources;
+  shellResourcesRenderedExpanded = shellResourcesExpanded;
+
+  const head = el('div', 'context-resources-head');
+  const count = el('span', 'context-resources-count', String(sources.length));
+  CLATI18n.attribute(count, 'aria-label', () => shellText('resources_image_count', { count: sources.length }));
+  head.append(el('h2', '', () => shellText('resources')), count);
+  if (overflowed && shellResourcesExpanded) {
+    const collapse = el('button', 'context-resources-toggle', () => shellText('resources_collapse'));
+    collapse.type = 'button';
+    collapse.addEventListener('click', () => {
+      shellResourcesExpanded = false;
+      refreshShellResources();
+      document.querySelector('#context-resources .context-resource-more')?.focus({ preventScroll: true });
+    });
+    head.append(collapse);
+  }
+
+  const grid = el('div', 'context-resources-grid');
+  const tileCount = showAll ? visibleSources.length : visibleSources.length + 1;
+  grid.dataset.layout = contextResourceLayout(tileCount);
+  grid.dataset.expanded = String(overflowed && shellResourcesExpanded);
+  visibleSources.forEach((source, idx) => {
+    grid.append(createContextResourceTile(source, startIndex + idx + 1, grid));
+  });
+  if (!showAll) {
+    grid.append(createContextResourceOverflowTile(sources.length - visibleSources.length, sources.length));
+  }
+
+  const filesButton = shellButton('context-resources-files', 'folder', () => shellText('reference_file'), () => document.getElementById('files-open').click());
+  if (typeof builtinReady === 'function' && !builtinReady('builtin.development')) {
+    filesButton.disabled = true;
+    if (typeof builtinUnavailableReason === 'function') {
+      CLATI18n.attribute(filesButton, 'title', () => builtinUnavailableReason('builtin.development'));
+    }
+  }
+  target.replaceChildren(head, grid, filesButton);
 }
 
 function createShellComposer(shell) {

@@ -100,6 +100,13 @@ fn utility_worker_updates_provider_titles_but_manual_rename_ends_model_calls() {
         Some("topic 2"),
         "provider title must not stop continuous naming"
     );
+    {
+        let calls = titler.0.lock().unwrap();
+        assert!(!calls[0].contains("[Previous title]"));
+        assert!(calls[1].contains("[Title: user questions]"));
+        assert!(calls[1].contains("[Previous title]\ntopic 1"));
+        assert!(!calls[1].contains("assistant:"));
+    }
     assert!(titler.0.lock().unwrap()[1].contains("changed topic"));
     assert_eq!(
         rx.try_iter().count(),

@@ -1169,6 +1169,7 @@ fn utility_context_is_recent_bounded_and_user_rename_stops_reservations() {
         .unwrap();
     assert!(!attempt.context.contains("topic-0\n"));
     assert!(attempt.context.contains("topic-12\n"));
+    assert!(attempt.context.starts_with("[Title: user questions]\n"));
     assert_eq!(attempt.message_seqs.len(), 12);
     assert!(
         attempt
@@ -1203,6 +1204,7 @@ fn utility_context_is_recent_bounded_and_user_rename_stops_reservations() {
     );
     assert!(next.context.chars().count() <= 6000);
     assert!(next.context.contains("中"));
+    assert!(next.context.contains("[Previous title]\nprovider title"));
     service
         .set_title(
             &summary.id,
@@ -1250,6 +1252,131 @@ fn utility_context_is_recent_bounded_and_user_rename_stops_reservations() {
             .is_some(),
         "stale job must not consume another session's budget"
     );
+    service.quiesce_active().unwrap();
+    crate::test_support::cleanup_tree(&root);
+}
+
+#[test]
+fn overview_context_splits_title_questions_from_summary_conversation() {
+    use crate::i18n::Locale;
+
+    let (service, root) = service("utility-overview-split");
+    let summary = service.new_session(&project()).unwrap();
+    run_turn(&service, "first topic").unwrap();
+    let journal = service.journal().unwrap();
+    journal
+        .append_atomic(&[crate::session::run_journal::NewSessionEvent::new(
+            "assistant/message",
+            payloads::assistant_message(
+                1,
+                1,
+                vec![payloads::text_block("assistant detail")],
+                "test",
+                "small",
+                None,
+            ),
+        )
+        .append(Vec::new())])
+        .unwrap();
+    journal.flush().unwrap();
+    let attempt = service
+        .prepare_overview(&summary.id, 1_000_000, true, true, Some(Locale::Simplified))
+        .unwrap()
+        .unwrap();
+    assert!(
+        attempt
+            .context
+            .starts_with("[Summary: recent conversation]\n")
+    );
+    assert_eq!(attempt.context.matches("user: first topic").count(), 1);
+    assert!(attempt.context.contains("assistant: assistant detail"));
+    assert!(!attempt.context.contains("[Earlier user questions]"));
+    assert!(!attempt.context.contains("[Title: user questions]"));
+    assert!(!attempt.context.contains("[Previous title]"));
+    assert_eq!(attempt.message_seqs.len(), 1);
+    assert_eq!(attempt.summary_message_seqs.len(), 2);
+    assert!(
+        attempt
+            .summary_message_seqs
+            .windows(2)
+            .all(|seqs| seqs[0] < seqs[1])
+    );
+    assert!(attempt.context.chars().count() <= 6000);
+
+    service
+        .set_title(
+            &summary.id,
+            attempt.expectation,
+            "Existing topic",
+            TitleSource::Provider {
+                provider: "test",
+                model: "small",
+                message_seqs: Some(&attempt.message_seqs),
+            },
+        )
+        .unwrap();
+    run_turn(&service, "follow-up question").unwrap();
+    let next = service
+        .prepare_overview(&summary.id, 1_300_000, true, true, Some(Locale::Simplified))
+        .unwrap()
+        .unwrap();
+    assert!(next.context.contains("[Previous title]\nExisting topic"));
+    assert_eq!(next.context.matches("user: first topic").count(), 1);
+    assert!(next.context.contains("user: follow-up question"));
+    assert!(next.context.contains("assistant: assistant detail"));
+    assert!(!next.context.contains("[Earlier user questions]"));
+    assert_eq!(next.message_seqs.len(), 2);
+    assert_eq!(next.summary_message_seqs.len(), 3);
+    service.quiesce_active().unwrap();
+    crate::test_support::cleanup_tree(&root);
+}
+
+#[test]
+fn overview_context_adds_only_user_questions_outside_summary_window() {
+    use crate::i18n::Locale;
+
+    let (service, root) = service("utility-overview-earlier");
+    let summary = service.new_session(&project()).unwrap();
+    let journal = service.journal().unwrap();
+    for i in 0..12 {
+        run_turn(&service, &format!("topic-{i}")).unwrap();
+        journal
+            .append_atomic(&[crate::session::run_journal::NewSessionEvent::new(
+                "assistant/message",
+                payloads::assistant_message(
+                    1,
+                    1,
+                    vec![payloads::text_block("reply")],
+                    "test",
+                    "small",
+                    None,
+                ),
+            )
+            .append(Vec::new())])
+            .unwrap();
+        journal.flush().unwrap();
+    }
+    let attempt = service
+        .prepare_overview(&summary.id, 1_000_000, true, true, Some(Locale::Simplified))
+        .unwrap()
+        .unwrap();
+    let (earlier, summary_section) = attempt
+        .context
+        .split_once("[Summary: recent conversation]\n")
+        .expect("combined overview context has both sections");
+    assert!(earlier.contains("[Earlier user questions]\n"));
+    assert!(earlier.contains("user: topic-0"));
+    assert!(earlier.contains("user: topic-7"));
+    assert!(!earlier.contains("topic-8"));
+    assert!(!earlier.contains("assistant:"));
+    assert!(summary_section.contains("user: topic-8"));
+    assert!(summary_section.contains("user: topic-11"));
+    assert!(!summary_section.contains("user: topic-7"));
+    assert!(summary_section.contains("assistant: reply"));
+    assert_eq!(attempt.message_seqs.len(), 12);
+    assert_eq!(attempt.summary_message_seqs.len(), 8);
+    assert_eq!(attempt.context.matches("user: topic-8").count(), 1);
+    assert!(attempt.context.chars().count() <= 6000);
     service.quiesce_active().unwrap();
     crate::test_support::cleanup_tree(&root);
 }

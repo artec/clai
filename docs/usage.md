@@ -2365,9 +2365,10 @@ Continuous session naming is on by default; it coalesces duplicate notifications
 for the same ended turn and never changes a user-owned title. Before the model
 supplies a title, the conversation uses a short preview of the first message
 (up to 32 display columns, with an ellipsis when clipped). The preview does
-not change the original message. Generated titles summarize the recent topic
-in the model's own words; a long line copied verbatim from the conversation is
-discarded. The model is asked for a short title suited to the conversation's language
+not change the original message. Generated titles summarize the session's
+broader topic across the user's recent questions in the model's own words,
+using the previous automatic title as a continuity hint when present; a long
+line copied verbatim from the conversation is discarded. The model is asked for a short title suited to the conversation's language
 (about 6 words in non-CJK languages, 12 CJK characters), and whatever it
 returns is accepted only within a hard cap of **48 display columns** (24 CJK
 characters / 48 Latin letters). Compliant titles are stored whole — never cut.
@@ -2384,8 +2385,10 @@ width; what is stored stays whole and manual renames (bounded separately at
 **Session summary** is a separate switch directly below **Continuous naming**.
 It defaults to on. Web and Desktop show the latest short progress paragraph and
 its update time at the top of the current conversation's right work area.
-Summaries continue after a manual rename and also work with continuous naming
-turned off. When both features run, they share one auxiliary model request.
+Summaries consider recent user questions and assistant replies from the current
+work, while titles consider recent user questions only. Summaries continue
+after a manual rename and also work with continuous naming turned off. When
+both features run, they share one auxiliary model request.
 Turning off the summary hides it and stops future generation. The last saved
 summary is available again when the switch is turned back on.
 

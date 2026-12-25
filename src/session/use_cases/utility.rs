@@ -12,6 +12,12 @@ const BUDGET_FILE: &str = "clat-utility-budget.json";
 const BYTE_CAP: u64 = 1024;
 const CONTEXT_CHARS: usize = 6000;
 const CONTEXT_MESSAGES: usize = conversation_summary::MAX_SOURCE_MESSAGES;
+const TITLE_CONTEXT_CHARS: usize = 2500;
+const TITLE_CONTEXT_MESSAGES: usize = 12;
+const TITLE_MESSAGE_CHARS: usize = 200;
+const SUMMARY_CONTEXT_CHARS: usize = 3200;
+const SUMMARY_CONTEXT_MESSAGES: usize = 8;
+const SUMMARY_MESSAGE_CHARS: usize = 1000;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -40,9 +46,17 @@ pub(crate) struct TitleAttempt {
     pub(crate) expectation: SetTitleExpectation,
     pub(crate) context: String,
     pub(crate) message_seqs: Vec<u64>,
+    pub(crate) summary_message_seqs: Vec<u64>,
     pub(crate) include_title: bool,
     pub(crate) summary_locale: Option<Locale>,
     coordinator: Weak<SessionCoordinator>,
+}
+
+#[derive(Default)]
+struct BoundedMessages {
+    text: String,
+    seqs: Vec<u64>,
+    user_seqs: Vec<u64>,
 }
 
 pub(crate) struct SuggestionAttempt {
@@ -83,7 +97,7 @@ impl SessionService {
             return Ok(None);
         }
         fold_if_behind(active, &self.backend)?;
-        let (turns, expectation, include_title, summary_locale) = {
+        let (turns, expectation, include_title_requested, summary_locale, previous_title) = {
             let projections = active.projections.lock().expect("projections");
             let title = projections.state_snapshot("title").unwrap_or_default();
             let include_title = naming_enabled && title["source"].as_str() != Some("user");
@@ -103,11 +117,17 @@ impl SessionService {
                 .and_then(Value::as_u64)
                 .map(SetTitleExpectation::Exact)
                 .unwrap_or(SetTitleExpectation::NoTitle);
+            let previous_title = include_title
+                .then(|| title.get("explicitTitle").and_then(Value::as_str))
+                .flatten()
+                .filter(|text| !text.trim().is_empty())
+                .map(str::to_owned);
             (
                 turns.unwrap_or(0),
                 expectation,
                 include_title,
                 summary_locale,
+                previous_title,
             )
         };
         // Admission and settlement of the first turn share one naming slot.
@@ -124,11 +144,76 @@ impl SessionService {
             active.coordinator.committed_seq(),
             &active.replay,
         )?;
-        let (context, message_seqs) =
-            bounded_context(&active.replay.lock().expect("replay").replay);
+        let replay = active.replay.lock().expect("replay");
+        let summary = if summary_enabled {
+            bounded_roles(
+                &replay.replay,
+                SUMMARY_CONTEXT_CHARS,
+                SUMMARY_CONTEXT_MESSAGES,
+                SUMMARY_MESSAGE_CHARS,
+                true,
+                &[],
+            )
+        } else {
+            BoundedMessages::default()
+        };
+        let title_limit = if summary_enabled {
+            TITLE_CONTEXT_MESSAGES.saturating_sub(summary.user_seqs.len())
+        } else {
+            TITLE_CONTEXT_MESSAGES
+        };
+        let title = if include_title_requested {
+            bounded_roles(
+                &replay.replay,
+                TITLE_CONTEXT_CHARS,
+                title_limit,
+                TITLE_MESSAGE_CHARS,
+                false,
+                if summary_enabled {
+                    summary.seqs.as_slice()
+                } else {
+                    &[]
+                },
+            )
+        } else {
+            BoundedMessages::default()
+        };
+        drop(replay);
+        let (title_only_questions, earlier_questions, message_seqs) = if summary_enabled {
+            let mut seqs = summary.user_seqs.clone();
+            seqs.extend(title.seqs.iter().copied());
+            seqs.sort_unstable();
+            (String::new(), title.text, seqs)
+        } else {
+            (title.text, String::new(), title.seqs)
+        };
+        let include_title = include_title_requested && !message_seqs.is_empty();
+        let context = combine_overview_context(
+            if include_title {
+                &title_only_questions
+            } else {
+                ""
+            },
+            if include_title && summary_enabled {
+                &earlier_questions
+            } else {
+                ""
+            },
+            if include_title {
+                previous_title.as_deref()
+            } else {
+                None
+            },
+            if summary_enabled { &summary.text } else { "" },
+        );
         if context.is_empty() {
             return Ok(None);
         }
+        let summary_message_seqs = if summary_enabled {
+            summary.seqs.clone()
+        } else {
+            Vec::new()
+        };
         budget.title_attempts = budget.title_attempts.saturating_add(1);
         budget.last_title_turn = turns;
         budget.last_title_ms = time_ms;
@@ -136,7 +221,12 @@ impl SessionService {
         Ok(Some(TitleAttempt {
             expectation,
             context,
-            message_seqs,
+            message_seqs: if include_title {
+                message_seqs
+            } else {
+                Vec::new()
+            },
+            summary_message_seqs,
             include_title,
             summary_locale,
             coordinator: Arc::downgrade(&active.coordinator),
@@ -162,7 +252,7 @@ impl SessionService {
         // 负责人裁定（2026-11-23）：80/40 只是提示词约束，入库不验证长度。
         let event = crate::session::run_journal::NewSessionEvent::new(
             conversation_summary::EVENT,
-            json!({"text": text, "locale": locale, "messageSeqs": attempt.message_seqs, "updatedAtMs": now_ms()}),
+            json!({"text": text, "locale": locale, "messageSeqs": attempt.summary_message_seqs, "updatedAtMs": now_ms()}),
         )
         .log_only();
         active
@@ -272,15 +362,39 @@ fn read_budget(dir: &Dir) -> Result<UtilityBudget, SessionError> {
 }
 
 fn bounded_context(replay: &[ReplayEvent]) -> (String, Vec<u64>) {
-    let mut remaining = CONTEXT_CHARS;
+    let bounded = bounded_roles(
+        replay,
+        CONTEXT_CHARS,
+        CONTEXT_MESSAGES,
+        SUMMARY_MESSAGE_CHARS,
+        true,
+        &[],
+    );
+    (bounded.text, bounded.seqs)
+}
+
+fn bounded_roles(
+    replay: &[ReplayEvent],
+    budget: usize,
+    max_messages: usize,
+    max_message_chars: usize,
+    include_assistant: bool,
+    excluded_seqs: &[u64],
+) -> BoundedMessages {
+    if max_messages == 0 {
+        return BoundedMessages::default();
+    }
+    let mut remaining = budget;
     let mut rows = Vec::new();
     for event in replay.iter().rev() {
         let (role, seq, text) = match event {
             ReplayEvent::UserMessage { seq, text, .. } => ("user", *seq, text),
-            ReplayEvent::AssistantMessage { seq, text, .. } => ("assistant", *seq, text),
+            ReplayEvent::AssistantMessage { seq, text, .. } if include_assistant => {
+                ("assistant", *seq, text)
+            }
             _ => continue,
         };
-        if text.trim().is_empty() {
+        if excluded_seqs.contains(&seq) || text.trim().is_empty() {
             continue;
         }
         let prefix = format!("{role}: ");
@@ -292,18 +406,64 @@ fn bounded_context(replay: &[ReplayEvent]) -> (String, Vec<u64>) {
         // A per-message excerpt bounds tokens without limiting feature usage.
         let clipped: String = text
             .chars()
-            .take((remaining - overhead).min(1000))
+            .take((remaining - overhead).min(max_message_chars))
             .collect();
         let row = format!("{prefix}{clipped}\n");
         remaining -= row.chars().count();
-        rows.push((seq, row));
-        if rows.len() == CONTEXT_MESSAGES || remaining == 0 {
+        rows.push((seq, role == "user", row));
+        if rows.len() == max_messages || remaining == 0 {
             break;
         }
     }
     rows.reverse();
-    let seqs = rows.iter().map(|(seq, _)| *seq).collect();
-    (rows.into_iter().map(|(_, row)| row).collect(), seqs)
+    let mut bounded = BoundedMessages::default();
+    for (seq, is_user, row) in rows {
+        bounded.seqs.push(seq);
+        if is_user {
+            bounded.user_seqs.push(seq);
+        }
+        bounded.text.push_str(&row);
+    }
+    bounded
+}
+
+fn combine_overview_context(
+    title_questions: &str,
+    earlier_questions: &str,
+    previous_title: Option<&str>,
+    summary_conversation: &str,
+) -> String {
+    let mut context = String::new();
+    if let Some(previous) = previous_title
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    {
+        context.push_str("[Previous title]\n");
+        context.push_str(previous);
+        context.push('\n');
+    }
+    if !title_questions.trim().is_empty() {
+        if !context.is_empty() {
+            context.push('\n');
+        }
+        context.push_str("[Title: user questions]\n");
+        context.push_str(title_questions);
+    }
+    if !earlier_questions.trim().is_empty() {
+        if !context.is_empty() {
+            context.push('\n');
+        }
+        context.push_str("[Earlier user questions]\n");
+        context.push_str(earlier_questions);
+    }
+    if !summary_conversation.trim().is_empty() {
+        if !context.is_empty() {
+            context.push('\n');
+        }
+        context.push_str("[Summary: recent conversation]\n");
+        context.push_str(summary_conversation);
+    }
+    context
 }
 
 pub(super) fn title_payload(

@@ -429,10 +429,14 @@ button:disabled { cursor: default; opacity: .45; }
 .attachment-rail { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 5px 0 2px; padding: 4px 0 6px; border-bottom: 1px solid var(--line); }
 .attachment-rail[hidden] { display: none; }
 .attachment-chip { position: relative; width: 56px; height: 56px; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.attachment-chip:hover { border-color: var(--signal); }
 .attachment-chip.session-share-chip { width: auto; height: auto; flex: 1 1 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; overflow: visible; padding: 6px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--surface-raised) 76%, transparent); }
 .attachment-chip.is-uploading { border-color: color-mix(in srgb, var(--signal) 58%, var(--line)); }
 .attachment-chip.is-failed { border-color: color-mix(in srgb, var(--danger) 68%, var(--line)); }
+.attachment-preview-trigger { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: transparent; cursor: zoom-in; }
+.attachment-preview-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .attachment-thumb { display: block; width: 100%; height: 100%; object-fit: cover; background: var(--surface); }
+.attachment-thumb.is-lifted { visibility: hidden; }
 .attachment-index { position: absolute; top: 0; left: 0; z-index: 1; min-width: 16px; padding: 1px 3px; border-radius: 0 0 3px; color: var(--surface); background: var(--signal); font: 700 8px var(--font-mono); text-align: center; }
 .attachment-copy { min-width: 0; }
 .attachment-copy strong, .attachment-copy small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

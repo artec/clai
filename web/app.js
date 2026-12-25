@@ -663,6 +663,45 @@ const ICON_PATHS = {
   vision: ['M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6S2.5 12 2.5 12Z', 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z'],
   eye: ['M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6S2.5 12 2.5 12Z', 'M12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z'],
   'eye-off': ['M3 4.5 20 19.5', 'M9.9 5.6A9.7 9.7 0 0 1 12 5.2c6 0 9.5 6.8 9.5 6.8a17 17 0 0 1-3.1 3.7', 'M6.1 7.2C3.8 8.9 2.5 12 2.5 12s3.5 6.8 9.5 6.8c1.4 0 2.7-.4 3.8-.9', 'M9.9 9.9a2.5 2.5 0 0 0 3.4 3.4'],
+  // 模型家族极简单色线稿图标（24x24，统一 1.7 描边随 currentColor 渲染，15-16px 下保持清晰识别）。
+  'model-default': ['m3 7 9-4 9 4-9 4-9-4Z', 'm3 12 9 4 9-4', 'm3 17 9 4 9-4'],
+  'model-deepseek': [
+    'M3 14.2C3 8.8 6.8 6 11.4 6c3.2 0 5.3 2.1 5.6 5.4 1.6-.6 3.1-2.2 4.1-4.4.4 2.8-.2 5-1.9 6.6 1.2.6 2.1 1.7 2.5 3.1-2-.2-3.6-.9-4.9-2.1-1.4 2.1-4 3.2-7.1 3.2-4 0-6.7-1.4-6.7-3.6Z',
+    'M7.6 11.2h.01',
+  ],
+  'model-openai': [
+    'M8.18 5.39A4.25 4.25 0 0 1 15.82 5.39A4.25 4.25 0 0 1 19.64 12A4.25 4.25 0 0 1 15.82 18.61A4.25 4.25 0 0 1 8.18 18.61A4.25 4.25 0 0 1 4.36 12A4.25 4.25 0 0 1 8.18 5.39Z',
+    'M12 8.7 14.86 10.35v3.3L12 15.3 9.14 13.65v-3.3Z',
+    'M12 8.7 15.82 5.39M14.86 10.35 19.64 12M14.86 13.65 15.82 18.61M12 15.3 8.18 18.61M9.14 13.65 4.36 12M9.14 10.35 8.18 5.39',
+  ],
+  'model-claude': ['M12 3v18M3 12h18', 'M5.8 5.8 18.2 18.2M18.2 5.8 5.8 18.2'],
+  'model-gemini': ['M12 2.5C12 9.2 14.8 12 21.5 12 14.8 12 12 14.8 12 21.5 12 14.8 9.2 12 2.5 12 9.2 12 12 9.2 12 2.5Z'],
+  'model-grok': ['M14.8 5.2A7.4 7.4 0 1 0 18.6 15.4', 'M4.5 19.5 20 4'],
+  'model-glm': ['M5.5 5.5h13l-13 13h13', 'M5.5 5.5v2.8M18.5 15.7v2.8'],
+  'model-kimi': ['M19.35 14.06A8 8 0 1 1 11.46 4.5A6.2 6.2 0 0 0 19.35 14.06Z', 'M17.8 4.2v4M15.8 6.2h4'],
+  'model-qwen': [
+    'M12 3.2 19.6 7.6v8.8L12 20.8l-7.6-4.4V7.6Z',
+    'M12 8.3a3.7 3.7 0 1 0 0 7.4 3.7 3.7 0 0 0 0-7.4Z',
+    'M14.7 14.7 19.8 19.8',
+  ],
+  'model-minimax': ['M4 10v8M8 5v14M12 9v6M16 5v14M20 10v8'],
+  'model-doubao': [
+    'M12 3.5C7 6.5 4.8 10.7 4.8 14.2a7.2 7.2 0 0 0 14.4 0c0-3.5-2.2-7.7-7.2-10.7Z',
+    'M12 21v-9.5',
+    'M12 15.5c2.2-.2 3.6-1.4 4.2-3.2',
+  ],
+  'model-hunyuan': [
+    'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17Z',
+    'M12 3.5c3.2 0 4.2 2.2 4.2 4.25S14.2 12 12 12s-4.2 2.2-4.2 4.25S8.8 20.5 12 20.5',
+    'M12 7.8h.01M12 16.2h.01',
+  ],
+  'model-step': ['M4 19h5v-4.5h5V10h6', 'M7.5 4v5M5 6.5h5'],
+  'model-llama': [
+    'M7 7.2c-2.4 0-4 2.1-4 4.8s1.6 4.8 4 4.8c2.7 0 4.1-2.8 5-4.8.9-2 2.3-4.8 5-4.8 2.4 0 4 2.1 4 4.8s-1.6 4.8-4 4.8c-2.7 0-4.1-2.8-5-4.8-.9-2-2.3-4.8-5-4.8Z',
+  ],
+  'model-mistral': ['M4 18.5V5.5h3.5v4h2.5v4h4v-4h2.5v-4H20v13', 'M3 18.5h4.5M16.5 18.5H21'],
+  'model-mimo': ['M4 17.5V7h7.8a3.7 3.7 0 0 1 3.7 3.7v6.8', 'M9.8 11.5v6M20 7v10.5'],
+  'model-ernie': ['M12 4 19.5 10.5 12 20 4.5 10.5Z', 'M4.5 10.5h15', 'M12 4 9.2 10.5 12 20l2.8-9.5Z'],
   // 微信、Telegram、飞书与艾聊互联单色轮廓（24x24，统一走 FILL_ICONS 填充管线，随通道主题色渲染）。
   atlink: ['M12 2C6.48 2 2 6.32 2 11.64c0 2.28.82 4.38 2.2 6.04l-.84 2.86a.78.78 0 0 0 1.03.96l2.98-1.16c1.38.62 2.94.96 4.63.96 2.1 0 4.06-.58 5.68-1.6a1.45 1.45 0 1 0-1.54-2.46A7.3 7.3 0 0 1 12 18.42c-3.96 0-7.12-3-7.12-6.78C4.88 7.86 8.04 4.88 12 4.88s7.1 2.98 7.1 6.76c0 1.82-.68 2.98-1.52 2.98-.48 0-.78-.34-.78-1.02V9.1a1.28 1.28 0 0 0-2.5-.38 4.55 4.55 0 1 0-.08 5.96c.66.96 1.66 1.66 3.02 1.66 2.74 0 4.76-2.14 4.76-4.7C22 6.32 17.52 2 12 2Zm-.18 7.28a2.32 2.32 0 1 1 0 4.64 2.32 2.32 0 0 1 0-4.64Z'],
   wechat: ['M8.691 2.188C3.891 2.188 0 5.476 0 9.53c0 2.212 1.17 4.203 3.002 5.55a.59.59 0 0 1 .213.665l-.39 1.48c-.019.07-.048.141-.048.213 0 .163.13.295.29.295a.326.326 0 0 0 .167-.054l1.903-1.114a.864.864 0 0 1 .717-.098 10.16 10.16 0 0 0 2.837.403c.276 0 .543-.027.811-.05-.857-2.578.157-4.972 1.932-6.446 1.703-1.415 3.882-1.98 5.853-1.838-.576-3.583-4.196-6.348-8.596-6.348zM5.785 5.991c.642 0 1.162.529 1.162 1.18a1.17 1.17 0 0 1-1.162 1.178A1.17 1.17 0 0 1 4.623 7.17c0-.651.52-1.18 1.162-1.18zm5.813 0c.642 0 1.162.529 1.162 1.18a1.17 1.17 0 0 1-1.162 1.178 1.17 1.17 0 0 1-1.162-1.178c0-.651.52-1.18 1.162-1.18zm5.34 2.867c-1.797-.052-3.746.512-5.28 1.786-1.72 1.428-2.687 3.72-1.78 6.22.942 2.453 3.666 4.229 6.884 4.229.826 0 1.622-.12 2.361-.336a.722.722 0 0 1 .598.082l1.584.926a.272.272 0 0 0 .14.047c.134 0 .24-.111.24-.247 0-.06-.023-.12-.038-.177l-.327-1.233a.582.582 0 0 1-.023-.156.49.49 0 0 1 .201-.398C23.024 18.48 24 16.82 24 14.98c0-3.21-2.931-5.837-6.656-6.088V8.89c-.135-.01-.27-.027-.407-.03zm-2.53 3.274c.535 0 .969.44.969.982a.976.976 0 0 1-.969.983.976.976 0 0 1-.969-.983c0-.542.434-.982.97-.982zm4.844 0c.535 0 .969.44.969.982a.976.976 0 0 1-.969.983.976.976 0 0 1-.969-.983c0-.542.434-.982.969-.982z'],
@@ -703,6 +742,59 @@ function sidebarToolButton(id, icon, label) {
   CLATI18n.attribute(button, 'aria-label', label);
   CLATI18n.bind(button, 'title', label);
   return button;
+}
+
+// 按模型家族匹配单色极简线稿图标；优先依据真实 model ID，不按中转/聚合平台归类，未知模型统一回退至 model-default。
+const MODEL_FAMILY_RULES = [
+  ['model-deepseek', /(?:^|[\s/_-])deepseek/],
+  ['model-claude', /(?:^|[\s/_-])(?:claude|anthropic)/],
+  ['model-openai', /(?:^|[\s/_-])(?:gpt|chatgpt|codex|openai|o[134](?=$|[-_\s]))/],
+  ['model-gemini', /(?:^|[\s/_-])(?:gemini|gemma)/],
+  ['model-grok', /(?:^|[\s/_-])grok/],
+  ['model-glm', /(?:^|[\s/_-])(?:chatglm|glm|codegeex|zhipu)/],
+  ['model-kimi', /(?:^|[\s/_-])(?:kimi|moonshot|k[23](?:\.\d+)?(?=$|[-_\s]))/],
+  ['model-qwen', /(?:^|[\s/_-])(?:qwen|qwq|qvq|tongyi)/],
+  ['model-minimax', /(?:^|[\s/_-])(?:minimax|abab)/],
+  ['model-doubao', /(?:^|[\s/_-])(?:doubao|skylark|seed(?:[-_\s]?\d|[-_\s]?(?:pro|lite|flash|thinking)))/],
+  ['model-hunyuan', /(?:^|[\s/_-])(?:hunyuan|hy\s*[2-9](?:\.\d+)?(?=$|[-_\s]))/],
+  ['model-step', /(?:^|[\s/_-])(?:stepfun|step[-_\s]*\d)/],
+  ['model-llama', /(?:^|[\s/_-])(?:meta-llama|codellama|llama)/],
+  ['model-mistral', /(?:^|[\s/_-])(?:mistral|mixtral|codestral|devstral|pixtral|ministral|magistral)/],
+  ['model-mimo', /(?:^|[\s/_-])mimo(?=$|[-_\s\d/])/],
+  ['model-ernie', /(?:^|[\s/_-])(?:ernie|wenxin)/],
+];
+
+function matchModelFamilyIcon(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  const text = raw.trim().toLowerCase();
+  for (const [icon, pattern] of MODEL_FAMILY_RULES) {
+    if (pattern.test(text)) return icon;
+  }
+  return null;
+}
+
+function modelFamilyIcon(source) {
+  if (!source) return 'model-default';
+  if (typeof source === 'string') return matchModelFamilyIcon(source) || 'model-default';
+  // 先匹配真实模型 ID，再匹配显示名称 / 自定义配置名；故意忽略聚合平台名（vendor）以避免串标。
+  for (const candidate of [source.model, source.name, source.label, source.active_profile]) {
+    const matched = matchModelFamilyIcon(candidate);
+    if (matched) return matched;
+  }
+  return 'model-default';
+}
+
+function renderModelPickerIcon(model) {
+  const trigger = dom['model-picker-trigger'];
+  if (!trigger) return;
+  const iconName = modelFamilyIcon(model);
+  if (trigger.dataset.modelFamily === iconName) return;
+  trigger.dataset.modelFamily = iconName;
+  const next = svgIcon(iconName);
+  next.classList.add('model-family-icon');
+  const current = trigger.querySelector('svg:not(.picker-chevron)');
+  if (current) current.replaceWith(next);
+  else trigger.prepend(next);
 }
 
 function renderModelIdentity(target, name, imageInput) {
@@ -2178,6 +2270,7 @@ function clearTranscriptAttachmentUrls() {
   document.getElementById('image-lightbox')?.close();
   for (const url of state.transcriptAttachmentUrls) URL.revokeObjectURL(url);
   state.transcriptAttachmentUrls.clear();
+  if (typeof refreshShellResources === 'function') refreshShellResources();
 }
 
 const transcriptImageBlobs = new WeakMap();
@@ -2211,18 +2304,20 @@ async function loadTranscriptImage(img, attachment) {
     img.src = url;
     img.classList.remove('is-loading');
     img.closest('.message-attachment')?.classList.remove('is-unavailable');
+    if (typeof refreshShellResources === 'function') refreshShellResources();
   } catch (_) {
     const card = img.closest('.message-attachment');
     card?.classList.add('is-unavailable');
     if (card) {
       CLATI18n.bind(card, 'title', () => CLATI18n.msg("web.dynamic_value_unavailable", {value1: CLATI18n.msg("web.attached_image", {}, "attached image")}, "{value1} unavailable"));
     }
+    if (typeof refreshShellResources === 'function') refreshShellResources();
   }
 }
 
 async function transcriptImagePng(blob) {
   if (blob?.type === 'image/png') return blob;
-  if (blob?.type !== 'image/jpeg') throw new Error('Attachment image unavailable');
+  if (!['image/jpeg', 'image/webp'].includes(blob?.type)) throw new Error('Attachment image unavailable');
 
   const bitmap = await createImageBitmap(blob);
   const canvas = document.createElement('canvas');
@@ -2283,6 +2378,9 @@ function addMessageAttachments(attachments) {
   for (const attachment of attachments) {
     const card = el('button', 'message-attachment');
     card.type = 'button';
+    if (typeof attachment.display_name === 'string' && attachment.display_name) {
+      card.dataset.displayName = attachment.display_name;
+    }
     CLATI18n.attribute(card, 'aria-label', () => CLATI18n.msg('web.attached_image', {}, 'attached image'));
     const image = el('img', 'message-attachment-preview is-loading');
     image.alt = '';
@@ -2297,6 +2395,7 @@ function addMessageAttachments(attachments) {
     rail.appendChild(card);
     void loadTranscriptImage(image, attachment);
   }
+  queueMicrotask(() => { if (typeof refreshShellResources === 'function') refreshShellResources(); });
   return rail;
 }
 
@@ -2309,9 +2408,11 @@ function lightboxFrame(rect) {
   };
 }
 
-function lightboxNavigation(dialog, initial, select) {
-  const rail = initial.closest('.message-attachments');
-  const images = Array.from(rail.querySelectorAll('.message-attachment-preview'));
+function lightboxNavigation(dialog, initial, select, options = {}) {
+  const rail = options.rail || initial.closest('.message-attachments');
+  if (!rail) return;
+  const navSelector = options.navSelector || '.message-attachment-preview';
+  const images = Array.from(rail.querySelectorAll(navSelector));
   if (images.length < 2) return;
   let current = initial;
   const available = () => images.filter(node => node.naturalWidth && node.isConnected);
@@ -2345,7 +2446,13 @@ function lightboxNavigation(dialog, initial, select) {
   });
 }
 
-async function openImageLightbox(source) {
+function closeLightboxIfShowing(url) {
+  if (!url) return;
+  const dialog = document.getElementById('image-lightbox');
+  if (dialog?.dataset.activeSrc === url) dialog.close();
+}
+
+async function openImageLightbox(source, options = {}) {
   if (!source.src) return;
   if (!source.naturalWidth) {
     try { await source.decode(); } catch (_) { return; }
@@ -2359,6 +2466,7 @@ async function openImageLightbox(source) {
     source = node;
     image.src = node.src;
     image.alt = node.alt;
+    dialog.dataset.activeSrc = node.src;
     image.style.setProperty('--image-ratio', String(node.naturalWidth / node.naturalHeight));
     transcriptImageBlobs.set(image, transcriptImageBlobs.get(node));
   }
@@ -2389,7 +2497,7 @@ async function openImageLightbox(source) {
     showSource(next);
     source.classList.add('is-lifted');
     return true;
-  });
+  }, options);
   function dismiss() {
     if (closing) return;
     closing = true;
@@ -3426,6 +3534,7 @@ async function refreshWorkbench() {
       model.model || CLATI18n.msg("web.model_unavailable", {}, "model unavailable"),
       Boolean(model.image_input),
     );
+    renderModelPickerIcon(model);
     CLATI18n.bind(dom['model-picker-label'], "textContent", () => (model.model || CLATI18n.msg("web.choose_model", {}, "Choose model"))
       + (model.thinking_level ? ' · ' + model.thinking_level : ''));
     CLATI18n.bind(dom['model-picker-trigger'], "aria-label", () => CLATI18n.msg("web.dynamic_model_for_next_run_value", {value1:(model.model || CLATI18n.msg("web.not_configured", {}, "not configured"))}, "Model for next run: {value1}"));
@@ -4735,6 +4844,30 @@ function totalDraftBytes() {
   return state.draft.images.reduce((total, image) => total + image.bytes, 0);
 }
 
+function createDraftPreviewButton(image) {
+  const trigger = el('button', 'attachment-preview-trigger');
+  trigger.type = 'button';
+  const label = () => CLATI18n.msg('web.preview_image_named', { name: image.name }, 'Preview image: {name}');
+  CLATI18n.attribute(trigger, 'aria-label', label);
+  CLATI18n.bind(trigger, 'title', label);
+  const thumb = el('img', 'attachment-thumb');
+  thumb.src = image.url;
+  thumb.alt = '';
+  // 直接绑定内存中的 File，预览弹层内复制按钮可直接复用。
+  transcriptImageBlobs.set(thumb, image.file);
+  trigger.appendChild(thumb);
+  trigger.addEventListener('click', event => {
+    if (!image.url) return;
+    event.preventDefault();
+    event.stopPropagation();
+    void openImageLightbox(thumb, {
+      rail: dom['attachment-rail'],
+      navSelector: '.attachment-thumb',
+    });
+  });
+  return trigger;
+}
+
 function renderDraft() {
   renderSessionShareDraft();
   syncInputSubmitButtons();
@@ -4749,9 +4882,7 @@ function renderDraft() {
   for (const [index, image] of images.entries()) {
     const chip = el('article', `attachment-chip is-${image.status}`);
     chip.dataset.imageId = image.id;
-    const thumb = el('img', 'attachment-thumb');
-    thumb.src = image.url;
-    CLATI18n.bind(thumb, "alt", () => CLATI18n.msg("web.attached_image", {}, "attached image"));
+    const previewTrigger = createDraftPreviewButton(image);
     const indexMark = el('span', 'attachment-index', () => (String(index + 1).padStart(2, '0')));
     const controls = el('div', 'attachment-controls');
     const moveEarlier = el('button', 'attachment-order', () => ('↑'));
@@ -4781,7 +4912,7 @@ function renderDraft() {
     remove.disabled = state.compactionActive || state.draft.sending || state.draft.queuedClientMessageId !== null;
     remove.addEventListener('click', () => removeDraftImage(image.id));
     controls.append(moveEarlier, moveLater, remove);
-    chip.append(thumb, indexMark, controls);
+    chip.append(previewTrigger, indexMark, controls);
     dom['attachment-rail'].appendChild(chip);
   }
   const staged = images.filter((image) => image.status === 'uploaded').length;
@@ -4799,7 +4930,10 @@ function renderDraft() {
 
 function clearDraft(retain = false) {
   state.draft.epoch += 1;
-  for (const image of state.draft.images) URL.revokeObjectURL(image.url);
+  for (const image of state.draft.images) {
+    closeLightboxIfShowing(image.url);
+    URL.revokeObjectURL(image.url);
+  }
   state.draft.clientDraftId = newOpaqueClientId('draft');
   state.draft.clientMessageId = newOpaqueClientId('message');
   state.draft.scope = null;
@@ -4817,6 +4951,7 @@ function removeDraftImage(id) {
   const index = state.draft.images.findIndex((image) => image.id === id);
   if (index < 0) return;
   const [image] = state.draft.images.splice(index, 1);
+  closeLightboxIfShowing(image.url);
   URL.revokeObjectURL(image.url);
   if (state.draft.images.length === 0) state.draft.scope = null;
   saveComposerImages();

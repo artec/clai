@@ -906,6 +906,19 @@ fn quota_console_key_rpcs_are_registered_and_save_encrypted() {
     std::fs::remove_dir_all(project_root).ok();
 }
 
+/// FocusReporter 走真实 HTTP `/api/host.focus` 上报桌面/TUI 焦点；HTTP
+/// 层只按 RPC_METHODS 放行。任何 HOST_METHODS 漏登都会被拒绝为
+/// `unknown RPC method`，导致 attention 失效、后台客户端在另一前端前台时响铃。
+#[test]
+fn every_host_method_is_registered_for_http_dispatch() {
+    for method in super::workspaces::HOST_METHODS {
+        assert!(
+            protocol::RPC_METHODS.contains(method),
+            "{method} missing from RPC_METHODS"
+        );
+    }
+}
+
 /// 模型凭据 RPC 的注册表同步腿（注册断言归 serve：application 模块文件
 /// 不得引用 `crate::serve`，见 tests/architecture_boundaries.rs 边界守卫；
 /// 行为测试在 application::model_settings::credentials）。漏登时 HTTP
