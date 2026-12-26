@@ -269,7 +269,7 @@
             </div>
             <div class="composer-submit">
               <button id="cancel" class="send-button hidden" type="button" aria-label="Stop" data-i18n-aria-label="web.stop" title="Stop" data-i18n-title="web.stop"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1"/></svg></button>
-              <button id="send" class="send-button" type="button" aria-label="Send message" data-i18n-aria-label="web.send_message" title="Send message" data-i18n-title="web.send_message"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
+              <button id="send" class="send-button" type="button" aria-label="Send message" data-i18n-aria-label="web.send_message" title="Send message" data-i18n-title="web.send_message"><svg class="send-arrow-up" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg><svg class="send-arrow-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button>
             </div>
           </div>
         </div>
@@ -483,6 +483,7 @@
         <label><input id="utility-summary-enabled" type="checkbox"><span><strong data-i18n="workbench.session_summary">Session summary</strong><small data-i18n="workbench.session_summary_setting">Show a short progress summary at the top of the right work area.</small></span></label>
         <label><input id="utility-suggestions-enabled" type="checkbox"><span><strong data-i18n="web.manual_suggestions">Manual suggestions</strong><small data-i18n="web.show_a_next_message_hint_from_the_sparkle_button">Show a next-message hint from the sparkle button.</small></span></label>
         <label><input id="utility-followups-enabled" type="checkbox"><span><strong data-i18n="experience.auto_followups">Automatic followups</strong><small data-i18n="experience.auto_cost">After a completed run, use the utility model to suggest next steps. Provider charges may apply.</small></span></label>
+        <label><input id="utility-steer-reception-enabled" type="checkbox"><span><strong data-i18n="experience.steer_reception">Instant interjection reception</strong><small data-i18n="experience.steer_reception_desc">When you interject during an active run, use the companion utility model to reply right away and handle quick questions without disturbing the primary model. Provider charges may apply.</small></span></label>
       </fieldset>
       <p class="settings-note" data-i18n="web.cost_guard_naming_waits_five_turns_and_five_minutes_between_successful_attempts_ea">Cost guard: naming waits five turns and five minutes between successful attempts; each utility has a persistent 20-attempt cap per session.</p>
       <div class="utility-settings-status">

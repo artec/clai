@@ -3,7 +3,8 @@
 use crate::message::PendingMessage;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::Instant;
 
 mod actions;
 #[cfg(test)]
@@ -80,6 +81,8 @@ pub(crate) struct Entry {
     pub view: PendingInputView,
     pub message: PendingMessage,
     bound_step: bool,
+    /// 前台快模型智能分流期间的有界暂挂截止时刻；超时自动 fail-open 放行给主模型。
+    reception_hold_until: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -101,8 +104,14 @@ impl State {
     }
 }
 
+#[derive(Default)]
+struct Inner {
+    state: Mutex<State>,
+    changed: Condvar,
+}
+
 #[derive(Clone, Default)]
-pub(crate) struct InputQueue(Arc<Mutex<State>>);
+pub(crate) struct InputQueue(Arc<Inner>);
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum InputSettlement {
@@ -116,7 +125,7 @@ impl InputQueue {
         Arc::ptr_eq(&self.0, &other.0)
     }
     pub(crate) fn snapshot(&self) -> PendingInputsView {
-        let state = self.0.lock().expect("pending input");
+        let state = self.0.state.lock().expect("pending input");
         PendingInputsView {
             session_id: None,
             items: state.entries.iter().map(|e| e.view.clone()).collect(),
@@ -125,8 +134,31 @@ impl InputQueue {
         }
     }
 
+    pub(crate) fn entry_snapshot(&self, id: &str) -> Option<PendingInputView> {
+        self.0
+            .state
+            .lock()
+            .expect("pending input")
+            .entries
+            .iter()
+            .find(|e| e.view.id == id)
+            .map(|e| e.view.clone())
+    }
+
+    pub(crate) fn entry_summary_locale(&self, id: &str) -> Option<crate::i18n::Locale> {
+        self.0
+            .state
+            .lock()
+            .expect("pending input")
+            .entries
+            .iter()
+            .find(|e| e.view.id == id)
+            .and_then(|e| e.message.summary_locale)
+    }
+
     pub(crate) fn has_queued(&self, placement: Option<InputPlacement>) -> bool {
         self.0
+            .state
             .lock()
             .expect("pending input")
             .entries
@@ -137,7 +169,7 @@ impl InputQueue {
     }
 
     pub(crate) fn summary(&self) -> Option<(usize, String)> {
-        let state = self.0.lock().expect("pending input");
+        let state = self.0.state.lock().expect("pending input");
         let head = state.entries.front()?;
         Some((
             state.entries.len(),
@@ -146,17 +178,109 @@ impl InputQueue {
     }
 
     pub(crate) fn active_round(&self) -> Option<u64> {
-        let state = self.0.lock().expect("pending input");
+        let state = self.0.state.lock().expect("pending input");
         state.accepts_round(state.round).then_some(state.round)
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.0.lock().expect("pending input").entries.is_empty()
+        self.0
+            .state
+            .lock()
+            .expect("pending input")
+            .entries
+            .is_empty()
+    }
+
+    /// 若当前首条待投递 `NextStep` 插话正处于前台快模型分流窗口内，则有界等待
+    /// 分流结果（首行标签到达或超时即立刻唤醒），避免抢跑或过早封口。
+    pub(crate) fn wait_for_reception_triage(&self) {
+        let guard = self.0.state.lock().expect("pending input");
+        drop(self.wait_for_triage(guard));
+    }
+
+    fn wait_for_triage<'a>(&self, mut guard: MutexGuard<'a, State>) -> MutexGuard<'a, State> {
+        loop {
+            let now = Instant::now();
+            clear_expired_holds(&mut guard, now);
+            let Some(deadline) = active_next_step_hold_deadline(&guard, now) else {
+                return guard;
+            };
+            let wait = deadline.saturating_duration_since(now);
+            let (next, _) = self
+                .0
+                .changed
+                .wait_timeout(guard, wait)
+                .unwrap_or_else(|error| error.into_inner());
+            guard = next;
+        }
+    }
+
+    /// 挂起纯文本 `NextStep` 条目等待快模型分流；含图片、文件引用或会话分享时
+    /// 强制返回 `false`（INV-SR1：非纯文本插话绝不自动拦截，必须转交主模型）。
+    pub(crate) fn hold_for_reception(&self, id: &str, version: u64, deadline: Instant) -> bool {
+        let mut state = self.0.state.lock().expect("pending input");
+        if state.handoff.as_deref() == Some(id) || state.initial.as_deref() == Some(id) {
+            return false;
+        }
+        let Some(entry) = state.entries.iter_mut().find(|e| e.view.id == id) else {
+            return false;
+        };
+        if entry.view.version != version
+            || entry.view.phase != "queued"
+            || entry.view.placement != InputPlacement::NextStep
+            || entry.view.text.trim().is_empty()
+            || !entry.view.images.is_empty()
+            || !entry.view.draft.uploads.is_empty()
+            || !entry.view.draft.references.is_empty()
+            || !entry.view.draft.session_shares.is_empty()
+            || !entry.view.draft.terminal_sources.is_empty()
+        {
+            return false;
+        }
+        entry.reception_hold_until = Some(deadline);
+        true
+    }
+
+    /// 立即释放单条插话的分流挂起并唤醒等待中的主运行循环。
+    pub(crate) fn release_reception_hold(&self, id: &str) {
+        let mut state = self.0.state.lock().expect("pending input");
+        if let Some(entry) = state.entries.iter_mut().find(|e| e.view.id == id) {
+            entry.reception_hold_until = None;
+        }
+        self.0.changed.notify_all();
+    }
+
+    /// 释放全部暂挂条目并唤醒等待中的主运行循环（如取消/切换会话时调用）。
+    pub(crate) fn release_all_reception_holds(&self) {
+        let mut state = self.0.state.lock().expect("pending input");
+        for entry in &mut state.entries {
+            entry.reception_hold_until = None;
+        }
+        self.0.changed.notify_all();
+    }
+
+    /// 快模型确认纯问答/查进度且回复成功完结后，原子撤回同版本仍处挂起态的插话条目。
+    pub(crate) fn withdraw_handled(&self, id: &str, version: u64) -> Option<Entry> {
+        let mut state = self.0.state.lock().expect("pending input");
+        if state.handoff.as_deref() == Some(id) || state.initial.as_deref() == Some(id) {
+            return None;
+        }
+        let index = state.entries.iter().position(|e| {
+            e.view.id == id
+                && e.view.version == version
+                && e.view.phase == "queued"
+                && e.view.placement == InputPlacement::NextStep
+                && e.reception_hold_until.is_some()
+        })?;
+        let removed = state.entries.remove(index)?;
+        self.0.changed.notify_all();
+        Some(removed)
     }
 
     /// Seal the current run's admission boundary on the same lock as enqueue.
     pub(crate) fn seal_if_no_steer(&self) -> bool {
-        let mut state = self.0.lock().expect("pending input");
+        let mut state = self.0.state.lock().expect("pending input");
+        clear_expired_holds(&mut state, Instant::now());
         let ready = !state.paused
             && state.initial.is_none()
             && state.handoff.is_none()
@@ -167,12 +291,14 @@ impl InputQueue {
                 .is_some_and(|e| e.view.phase == "queued");
         if !ready {
             state.terminal = true;
+            self.0.changed.notify_all();
         }
         !ready
     }
 
     pub(crate) fn existing(&self, id: &str) -> Option<PendingMessage> {
         self.0
+            .state
             .lock()
             .expect("pending input")
             .entries
@@ -189,6 +315,7 @@ impl InputQueue {
         draft: &InputDraft,
     ) -> bool {
         self.0
+            .state
             .lock()
             .expect("pending input")
             .entries
@@ -225,6 +352,7 @@ impl InputQueue {
         use crate::ApplicationError;
         let mut state = self
             .0
+            .state
             .lock()
             .map_err(|_| ApplicationError::from_message("pending input poisoned"))?;
         if let Some(e) = state.entries.iter().find(|e| e.view.id == id) {
@@ -277,13 +405,18 @@ impl InputQueue {
             view,
             message,
             bound_step: placement == InputPlacement::NextStep && expected_round.is_some(),
+            reception_hold_until: None,
         });
         state.paused = false;
+        self.0.changed.notify_all();
         Ok(())
     }
 
     pub(crate) fn claim(&self, ordinary: bool) -> Option<PendingMessage> {
-        let mut state = self.0.lock().ok()?;
+        let mut state = self.0.state.lock().ok()?;
+        if !ordinary {
+            state = self.wait_for_triage(state);
+        }
         if state.paused {
             return None;
         }
@@ -307,6 +440,7 @@ impl InputQueue {
         if !matches!(entry.view.phase.as_str(), "queued" | "interrupting") {
             return None;
         }
+        entry.reception_hold_until = None;
         entry.view.phase = "claiming".into();
         let mut message = entry.message.clone();
         message
@@ -315,7 +449,7 @@ impl InputQueue {
     }
 
     pub(crate) fn accepts_initial(&self, message: &PendingMessage) -> bool {
-        let state = self.0.lock().expect("pending input");
+        let state = self.0.state.lock().expect("pending input");
         let entry = message
             .client_message_id
             .as_ref()
@@ -327,7 +461,7 @@ impl InputQueue {
     }
 
     pub(crate) fn committed(&self, id: &str, digest: &str) -> Option<InputDraft> {
-        let mut state = self.0.lock().ok()?;
+        let mut state = self.0.state.lock().ok()?;
         let index = state.entries.iter().position(|e| {
             e.view.id == id && e.view.phase == "claiming" && e.message.request_digest() == digest
         })?;
@@ -343,16 +477,18 @@ impl InputQueue {
         if state.initial.as_deref() == Some(id) {
             state.initial = None;
         }
+        self.0.changed.notify_all();
         Some(entry.view.draft)
     }
 
     pub(crate) fn settled(&self, outcome: InputSettlement) {
-        let mut state = self.0.lock().expect("pending input");
+        let mut state = self.0.state.lock().expect("pending input");
         let failed_handoff = outcome == InputSettlement::Failed && state.handoff.take().is_some();
         if failed_handoff {
             state.paused = true;
         }
         for entry in &mut state.entries {
+            entry.reception_hold_until = None;
             if entry.bound_step {
                 entry.view.placement = InputPlacement::NextTurn;
                 entry.bound_step = false;
@@ -370,46 +506,82 @@ impl InputQueue {
         {
             state.paused = true;
         }
+        self.0.changed.notify_all();
     }
 
     pub(crate) fn pause(&self) {
-        let mut state = self.0.lock().expect("pending input");
+        let mut state = self.0.state.lock().expect("pending input");
         state.paused = true;
         state.resume_after_terminal = false;
         state.handoff = None;
         state.initial = None;
         for entry in &mut state.entries {
+            entry.reception_hold_until = None;
             if entry.view.phase == "interrupting" {
                 entry.view.phase = "queued".into();
             }
         }
+        self.0.changed.notify_all();
     }
 
     pub(crate) fn resume_after_prompt(&self) {
-        self.0.lock().expect("pending input").paused = false;
+        self.0.state.lock().expect("pending input").paused = false;
+        self.0.changed.notify_all();
     }
 
     pub(crate) fn begin_run(&self) {
-        let mut state = self.0.lock().expect("pending input");
+        let mut state = self.0.state.lock().expect("pending input");
         state.round = 0;
         state.terminal = false;
         state.resume_after_terminal = false;
+        self.0.changed.notify_all();
     }
 
     pub(crate) fn prefer_initial(&self, id: String) {
-        let mut state = self.0.lock().expect("pending input");
+        let mut state = self.0.state.lock().expect("pending input");
         if state.initial.is_none() && state.handoff.is_none() {
             state.initial = Some(id);
         }
+        self.0.changed.notify_all();
     }
 
     pub(crate) fn agent_started(&self) {
-        let mut state = self.0.lock().expect("pending input");
+        let mut state = self.0.state.lock().expect("pending input");
         state.round += 1;
         state.terminal = false;
+        self.0.changed.notify_all();
     }
 
     pub(crate) fn terminal(&self) {
-        self.0.lock().expect("pending input").terminal = true;
+        let mut state = self.0.state.lock().expect("pending input");
+        state.terminal = true;
+        for entry in &mut state.entries {
+            entry.reception_hold_until = None;
+        }
+        self.0.changed.notify_all();
     }
+}
+
+fn clear_expired_holds(state: &mut State, now: Instant) {
+    for entry in &mut state.entries {
+        if entry
+            .reception_hold_until
+            .is_some_and(|deadline| now >= deadline)
+        {
+            entry.reception_hold_until = None;
+        }
+    }
+}
+
+fn active_next_step_hold_deadline(state: &State, now: Instant) -> Option<Instant> {
+    if state.paused || state.terminal || state.handoff.is_some() || state.initial.is_some() {
+        return None;
+    }
+    state
+        .entries
+        .iter()
+        .find(|entry| entry.view.placement == InputPlacement::NextStep)
+        .filter(|entry| entry.view.phase == "queued")
+        .and_then(|entry| entry.reception_hold_until)
+        .filter(|&deadline| deadline > now)
 }

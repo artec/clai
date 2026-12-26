@@ -37,6 +37,15 @@ fn submit(addr: SocketAddr, id: &str, text: &str) {
         json!({"text":text,"clientMessageId":id,"operationId":format!("submit-{id}")}),
     );
 }
+/// 主运行活跃期的插话会触发前台接待分流（独立 utility 调用）；守卫
+/// 主 worker 不重叠等旧不变量的测试用 `skipReception` 显式退出接待。
+fn submit_without_reception(addr: SocketAddr, id: &str, text: &str) {
+    input_rpc(
+        addr,
+        "input.submit",
+        json!({"text":text,"clientMessageId":id,"operationId":format!("submit-{id}"),"skipReception":true}),
+    );
+}
 fn pending(addr: SocketAddr) -> Value {
     input_rpc(addr, "input.pending", json!({}))
 }
@@ -664,7 +673,7 @@ fn pending_input_esc_cancels_handoff_without_starting_an_overlapping_worker() {
     let mut events = SseClient::connect(handle.addr);
     submit(handle.addr, "initial", "current task");
     observed.recv_timeout(WAIT).unwrap();
-    submit(handle.addr, "urgent", "stop then resume");
+    submit_without_reception(handle.addr, "urgent", "stop then resume");
     input_rpc(
         handle.addr,
         "input.interrupt",

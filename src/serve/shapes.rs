@@ -602,22 +602,44 @@ pub(crate) fn notice_ctl(event: &ApplicationEvent) -> Value {
             timed_out,
             cancelled,
             terminated,
-        } => object(vec![
-            ("kind", Value::String("process_finished".into())),
-            (
-                "payload",
-                object(vec![
-                    ("session_id", json!(session_id)),
-                    ("exit_code", json!(exit_code)),
-                    ("signal", json!(signal)),
-                    ("timed_out", json!(timed_out)),
-                    ("cancelled", json!(cancelled)),
-                    ("terminated", json!(terminated)),
-                ]),
-            ),
-        ]),
+        } => process_finished_notice(
+            *session_id,
+            *exit_code,
+            signal.as_deref(),
+            *timed_out,
+            *cancelled,
+            *terminated,
+        ),
         ApplicationEvent::VisionProbeNotice { report } => vision_probe_notice(report),
+        ApplicationEvent::SteerReception(event) => object(vec![
+            ("kind", Value::String("steer_reception".into())),
+            ("payload", json!(event)),
+        ]),
     }
+}
+
+fn process_finished_notice(
+    session_id: u64,
+    exit_code: Option<i32>,
+    signal: Option<&str>,
+    timed_out: bool,
+    cancelled: bool,
+    terminated: bool,
+) -> Value {
+    object(vec![
+        ("kind", Value::String("process_finished".into())),
+        (
+            "payload",
+            object(vec![
+                ("session_id", json!(session_id)),
+                ("exit_code", json!(exit_code)),
+                ("signal", json!(signal)),
+                ("timed_out", json!(timed_out)),
+                ("cancelled", json!(cancelled)),
+                ("terminated", json!(terminated)),
+            ]),
+        ),
+    ])
 }
 
 // —— 通用构造 ——————————————————————————————————————————————————————

@@ -100,6 +100,8 @@ impl SteeringQueue {
     /// 终态判定（原子，W1-04）：已封口，或"队列空 → 当场封口"都放行
     /// 终态；仅"open 且非空"返回 false（还有消息待 claim，run 继续）。
     pub(crate) fn seal_if_empty(&self) -> bool {
+        // 先在未持 `pending` 锁时等待快模型分流窗口收束，避免阻塞外部 `try_push`。
+        self.inputs.wait_for_reception_triage();
         let Ok(mut state) = self.pending.lock() else {
             return true;
         };

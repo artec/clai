@@ -3775,8 +3775,11 @@ filter, S cycles result status, and Page Up/Down changes pages. Enter opens the
 recorded arguments and result. A failed Cargo.lock maintenance step is shown
 independently of the original file operation's result.
 
-The web and desktop composer uses an arrow icon to send while idle. During a
-run the square Stop button takes its place. Stopping keeps the unsent draft.
+The web and desktop composer uses an upward arrow icon (`↑`) to send while idle.
+During a run, the same button slot shows the square Stop button (`■`) when the
+input is empty, and switches to a rightward interjection arrow (`→`) as soon as
+the composer contains text, staged images, or shared sessions — clicking it
+sends the draft directly as a next-step interjection. Stopping keeps the unsent draft.
 The sidebar's schedules, background jobs and history timeline entries keep their
 icons when collapsed, with localized tooltips and accessible names.
 
@@ -3801,11 +3804,35 @@ reclamation. DSH terminals and the WeChat channel have no new queue entry point.
 ### Web/Desktop interjections and pending messages
 
 Send or Enter starts a run while idle. While the run is active, Enter queues the
-draft for the next turn. Ctrl+Enter sends it as an interjection for the next
-model request in the current turn. If the Host can no longer accept it in that
-turn, the draft stays in the composer. Text, staged images and fixed file
-references travel together. A message leaves the pending list on durable
-admission or an explicit recall or removal.
+draft for the next turn; pressing Enter again with an empty draft promotes the
+oldest eligible **Next turn** entry to a **Next step** interjection (matching
+the terminal workflow). Ctrl+Enter sends the current draft directly as an
+interjection for the next model request in the current turn. If the Host can no
+longer accept it in that turn, the draft stays in the composer. Text, staged
+images and fixed file references travel together. A message leaves the pending
+list on durable admission or an explicit recall or removal.
+
+When **Settings → Companion utility → Instant interjection reception** is
+enabled (on by default) and a companion utility model is available, mid-run
+interjections stream an immediate ephemeral reply from the fast companion model
+using three-tier triage:
+- **Direct answer & withdraw**: simple status, progress, or self-contained
+  questions that need no workspace or task change are answered directly and
+  automatically withdrawn from the pending queue so the active run stays
+  undisturbed. The card offers **Still forward to primary model** if you want
+  the primary model to act on it anyway.
+- **Seamless next-step forward**: task additions, new constraints, minor
+  adjustments, or interjections with attachments/references are acknowledged
+  right away and queued for the next step without interrupting the active step.
+  While queued, the card provides **Withdraw interjection** and **Stop current
+  step and switch now**.
+- **Automatic interrupt & switch**: when you explicitly stop, cancel, or reverse
+  the current direction mid-run, the companion confirms right away and
+  automatically stops the current step to hand off immediately to your new
+  instruction.
+- Any companion-model error, timeout (3 s triage gate cap), or cancellation
+  fails open so the interjection is still received normally. Reception replies
+  are ephemeral and never persisted into the main journal or model context.
 
 An interjection accepted while a run is active is visible immediately: the web
 transcript shows it as a dimmed user message at the tail, and the same node

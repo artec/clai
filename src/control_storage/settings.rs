@@ -160,6 +160,12 @@ pub(crate) struct UtilitySettingsRow {
     pub suggestions_enabled: bool,
     #[serde(default = "automatic_followups_default")]
     pub automatic_followups: bool,
+    #[serde(
+        rename = "steerReceptionEnabled",
+        default = "steer_reception_default",
+        skip_serializing_if = "is_true"
+    )]
+    pub steer_reception_enabled: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
 }
@@ -174,6 +180,10 @@ fn session_summary_default() -> bool {
     true
 }
 
+fn steer_reception_default() -> bool {
+    true
+}
+
 fn is_true(value: &bool) -> bool {
     *value
 }
@@ -185,6 +195,7 @@ impl Default for UtilitySettingsRow {
             summary_enabled: session_summary_default(),
             suggestions_enabled: false,
             automatic_followups: true,
+            steer_reception_enabled: steer_reception_default(),
             profile: None,
         }
     }

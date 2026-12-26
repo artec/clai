@@ -1283,6 +1283,17 @@ impl App {
                 }
             }
             "notice" if payload["kind"] == "pending_inputs_changed" => self.refresh_native(),
+            "notice" if payload["kind"] == "steer_reception" => {
+                if let Ok(event) =
+                    serde_json::from_value::<crate::SteerReceptionEvent>(payload["payload"].clone())
+                    && self
+                        .session_id
+                        .as_ref()
+                        .is_some_and(|id| id.as_str() == event.session_id)
+                {
+                    self.conversation.apply_steer_reception(&event);
+                }
+            }
             "notice" if payload["kind"] == "run_turn_target" => {
                 if let Some(native) = &mut self.native {
                     native.pending_turn_target = payload["payload"]["turn_target"]

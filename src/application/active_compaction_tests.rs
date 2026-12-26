@@ -1693,6 +1693,7 @@ fn model_switch_within_hard_capacity_skips_active_threshold_summaries_and_over_c
         summary_enabled: Some(false),
         suggestions_enabled: false,
         automatic_followups: false,
+        steer_reception_enabled: None,
         profile: None,
     })
     .unwrap();

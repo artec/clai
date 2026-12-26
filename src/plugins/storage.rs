@@ -101,6 +101,7 @@ impl ConfigStore for ControlCapabilities {
                 summary_enabled: settings.summary_enabled,
                 suggestions_enabled: settings.suggestions_enabled,
                 automatic_followups: settings.automatic_followups,
+                steer_reception_enabled: settings.steer_reception_enabled,
                 profile: settings.profile,
             })
             .map_err(|error| StoreError::new(error.to_string()))
@@ -113,6 +114,7 @@ impl ConfigStore for ControlCapabilities {
                 summary_enabled: settings.summary_enabled,
                 suggestions_enabled: settings.suggestions_enabled,
                 automatic_followups: settings.automatic_followups,
+                steer_reception_enabled: settings.steer_reception_enabled,
                 profile: settings.profile,
             })
             .map_err(|error| StoreError::new(error.to_string()))

@@ -213,6 +213,7 @@ impl TrustedProjectApplication {
     }
 
     pub fn cancel_active_run(&self) {
+        self.cancel_steer_receptions();
         self.cancel_workflow_continuation();
         self.disarm_goal();
         self.transient_inputs.queue.pause();

@@ -220,34 +220,55 @@ impl App {
                 timed_out,
                 cancelled,
                 terminated,
-            } => {
-                let state = if timed_out {
-                    UiMessage::new("web.timed_out")
-                } else if cancelled {
-                    UiMessage::new("tui.process_cancelled")
-                } else if terminated {
-                    UiMessage::new("tui.process_terminated")
-                } else if let Some(signal) = signal {
-                    UiMessage::new("tui.process_signal").arg("signal", signal)
-                } else {
-                    exit_code.map_or_else(
-                        || UiMessage::new("tui.process_finished"),
-                        |code| UiMessage::new("tui.process_exit").arg("code", code),
-                    )
-                };
-                self.flash_message(
-                    UiMessage::new("tui.process_finished_status")
-                        .arg("id", session_id)
-                        .arg_message("state", state),
-                );
-                self.notify_completion();
-            }
+            } => self.handle_process_finished(
+                session_id, exit_code, signal, timed_out, cancelled, terminated,
+            ),
             // VP-1：custom 视觉探针判定——状态栏一行摘要（覆盖位已在
             // core 侧落盘，TUI 不触碰持久化）。
             ApplicationEvent::VisionProbeNotice { report } => {
                 self.flash_message(report.status_presentation());
             }
+            ApplicationEvent::SteerReception(event) => {
+                if self
+                    .session_id
+                    .as_ref()
+                    .is_some_and(|id| id.as_str() == event.session_id)
+                {
+                    self.conversation.apply_steer_reception(&event);
+                }
+            }
         }
+    }
+
+    fn handle_process_finished(
+        &mut self,
+        session_id: u64,
+        exit_code: Option<i32>,
+        signal: Option<String>,
+        timed_out: bool,
+        cancelled: bool,
+        terminated: bool,
+    ) {
+        let state = if timed_out {
+            UiMessage::new("web.timed_out")
+        } else if cancelled {
+            UiMessage::new("tui.process_cancelled")
+        } else if terminated {
+            UiMessage::new("tui.process_terminated")
+        } else if let Some(signal) = signal {
+            UiMessage::new("tui.process_signal").arg("signal", signal)
+        } else {
+            exit_code.map_or_else(
+                || UiMessage::new("tui.process_finished"),
+                |code| UiMessage::new("tui.process_exit").arg("code", code),
+            )
+        };
+        self.flash_message(
+            UiMessage::new("tui.process_finished_status")
+                .arg("id", session_id)
+                .arg_message("state", state),
+        );
+        self.notify_completion();
     }
 
     fn handle_compaction_status(&mut self, status: CompactionStatus) {

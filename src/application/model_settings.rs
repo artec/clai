@@ -65,6 +65,8 @@ pub struct UtilitySettingsView {
     pub suggestions_enabled: bool,
     #[serde(default = "automatic_followups_default")]
     pub automatic_followups: bool,
+    #[serde(default = "automatic_followups_default")]
+    pub steer_reception_enabled: bool,
     pub profile: Option<String>,
 }
 
@@ -76,6 +78,8 @@ pub struct UtilitySettingsEdit {
     pub suggestions_enabled: bool,
     #[serde(default = "automatic_followups_default")]
     pub automatic_followups: bool,
+    #[serde(default)]
+    pub steer_reception_enabled: Option<bool>,
     pub profile: Option<String>,
 }
 
@@ -323,6 +327,7 @@ impl TrustedProjectApplication {
             summary_enabled: settings.summary_enabled,
             suggestions_enabled: settings.suggestions_enabled,
             automatic_followups: settings.automatic_followups,
+            steer_reception_enabled: settings.steer_reception_enabled,
             profile: settings.profile,
         })
     }
@@ -337,26 +342,26 @@ impl TrustedProjectApplication {
             .profile
             .map(|name| name.trim().to_owned())
             .filter(|name| !name.is_empty());
-        let summary_enabled = match edit.summary_enabled {
-            Some(enabled) => enabled,
-            None => {
-                self.config
-                    .load_utility_settings()
-                    .map_err(store_error)?
-                    .summary_enabled
-            }
-        };
+        let current = self.config.load_utility_settings().map_err(store_error)?;
+        let summary_enabled = edit.summary_enabled.unwrap_or(current.summary_enabled);
+        let steer_reception_enabled = edit
+            .steer_reception_enabled
+            .unwrap_or(current.steer_reception_enabled);
         self.config
             .save_utility_settings(crate::plugins::services::UtilitySettings {
                 naming_enabled: edit.naming_enabled,
                 summary_enabled,
                 suggestions_enabled: edit.suggestions_enabled,
                 automatic_followups: edit.automatic_followups,
+                steer_reception_enabled,
                 profile,
             })
             .map_err(store_error)?;
         if !edit.automatic_followups {
             self.cancel_followups();
+        }
+        if !steer_reception_enabled {
+            self.cancel_steer_receptions();
         }
         self.host_storage.publish_model_settings();
         Ok(())

@@ -187,6 +187,60 @@ body > .project-reorder-ghost { position: fixed; z-index: 60; margin: 0; opacity
 /* 插话乐观回显（docs/todo/web-steering-optimistic-echo-2026-11-07.md）：被接受
    但未被模型 claim 的用户块 dim 呈现；steering_applied 原地转正即恢复。 */
 .msg.user.provisional { opacity: .55; }
+.msg.user.is-reception-handled { opacity: .88; }
+/* 前台快模型即时接待卡片（ephemeral，不写持久化 journal） */
+.steer-reception-card {
+  display: grid; gap: 8px; margin: 4px 0 12px 12px; padding: 11px 14px;
+  border: 1px solid var(--line); border-inline-start: 2.5px solid var(--accent);
+  border-radius: 12px; background: color-mix(in srgb, var(--surface-raised) 76%, transparent);
+  color: var(--ink); font-family: var(--font-ui);
+  transition: opacity .18s ease, border-color .18s ease;
+}
+.steer-reception-card.is-handled { border-inline-start-color: var(--success); }
+.steer-reception-card.is-interrupt { border-inline-start-color: var(--warning); }
+.steer-reception-card.is-settled { opacity: .72; }
+.steer-reception-head {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+  font-size: 12px; line-height: 1.4; color: var(--muted);
+}
+.steer-reception-badge { color: var(--accent); font-size: 11px; line-height: 1; }
+.steer-reception-card.is-handled .steer-reception-badge { color: var(--success); }
+.steer-reception-card.is-interrupt .steer-reception-badge { color: var(--warning); }
+.steer-reception-title { font-weight: 600; color: var(--ink); }
+.steer-reception-status {
+  margin-inline-start: auto; font-size: 11.5px; color: var(--muted);
+}
+.steer-reception-card.is-streaming .steer-reception-status { color: var(--accent); }
+.steer-reception-body {
+  font-size: 14px; line-height: 1.6; color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.steer-reception-body:empty { display: none; }
+.steer-reception-body > :first-child { margin-top: 0; }
+.steer-reception-body > :last-child { margin-bottom: 0; }
+.steer-reception-actions {
+  display: flex; flex-wrap: wrap; gap: 8px; padding-top: 2px;
+}
+.steer-reception-action {
+  min-block-size: 28px; padding: 4px 10px; border: 1px solid var(--line);
+  border-radius: 8px; background: transparent; color: var(--muted);
+  font-size: 12px; line-height: 1.3; cursor: pointer;
+  transition: background-color .14s ease, color .14s ease, border-color .14s ease;
+}
+.steer-reception-action:hover:not(:disabled) {
+  background: var(--surface-input); border-color: var(--line-strong); color: var(--ink);
+}
+.steer-reception-action:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+.steer-reception-action.is-emphasis {
+  border-color: color-mix(in srgb, var(--warning) 45%, var(--line));
+  color: var(--warning);
+}
+.steer-reception-action:disabled { opacity: .5; cursor: default; }
+@media (prefers-reduced-motion: reduce) {
+  .steer-reception-card, .steer-reception-action { transition: none; }
+}
 .work-summary { border-color: var(--line); background: transparent; }
 .composer { width: min(calc(100% - 40px), var(--content-width)); margin-inline: auto; padding-inline: 0; inset-inline: 0; }
 .composer-shell { padding: 14px 16px 10px; border: 1px solid var(--line-strong); border-radius: 20px; background: var(--surface-input); box-shadow: none; }
@@ -207,6 +261,10 @@ body > .project-reorder-ghost { position: fixed; z-index: 60; margin: 0; opacity
 .composer-actions .model-picker-trigger { height: var(--composer-control-size); line-height: 1; }
 .composer-actions .model-picker-trigger > svg:first-child { display: block; width: var(--composer-model-icon-size); height: var(--composer-model-icon-size); }
 .composer-actions .model-picker-trigger .picker-chevron { display: block; width: 12px; height: 12px; }
+/* 发送按钮方向语义：空闲向上箭头 ↑（提问），运行中有内容切换为向右箭头 →（发送插话）。 */
+#send .send-arrow-right { display: none; }
+#send.is-interject .send-arrow-up { display: none; }
+#send.is-interject .send-arrow-right { display: block; }
 .composer-row [aria-haspopup="dialog"][aria-expanded="true"] { background: var(--surface-raised); }
 #composer-permission[data-mode="read-only"] { color: var(--accent); }
 #composer-permission[data-mode="workspace-write"] { color: var(--success); }

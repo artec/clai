@@ -7,7 +7,7 @@ mod references;
 #[derive(Default)]
 pub(super) struct TransientInputs {
     pub(super) queue: crate::input::InputQueue,
-    pub(super) goal_after_interrupt: Mutex<Option<String>>,
+    pub(super) goal_after_interrupt: Arc<Mutex<Option<String>>>,
 }
 
 pub(super) struct InputPreparationError {
@@ -64,6 +64,7 @@ pub(super) fn validate_share_size<'a>(
 
 impl TrustedProjectApplication {
     pub(super) fn clear_session_transient_inputs(&mut self) {
+        self.cancel_steer_receptions();
         self.cancel_workflow_continuation();
         self.invoked_skill = None;
         self.tools.clear_capabilities();
@@ -97,11 +98,16 @@ impl TrustedProjectApplication {
         } else {
             None
         };
+        let locale = message.summary_locale;
         let draft = InputDraft {
             terminal_sources: message.staged_attachments.clone(),
             ..Default::default()
         };
-        self.enqueue_input_for_round(id, message, draft, turn, placement)
+        self.enqueue_input_for_round(id.clone(), message, draft, turn, placement)?;
+        if placement == crate::input::InputPlacement::NextStep {
+            self.trigger_steer_reception(&id, locale);
+        }
+        Ok(())
     }
 
     pub fn promote_terminal_input(&self, id: &str, version: u64) -> Result<(), ApplicationError> {
@@ -110,9 +116,13 @@ impl TrustedProjectApplication {
             .input_queue()
             .active_round()
             .ok_or_else(terminal_turn_changed)?;
-        self.input_queue()
+        let outcome = self
+            .input_queue()
             .interject_at(id, version, Some(round))
             .map_err(ApplicationError::new)?;
+        if outcome == "queued" {
+            self.trigger_steer_reception(id, None);
+        }
         Ok(())
     }
 
@@ -247,6 +257,7 @@ impl TrustedProjectApplication {
                 "input.not_running",
             )));
         }
+        self.cancel_steer_reception(id);
         self.transient_inputs
             .queue
             .interrupt(id, version)
@@ -275,6 +286,7 @@ impl TrustedProjectApplication {
         id: &str,
         version: u64,
     ) -> Result<PendingInputView, ApplicationError> {
+        self.cancel_steer_reception(id);
         let entry = self
             .transient_inputs
             .queue
@@ -292,6 +304,7 @@ impl TrustedProjectApplication {
         draft_uploads: Option<&[String]>,
         authority: (u64, u64),
     ) -> Result<PendingInputView, ApplicationError> {
+        self.cancel_steer_reception(id);
         // The queue lock also excludes a model-boundary claim during the transfer.
         self.transient_inputs
             .queue

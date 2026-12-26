@@ -123,6 +123,8 @@ mod run_execution;
 mod run_lifecycle;
 #[cfg(test)]
 mod skills_tests;
+mod steer_reception;
+pub use steer_reception::{SteerReceptionEvent, SteerReceptionPhase, SteerReceptionVerdict};
 #[cfg(test)]
 mod subagent_tests;
 mod suggestion;
@@ -245,6 +247,8 @@ pub enum ApplicationEvent {
     VisionProbeNotice {
         report: VisionProbeReport,
     },
+    /// 前台伴生快模型即时接待与智能分流事件（临时态，绝不写入主会话 journal）。
+    SteerReception(SteerReceptionEvent),
 }
 
 pub struct TrustedProjectApplication {
@@ -327,6 +331,8 @@ pub struct TrustedProjectApplication {
     /// EXIT_JOIN_GRACE 上限，超时放弃（见 `join_with_grace`）——放弃
     /// 等价于一次失败的自动命名（INV-F 静默语义），线程随进程回收。
     followups: Arc<Mutex<followups::FollowupStore>>,
+    run_activity: Arc<Mutex<steer_reception::LiveRunActivity>>,
+    steer_receptions: Arc<steer_reception::SteerReceptionCoordinator>,
     title_worker: Option<TitleWorker>,
     subscribers: Arc<Mutex<Vec<mpsc::Sender<ApplicationEvent>>>>,
     /// Invalid user-level LSP configuration notice, delivered to the first

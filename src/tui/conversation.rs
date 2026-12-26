@@ -503,6 +503,8 @@ pub(crate) struct ConversationModel {
     /// 区、在 claim 时点的尾部落为正式用户项）；ESC 召回 → `recall`
     /// （back 出区回编辑框）；run 结束/取消 → `discard` 清区。
     pending_steering: VecDeque<String>,
+    /// 前台快模型即时接待实时块（纯视图态，永不写入主会话 journal）。
+    steer_receptions: Vec<LiveSteerReception>,
     pending_lines: Vec<(Vec<Line<'static>>, Option<usize>)>,
     pending_width: Option<usize>,
     /// pending 区内容代数（push/recall/discard 递增）——条数相同的
@@ -759,8 +761,65 @@ impl ConversationModel {
         {
             self.pending_steering.remove(position);
         }
+        for reception in &mut self.steer_receptions {
+            if !reception.withdrawn && reception.input_text == text {
+                reception.settled = true;
+            }
+        }
         self.pending_generation += 1;
         self.push_user(text);
+    }
+
+    pub(crate) fn apply_steer_reception(&mut self, event: &crate::SteerReceptionEvent) {
+        match event.phase {
+            crate::SteerReceptionPhase::Failed | crate::SteerReceptionPhase::Cancelled => {
+                let before = self.steer_receptions.len();
+                self.steer_receptions
+                    .retain(|entry| entry.input_id != event.input_id || entry.withdrawn);
+                if self.steer_receptions.len() != before {
+                    self.pending_generation += 1;
+                }
+                return;
+            }
+            _ => {}
+        }
+        if let Some(existing) = self
+            .steer_receptions
+            .iter_mut()
+            .find(|entry| entry.input_id == event.input_id)
+        {
+            existing.phase = event.phase;
+            existing.verdict = event.verdict;
+            existing.withdrawn = event.withdrawn;
+            existing.interrupted = event.interrupted;
+            if event.phase == crate::SteerReceptionPhase::Completed && !event.text.is_empty() {
+                existing.text = event.text.clone();
+            } else if !event.delta.is_empty() {
+                existing.text.push_str(&event.delta);
+            } else if !event.text.is_empty() {
+                existing.text = event.text.clone();
+            }
+        } else {
+            let initial_text = if !event.text.is_empty() {
+                event.text.clone()
+            } else {
+                event.delta.clone()
+            };
+            self.steer_receptions.push(LiveSteerReception {
+                input_id: event.input_id.clone(),
+                input_text: event.input_text.clone(),
+                phase: event.phase,
+                verdict: event.verdict,
+                text: initial_text,
+                withdrawn: event.withdrawn,
+                interrupted: event.interrupted,
+                settled: false,
+            });
+        }
+        if event.phase == crate::SteerReceptionPhase::Completed && event.withdrawn {
+            self.forget_pending_steering(&event.input_text);
+        }
+        self.pending_generation += 1;
     }
 
     #[cfg(test)]
@@ -774,6 +833,8 @@ impl ConversationModel {
     pub(crate) fn discard_pending_steering(&mut self) -> usize {
         let count = self.pending_steering.len();
         self.pending_steering.clear();
+        self.steer_receptions
+            .retain(|entry| entry.withdrawn || entry.interrupted);
         self.pending_generation += 1;
         count
     }
@@ -1539,7 +1600,7 @@ impl ConversationModel {
         {
             return;
         }
-        self.pending_lines = self
+        let mut pending_lines: Vec<(Vec<Line<'static>>, Option<usize>)> = self
             .pending_steering
             .iter()
             .map(|text| {
@@ -1549,6 +1610,10 @@ impl ConversationModel {
                 (rows, folded)
             })
             .collect();
+        for reception in &self.steer_receptions {
+            pending_lines.push((render_steer_reception(reception, width, self.locale), None));
+        }
+        self.pending_lines = pending_lines;
         self.pending_width = Some(width);
         self.pending_rendered_generation = self.pending_generation;
     }
@@ -1718,9 +1783,11 @@ impl ConversationModel {
         toggled
     }
 
-    /// 空会话（无 items 且无 pending）：draw 以 LOGO 欢迎页接管会话区。
+    /// 空会话（无 items、无 pending 且无即时接待）：draw 以 LOGO 欢迎页接管会话区。
     pub(crate) fn is_empty(&self) -> bool {
-        self.items.is_empty() && self.pending_steering.is_empty()
+        self.items.is_empty()
+            && self.pending_steering.is_empty()
+            && self.steer_receptions.is_empty()
     }
 
     pub(super) fn user_row(&self, identity: u64, visibility: ToolCardVisibility) -> Option<usize> {
@@ -2764,6 +2831,87 @@ fn render_pending_steering(text: &str, width: usize, locale: LocaleContext) -> V
             ])
         })
         .collect()
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct LiveSteerReception {
+    input_id: String,
+    input_text: String,
+    phase: crate::SteerReceptionPhase,
+    verdict: crate::SteerReceptionVerdict,
+    text: String,
+    withdrawn: bool,
+    interrupted: bool,
+    settled: bool,
+}
+
+fn steer_reception_status_key(reception: &LiveSteerReception) -> &'static str {
+    if reception.settled {
+        "reception.status_settled"
+    } else if reception.phase == crate::SteerReceptionPhase::Completed && reception.withdrawn {
+        "reception.status_handled"
+    } else if reception.interrupted || reception.verdict == crate::SteerReceptionVerdict::Interrupt
+    {
+        "reception.status_interrupt"
+    } else if reception.verdict == crate::SteerReceptionVerdict::Pass {
+        "reception.status_pass"
+    } else {
+        "reception.status_pending"
+    }
+}
+
+fn render_steer_reception(
+    reception: &LiveSteerReception,
+    width: usize,
+    locale: LocaleContext,
+) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    let body_width = width.saturating_sub(2).max(1);
+    if reception.withdrawn && !reception.input_text.is_empty() {
+        let prompt_style = theme::style(theme::Role::Dim);
+        let arrow = crate::tui::glyphs::prompt_arrow();
+        for (idx, part) in wrap_text(&reception.input_text, body_width.saturating_sub(2).max(1))
+            .into_iter()
+            .enumerate()
+        {
+            let prefix = if idx == 0 { arrow } else { "  " };
+            lines.push(Line::from(vec![
+                Span::styled(prefix.to_owned(), theme::style(theme::Role::Faint)),
+                Span::styled(part, prompt_style),
+            ]));
+        }
+    }
+    let badge_role = if reception.withdrawn {
+        theme::Role::Success
+    } else if reception.settled {
+        theme::Role::Dim
+    } else {
+        theme::Role::AssistantMarker
+    };
+    let status = locale.text(steer_reception_status_key(reception));
+    lines.push(Line::from(vec![
+        Span::styled("✦ ", theme::style(badge_role)),
+        Span::styled(
+            locale.text("reception.title").to_owned(),
+            theme::style(theme::Role::AssistantMarker).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(" · ", theme::style(theme::Role::Faint)),
+        Span::styled(status.to_owned(), theme::style(theme::Role::Dim)),
+    ]));
+    if !reception.text.trim().is_empty() {
+        let text_style = if reception.settled {
+            theme::style(theme::Role::Dim)
+        } else {
+            Style::default()
+        };
+        for part in wrap_text(reception.text.trim(), body_width) {
+            lines.push(Line::from(vec![
+                Span::styled("  ", theme::style(theme::Role::Faint)),
+                Span::styled(part, text_style),
+            ]));
+        }
+    }
+    lines
 }
 
 /// Applied steering stays in the transcript without the question band.
@@ -4154,5 +4302,82 @@ mod tests {
             "second discard must be a no-op"
         );
         assert_eq!(model.block_len(), assistant);
+    }
+
+    #[test]
+    fn steer_reception_renders_handled_and_pass_lifecycle() {
+        let plain = |model: &mut ConversationModel| {
+            model
+                .visible_lines(0, 80, 72, ToolCardVisibility::Collapsed)
+                .iter()
+                .map(|line| {
+                    line.spans
+                        .iter()
+                        .map(|span| span.content.as_ref())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let mut model = ConversationModel::new();
+        model.push_pending_steering("where are we?".into());
+        model.apply_steer_reception(&crate::SteerReceptionEvent {
+            session_id: "s1".into(),
+            input_id: "in-1".into(),
+            input_text: "where are we?".into(),
+            phase: crate::SteerReceptionPhase::Started,
+            verdict: crate::SteerReceptionVerdict::Pending,
+            delta: String::new(),
+            text: String::new(),
+            withdrawn: false,
+            interrupted: false,
+            model: None,
+        });
+        model.apply_steer_reception(&crate::SteerReceptionEvent {
+            session_id: "s1".into(),
+            input_id: "in-1".into(),
+            input_text: "where are we?".into(),
+            phase: crate::SteerReceptionPhase::Completed,
+            verdict: crate::SteerReceptionVerdict::Handled,
+            delta: String::new(),
+            text: "Running unit tests right now.".into(),
+            withdrawn: true,
+            interrupted: false,
+            model: Some("flash".into()),
+        });
+        // 直接解答并撤回后，pending steering 队列项应移除，但问答卡片保持可见。
+        assert_eq!(model.pending_steering_count(), 0);
+        let rendered = plain(&mut model);
+        assert!(rendered.contains("where are we?"), "{rendered}");
+        assert!(
+            rendered.contains("Running unit tests right now."),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("Answered directly"),
+            "handled status should render cleanly: {rendered}"
+        );
+
+        // Pass 路径：保留 pending steering，并在 confirm_pending_steering 后切换为 settled 状态。
+        model.push_pending_steering("switch to json".into());
+        model.apply_steer_reception(&crate::SteerReceptionEvent {
+            session_id: "s1".into(),
+            input_id: "in-2".into(),
+            input_text: "switch to json".into(),
+            phase: crate::SteerReceptionPhase::Completed,
+            verdict: crate::SteerReceptionVerdict::Pass,
+            delta: String::new(),
+            text: "Forwarded for the next step.".into(),
+            withdrawn: false,
+            interrupted: false,
+            model: Some("flash".into()),
+        });
+        assert_eq!(model.pending_steering_count(), 1);
+        model.confirm_pending_steering("switch to json".into());
+        let after_confirm = plain(&mut model);
+        assert!(
+            after_confirm.contains("Primary model has received"),
+            "settled status should update after claim: {after_confirm}"
+        );
     }
 }

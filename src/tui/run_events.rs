@@ -451,9 +451,7 @@ impl App {
     }
 
     fn finish_run(&mut self, epoch: u64, result: crate::ApplicationRunResult) {
-        let dispatch_next = epoch == self.run_epoch
-            && self.running
-            && result.as_ref().is_ok_and(|done| !done.cancelled);
+        let completed_ok = result.as_ref().is_ok_and(|done| !done.cancelled);
         if epoch != self.run_epoch || !self.running {
             return;
         }
@@ -465,10 +463,16 @@ impl App {
         if self.dispatch_review_handoff() {
             return;
         }
-        if dispatch_next {
+        let dispatch_handoff = !completed_ok && self.dsh.is_none() && self.native.is_none() && {
+            let queue = self.local_pending_queue();
+            !queue.paused && queue.interrupting
+        };
+        if completed_ok || dispatch_handoff {
             self.apply_model_workflow_boundary();
             self.dispatch_next_turn();
-            self.start_local_followups();
+            if completed_ok {
+                self.start_local_followups();
+            }
         }
     }
     fn apply_model_workflow_boundary(&mut self) {

@@ -69,16 +69,18 @@ function loadModelFamilyModule() {
   return { scope, trigger, chevronSvg };
 }
 
-test('every model family icon key exists in ICON_PATHS with non-empty stroke paths', () => {
+test('every model family icon key exists in ICON_PATHS with non-empty single-color paths', () => {
   const { scope } = loadModelFamilyModule();
   const keys = vm.runInContext("['model-default', ...MODEL_FAMILY_RULES.map(r => r[0])]", scope);
   const unique = new Set(keys);
   assert.equal(unique.size, keys.length, 'duplicate model icon key in MODEL_FAMILY_RULES');
+  // model-grok 使用渐细黑洞视界单色剪影以还原引力透镜尖端，仍随 currentColor 渲染；其余均走等宽描边管线。
+  const allowedFill = new Set(['model-grok']);
   for (const key of keys) {
     const paths = vm.runInContext(`ICON_PATHS[${JSON.stringify(key)}]`, scope);
     assert.ok(Array.isArray(paths) && paths.length > 0, `missing ICON_PATHS entry for ${key}`);
-    assert.equal(vm.runInContext(`FILL_ICONS.has(${JSON.stringify(key)})`, scope), false,
-      `${key} must stay in the single-color stroke pipeline`);
+    assert.equal(vm.runInContext(`FILL_ICONS.has(${JSON.stringify(key)})`, scope), allowedFill.has(key),
+      `unexpected FILL_ICONS pipeline for ${key}`);
   }
 });
 

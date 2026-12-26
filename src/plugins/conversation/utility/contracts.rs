@@ -7,6 +7,7 @@ pub(crate) struct UtilitySettings {
     pub(crate) summary_enabled: bool,
     pub(crate) suggestions_enabled: bool,
     pub(crate) automatic_followups: bool,
+    pub(crate) steer_reception_enabled: bool,
     pub(crate) profile: Option<String>,
 }
 
@@ -19,6 +20,10 @@ pub(crate) enum UtilityTask {
     },
     PromptSuggestion,
     Followups,
+    /// 前台快模型即时接待 + 智能分流（纯问答/查进度直接答复撤回，任务变更放行主模型）。
+    SteerReception {
+        locale: crate::i18n::Locale,
+    },
 }
 
 pub(crate) struct UtilityOutput {
@@ -128,4 +133,21 @@ pub(crate) trait UtilityModel: Send + Sync {
         conversation: &str,
         cancel: &CancelToken,
     ) -> Result<UtilityOutput, UtilityFailure>;
+
+    /// 流式生成接口：默认回退至一次性 `generate` 并在完成后转发正文，便于测试桩零改动复用。
+    fn generate_stream(
+        &self,
+        task: UtilityTask,
+        primary: &ModelConfig,
+        primary_credentials: &ProviderCredentials,
+        conversation: &str,
+        cancel: &CancelToken,
+        on_delta: &mut dyn FnMut(&str),
+    ) -> Result<UtilityOutput, UtilityFailure> {
+        let output = self.generate(task, primary, primary_credentials, conversation, cancel)?;
+        if !output.text.is_empty() {
+            on_delta(&output.text);
+        }
+        Ok(output)
+    }
 }

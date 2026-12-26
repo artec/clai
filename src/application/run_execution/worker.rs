@@ -58,7 +58,12 @@ impl RunWorker {
                 )
                 .err()
         });
-        let capture = CapturingEventSink::new(events);
+        if let Some(activity) = &deps.run_activity
+            && let Ok(mut guard) = activity.lock()
+        {
+            guard.begin(input.session_id.clone());
+        }
+        let capture = CapturingEventSink::new(events, deps.run_activity.clone());
         let captured_text = Arc::clone(&capture.text);
         let ui_sink = Arc::new(Mutex::new(Box::new(capture) as Box<dyn EventSink + Send>));
         let goal_mode = input.goal_round_started.is_some();
@@ -304,6 +309,14 @@ impl RunWorker {
         }
     }
     fn finish(mut self, result: ApplicationRunResult) {
+        if let Some(activity) = &self.deps.run_activity
+            && let Ok(mut guard) = activity.lock()
+        {
+            guard.finish();
+        }
+        if let Some(receptions) = &self.deps.steer_receptions {
+            receptions.cancel_for_run_end();
+        }
         if let Some(todo_service) = &self.deps.todo_service {
             todo_service.unbind();
         }

@@ -676,13 +676,25 @@ const ICON_PATHS = {
   ],
   'model-claude': ['M12 3v18M3 12h18', 'M5.8 5.8 18.2 18.2M18.2 5.8 5.8 18.2'],
   'model-gemini': ['M12 2.5C12 9.2 14.8 12 21.5 12 14.8 12 12 14.8 12 21.5 12 14.8 9.2 12 2.5 12 9.2 12 12 9.2 12 2.5Z'],
-  'model-grok': ['M14.8 5.2A7.4 7.4 0 1 0 18.6 15.4', 'M4.5 19.5 20 4'],
-  'model-glm': ['M5.5 5.5h13l-13 13h13', 'M5.5 5.5v2.8M18.5 15.7v2.8'],
+  // Grok 黑洞视界（渐细引力透镜与吸积射线轮廓，走 FILL_ICONS 随 currentColor 渲染以保持与线稿一致的视觉线宽）。
+  'model-grok': [
+    'M17.4 5.1C13.8 2.5 8.6 2.8 5.4 6c-3.1 3.1-3.5 8-1.2 11.6.4.7.3 1.5-.3 2.1L1.8 22.2l6.1-4.8c-2.6-2.5-2.9-6.8-.5-9.7 2.1-2.6 5.7-3.4 8.7-1.9l1.3-.7Z',
+    'M22.2 1.8 8.9 15.1l7.4-5.4c1.1-.8 2.3-.2 2.6 1.1.7 3-.5 6.3-3.2 7.8-2.2 1.2-5 1.3-7.2.1l-1.5 1.4c3.8 2.1 8.7 1.5 11.7-1.6 3-3 3.7-7.6 2-11.5-.4-1-.3-2.2.4-3.1l1.1-2.1Z',
+  ],
+  // 智谱 GLM 早期经典小象极简线稿（单线勾勒上翘象鼻，15-16px 下依然清晰不粘连；无外环与喷水）。
+  'model-glm': [
+    'M6.4 9.6C4 10.2 3.2 12 3.2 14.6v3.7a1 1 0 0 0 1 1h2.7v-1.4a2.1 2.1 0 0 1 4.2 0v1.4h2.6a1 1 0 0 0 1-1v-3.5',
+    'M11.1 6.1c3.4-.2 5.6 1.7 5.9 5.5.2 2.9.6 5.2 2.1 5.9 1.3.6 2.5-.3 2.4-1.9',
+    'M11.2 6.1C10.1 4.7 7.6 4.6 6.9 6c-.8 1.5-.1 5.1 1.7 6.7.8.7 1.9.7 2.6 0',
+    'M13.4 10.7h.01',
+  ],
   'model-kimi': ['M19.35 14.06A8 8 0 1 1 11.46 4.5A6.2 6.2 0 0 0 19.35 14.06Z', 'M17.8 4.2v4M15.8 6.2h4'],
+  // 千问 Qwen 三重旋转对称互锁折带六角形线稿（中央倒三角 + 3 组 120° 互锁折带）。
   'model-qwen': [
-    'M12 3.2 19.6 7.6v8.8L12 20.8l-7.6-4.4V7.6Z',
-    'M12 8.3a3.7 3.7 0 1 0 0 7.4 3.7 3.7 0 0 0 0-7.4Z',
-    'M14.7 14.7 19.8 19.8',
+    'M7.11 7.24L9.77 2.63 12 2.63 13.11 4.56 18.32 4.56 20.05 7.57 18.57 10.14 21.23 14.75 20.11 16.68 17.88 16.68 15.28 21.19 11.81 21.19 10.33 18.62 5 18.62 3.89 16.68 5 14.75 2.4 10.25 4.13 7.24Z',
+    'M8.78 10.14L18.57 10.14',
+    'M15.22 10.14L10.33 18.62',
+    'M12 15.72L7.11 7.24',
   ],
   'model-minimax': ['M4 10v8M8 5v14M12 9v6M16 5v14M20 10v8'],
   'model-doubao': [
@@ -713,8 +725,8 @@ const ICON_PATHS = {
   ],
 };
 
-// Fill-based glyphs (brand marks and pixel silhouettes) bypass the global stroke pipeline.
-const FILL_ICONS = new Set(['agent', 'wechat', 'feishu', 'telegram', 'atlink']);
+// Fill-based glyphs (brand marks and tapered single-color silhouettes) bypass the uniform stroke pipeline while still honoring currentColor.
+const FILL_ICONS = new Set(['agent', 'wechat', 'feishu', 'telegram', 'atlink', 'model-grok']);
 
 function svgIcon(name) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -994,7 +1006,7 @@ for (const id of [
   'detail-run', 'detail-seq', 'detail-session', 'detail-model', 'detail-protocol',
   'detail-context', 'detail-budget', 'compact-session', 'capability-list', 'detail-mcp', 'mcp-servers',
   'settings-open', 'settings-dialog', 'theme-options', 'reading-options', 'reading-settings-error',
-  'utility-naming-enabled', 'utility-summary-enabled', 'utility-suggestions-enabled', 'utility-followups-enabled',
+  'utility-naming-enabled', 'utility-summary-enabled', 'utility-suggestions-enabled', 'utility-followups-enabled', 'utility-steer-reception-enabled',
   'utility-settings-error', 'utility-settings-saved',
   'market-open', 'market-dialog', 'market-close', 'market-search',
   'market-status', 'market-list',
@@ -1430,7 +1442,7 @@ function handleLive(event) {
       void refreshWorkbench();
       void refreshSessions();
       liveMessageBase=boundOutlineBase(state.history.outline); liveMessageNodes=[];
-      resetOptimisticSteering();
+      resetOptimisticSteering(event.client_message_id);
       invalidateSuggestion(); clearRoundFollowups();
       state.runActive = true;
       state.turnTarget = state.nextTurnTarget;
@@ -1969,6 +1981,9 @@ function onNotice(ctl) {
       break;
     case 'conversation_summary':
       if (payload?.session_id === state.sessionId) void refreshWorkbench();
+      break;
+    case 'steer_reception':
+      if (typeof handleSteerReceptionEvent === 'function') handleSteerReceptionEvent(payload);
       break;
     case 'title':
       if (payload && payload.title) {
@@ -4469,6 +4484,9 @@ function renderUtilitySettings(settings) {
   dom['utility-summary-enabled'].checked = settings.summary_enabled !== false;
   dom['utility-suggestions-enabled'].checked = settings.suggestions_enabled === true;
   document.getElementById('utility-followups-enabled').checked = settings.automatic_followups !== false;
+  if (dom['utility-steer-reception-enabled']) {
+    dom['utility-steer-reception-enabled'].checked = settings.steer_reception_enabled !== false;
+  }
 }
 
 function setProfileEditorOpen(open, editing = false) {
@@ -4574,6 +4592,7 @@ function readUtilitySettingsForm() {
     summary_enabled: dom['utility-summary-enabled'].checked,
     suggestions_enabled: dom['utility-suggestions-enabled'].checked,
     automatic_followups: document.getElementById('utility-followups-enabled').checked,
+    steer_reception_enabled: dom['utility-steer-reception-enabled'] ? dom['utility-steer-reception-enabled'].checked : true,
     profile: state.utilitySettings?.profile || null,
   };
 }
@@ -4617,7 +4636,8 @@ async function saveUtilitySettings() {
 }
 
 // 智能辅助开关改动后立即自动保存（单飞串行，连点不丢最新状态）。
-for (const field of ['utility-naming-enabled', 'utility-summary-enabled', 'utility-suggestions-enabled', 'utility-followups-enabled']) {
+for (const field of ['utility-naming-enabled', 'utility-summary-enabled', 'utility-suggestions-enabled', 'utility-followups-enabled', 'utility-steer-reception-enabled']) {
+  if (!dom[field]) continue;
   dom[field].addEventListener('change', () => {
     utilityFormGeneration++;
     void saveUtilitySettings();
@@ -5310,7 +5330,9 @@ function restoreQueuedDraft() {
   return true;
 }
 
-dom.send.addEventListener('click', submitPrompt);
+dom.send.addEventListener('click', () => {
+  void submitPrompt(state.runActive ? 'next-step' : 'next-turn');
+});
 dom.prompt.addEventListener('input', () => {
   exitInputHistoryBrowse();
   state.composerGeneration += 1;
@@ -5371,6 +5393,17 @@ dom.prompt.addEventListener('keydown', (event) => {
   }
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
     event.preventDefault();
+    // 与 TUI 对齐：运行中输入框完全为空且无草稿附件/引用时，再次回车直接将队首待发消息升格为插话。
+    if (!event.ctrlKey && !event.altKey && !event.metaKey
+      && !commandPanelOpen()
+      && !composerGoalDraft
+      && dom.prompt.value === ''
+      && state.draft.images.length === 0
+      && !sessionSharesFor(composerScope).length
+      && typeof promotePendingQueueHead === 'function'
+      && promotePendingQueueHead()) {
+      return;
+    }
     submitPrompt(event.ctrlKey && state.runActive ? 'next-step' : 'next-turn');
   }
 });

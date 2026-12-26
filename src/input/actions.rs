@@ -14,7 +14,7 @@ impl InputQueue {
         version: u64,
         expected_round: Option<u64>,
     ) -> Result<&'static str, String> {
-        let mut state = self.0.lock().expect("pending input");
+        let mut state = self.0.state.lock().expect("pending input");
         let index = state
             .entries
             .iter()
@@ -44,6 +44,7 @@ impl InputQueue {
         entry.bound_step = expected_round.is_some();
         entry.view.prioritized = true;
         state.entries.insert(next, entry);
+        self.0.changed.notify_all();
         Ok("queued")
     }
 
@@ -55,7 +56,7 @@ impl InputQueue {
         draft: InputDraft,
         transfer: impl FnOnce() -> Result<(), String>,
     ) -> Result<(), String> {
-        let mut state = self.0.lock().map_err(|_| "pending input poisoned")?;
+        let mut state = self.0.state.lock().map_err(|_| "pending input poisoned")?;
         let entry = state
             .entries
             .iter_mut()
@@ -63,6 +64,7 @@ impl InputQueue {
             .ok_or("input already received")?;
         check(entry, version)?;
         transfer()?;
+        entry.reception_hold_until = None;
         entry.view.version += 1;
         entry.view.text = message.content.plain_text();
         entry.view.images = message
@@ -73,10 +75,12 @@ impl InputQueue {
             .collect();
         entry.view.draft = draft;
         entry.message = message;
+        self.0.changed.notify_all();
         Ok(())
     }
     pub(crate) fn references(&self) -> Vec<(String, Vec<serde_json::Value>)> {
         self.0
+            .state
             .lock()
             .expect("pending input")
             .references
@@ -87,6 +91,7 @@ impl InputQueue {
 
     pub(crate) fn references_done(&self, id: &str) {
         self.0
+            .state
             .lock()
             .expect("pending input")
             .references
@@ -98,7 +103,7 @@ impl InputQueue {
         version: u64,
         transfer: impl FnOnce(&Entry) -> Result<(), String>,
     ) -> Result<PendingInputView, String> {
-        let mut state = self.0.lock().map_err(|_| "pending input poisoned")?;
+        let mut state = self.0.state.lock().map_err(|_| "pending input poisoned")?;
         let index = state
             .entries
             .iter()
@@ -106,7 +111,9 @@ impl InputQueue {
             .ok_or("input already received")?;
         check(&state.entries[index], version)?;
         transfer(&state.entries[index])?;
-        Ok(remove_checked(&mut state, index, id).view)
+        let removed = remove_checked(&mut state, index, id).view;
+        self.0.changed.notify_all();
+        Ok(removed)
     }
 
     pub(crate) fn receipt(
@@ -114,7 +121,7 @@ impl InputQueue {
         operation: &str,
         digest: &str,
     ) -> Result<Option<serde_json::Value>, String> {
-        let state = self.0.lock().map_err(|_| "pending input poisoned")?;
+        let state = self.0.state.lock().map_err(|_| "pending input poisoned")?;
         match state.receipts.iter().find(|(id, _, _)| id == operation) {
             Some((_, old, result)) if old == digest => Ok(Some(result.clone())),
             Some(_) => Err("input operation id has different arguments".into()),
@@ -123,7 +130,7 @@ impl InputQueue {
     }
 
     pub(crate) fn remember(&self, operation: String, digest: String, result: serde_json::Value) {
-        let mut state = self.0.lock().expect("pending input");
+        let mut state = self.0.state.lock().expect("pending input");
         state.receipts.push_back((operation, digest, result));
         while state.receipts.len() > 128 {
             state.receipts.pop_front();
@@ -131,7 +138,7 @@ impl InputQueue {
     }
 
     pub(crate) fn interrupt(&self, id: &str, version: u64) -> Result<(), String> {
-        let mut state = self.0.lock().map_err(|_| "pending input poisoned")?;
+        let mut state = self.0.state.lock().map_err(|_| "pending input poisoned")?;
         if state.handoff.is_some() {
             return Err("an input interruption is already in progress".into());
         }
@@ -141,25 +148,29 @@ impl InputQueue {
             .find(|e| e.view.id == id)
             .ok_or("input already received")?;
         check(entry, version)?;
+        entry.reception_hold_until = None;
         entry.view.phase = "interrupting".into();
         state.handoff = Some(id.to_owned());
         state.paused = false;
+        self.0.changed.notify_all();
         Ok(())
     }
 
     pub(crate) fn remove(&self, id: &str, version: u64) -> Result<Entry, String> {
-        let mut state = self.0.lock().map_err(|_| "pending input poisoned")?;
+        let mut state = self.0.state.lock().map_err(|_| "pending input poisoned")?;
         let index = state
             .entries
             .iter()
             .position(|e| e.view.id == id)
             .ok_or("input already received")?;
         check(&state.entries[index], version)?;
-        Ok(remove_checked(&mut state, index, id))
+        let removed = remove_checked(&mut state, index, id);
+        self.0.changed.notify_all();
+        Ok(removed)
     }
 
     pub(crate) fn entry(&self, id: &str, version: u64) -> Result<Entry, String> {
-        let state = self.0.lock().map_err(|_| "pending input poisoned")?;
+        let state = self.0.state.lock().map_err(|_| "pending input poisoned")?;
         let entry = state
             .entries
             .iter()

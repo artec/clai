@@ -35,6 +35,25 @@ impl UtilityRuntime {
             .commit(|| result)
             .map_err(|_| UtilityFailure::Cancelled)?
     }
+    pub(crate) fn generate_stream(
+        &self,
+        task: UtilityTask,
+        config: &crate::ModelConfig,
+        credentials: &crate::ProviderCredentials,
+        conversation: &str,
+        cancel: &crate::CancelToken,
+        on_delta: &mut dyn FnMut(&str),
+    ) -> Result<UtilityOutput, UtilityFailure> {
+        let producer = self
+            .producer(cancel)
+            .map_err(|_| UtilityFailure::Cancelled)?;
+        let result =
+            self.model
+                .generate_stream(task, config, credentials, conversation, cancel, on_delta);
+        producer
+            .commit(|| result)
+            .map_err(|_| UtilityFailure::Cancelled)?
+    }
     pub(crate) fn enabled(&self, task: UtilityTask) -> bool {
         self.model.enabled(task)
     }

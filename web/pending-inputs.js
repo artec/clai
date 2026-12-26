@@ -69,10 +69,31 @@ function renderPendingInputs(value) {
   if (!pendingInputPopup.classList.contains('hidden')) renderPendingInputPopup();
   syncInputSubmitButtons();
 }
+function composerHasDraftContent() {
+  const text = Boolean(dom.prompt && typeof dom.prompt.value === 'string' && dom.prompt.value.trim());
+  const images = Boolean(state.draft && Array.isArray(state.draft.images) && state.draft.images.length > 0);
+  const shares = typeof sessionSharesFor === 'function' && typeof composerScope !== 'undefined'
+    ? sessionSharesFor(composerScope).length > 0
+    : false;
+  return text || images || shares;
+}
 function syncInputSubmitButtons() {
-  const busy = state.runActive || (supportsPendingInputs() && pendingInputStore.interrupting);
-  dom.send.classList.toggle('hidden', busy);
-  dom.cancel.classList.toggle('hidden', !busy);
+  const interrupting = supportsPendingInputs() && pendingInputStore.interrupting;
+  const busy = state.runActive || interrupting;
+  // 运行中复用同一个提交按钮槽位：输入框为空时显示停止键 ■，有内容时切换为向右插话箭头 →。
+  const showInterjectSend = Boolean(state.runActive && !interrupting && composerHasDraftContent());
+  const showCancel = busy && !showInterjectSend;
+  dom.send.classList.toggle('hidden', showCancel);
+  dom.cancel.classList.toggle('hidden', !showCancel);
+  dom.send.classList.toggle('is-interject', showInterjectSend);
+  if (dom.send.dataset) dom.send.dataset.mode = showInterjectSend ? 'interject' : 'send';
+  if (typeof CLATI18n !== 'undefined' && typeof CLATI18n.attribute === 'function') {
+    const label = () => showInterjectSend
+      ? CLATI18n.msg('input.send_interject', {}, 'Send interjection')
+      : CLATI18n.msg('web.send_message', {}, 'Send message');
+    CLATI18n.attribute(dom.send, 'aria-label', label);
+    CLATI18n.attribute(dom.send, 'title', label);
+  }
   dom.send.disabled = composerSendDisabled();
 }
 function composerSendDisabled() {
@@ -132,7 +153,11 @@ function renderPendingInputRow(item, index) {
 function renderPendingInterjection(item) {
   const sending = pendingInterjections.has(item.id);
   const key = sending ? 'interject_submitting' : item.prioritized ? 'interject_queued' : 'interject';
-  const button = pendingButton(key, () => void performInputAction('interject', item, { expectedTurn: state.turnTarget || 'unavailable' }));
+  const button = pendingButton(key, () => {
+    const extra = { expectedTurn: state.turnTarget || 'unavailable' };
+    if (typeof CLATI18n !== 'undefined' && CLATI18n.locale) extra.summaryLocale = CLATI18n.locale;
+    void performInputAction('interject', item, extra);
+  });
   button.dataset.action = 'interject';
   button.disabled = !state.runActive || item.phase !== 'queued' || item.placement === 'next-step' || item.prioritized || inputOperations.has(item.id);
   button.append(el('span', '', () => inputText(key)));

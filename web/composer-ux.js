@@ -133,11 +133,263 @@ const pendingTextSteering = new Map();
 // run 终态移除。纯视图态：不持久化、不进事件；legacy steer.send 与现代
 // input.submit 两条提交路径共用同一套结算/丢弃语义。
 const optimisticSteering = new Map();
+// 前台快模型即时接待卡片注册表（纯视图态，永不写入持久化 journal）。
+const steerReceptionCards = new Map();
+
+function receptionText(key, params = {}) {
+  return CLATI18n.msg('reception.' + key, params);
+}
+
+function steerReceptionStatusKey(entry) {
+  if (entry.settled) return 'status_settled';
+  if (entry.phase === 'completed' && entry.withdrawn) return 'status_handled';
+  if (entry.interrupted || entry.verdict === 'interrupt') return 'status_interrupt';
+  if (entry.verdict === 'pass' || entry.forwarded) return 'status_pass';
+  return 'status_pending';
+}
+
+function findSteerReceptionEntry(id) {
+  if (!id) return null;
+  if (steerReceptionCards.has(id)) return steerReceptionCards.get(id);
+  for (const entry of steerReceptionCards.values()) {
+    if (entry.forwardedId === id) return entry;
+  }
+  return null;
+}
+
+function ensureSteerReceptionCard(payload) {
+  const existing = steerReceptionCards.get(payload.input_id);
+  if (existing) return existing;
+  const entry = {
+    id: payload.input_id,
+    forwardedId: null,
+    inputText: payload.input_text || '',
+    phase: payload.phase || 'started',
+    verdict: payload.verdict || 'pending',
+    text: '',
+    withdrawn: Boolean(payload.withdrawn),
+    interrupted: Boolean(payload.interrupted || payload.verdict === 'interrupt'),
+    forwarded: false,
+    forwarding: false,
+    settled: false,
+    userNode: null,
+    detachedUserNode: null,
+  };
+  const card = el('article', 'steer-reception-card is-streaming');
+  card.dataset.inputId = entry.id;
+  card.dataset.phase = entry.phase;
+  card.dataset.verdict = entry.verdict;
+  const head = el('header', 'steer-reception-head');
+  const badge = el('span', 'steer-reception-badge', '✦');
+  badge.setAttribute('aria-hidden', 'true');
+  const title = el('span', 'steer-reception-title', () => receptionText('title'));
+  const status = el('span', 'steer-reception-status');
+  status.setAttribute('aria-live', 'polite');
+  status.setAttribute('aria-atomic', 'true');
+  CLATI18n.bind(status, 'textContent', () => receptionText(steerReceptionStatusKey(entry)));
+  head.append(badge, title, status);
+  const body = el('div', 'steer-reception-body');
+  const actions = el('footer', 'steer-reception-actions');
+  actions.hidden = true;
+  card.append(head, body, actions);
+  entry.node = card;
+  entry.statusEl = status;
+  entry.bodyEl = body;
+  entry.actionsEl = actions;
+  const provisional = optimisticSteering.get(entry.id);
+  if (provisional?.node?.isConnected) {
+    provisional.node.after(card);
+    entry.userNode = provisional.node;
+  } else if (dom.transcript) {
+    dom.transcript.append(card);
+  }
+  steerReceptionCards.set(entry.id, entry);
+  return entry;
+}
+
+function renderSteerReceptionBody(entry) {
+  if (!entry.bodyEl) return;
+  if (!entry.text) {
+    entry.bodyEl.replaceChildren();
+    return;
+  }
+  if (typeof renderMarkdown === 'function') renderMarkdown(entry.bodyEl, entry.text);
+  else entry.bodyEl.textContent = entry.text;
+}
+
+function preserveHandledUserBubble(entry) {
+  const provisional = optimisticSteering.get(entry.id);
+  if (provisional) {
+    optimisticSteering.delete(entry.id);
+    const index = liveMessageNodes.indexOf(provisional.node);
+    if (index !== -1) liveMessageNodes.splice(index, 1);
+    provisional.node.classList.remove('provisional');
+    provisional.node.classList.add('is-reception-handled');
+    entry.userNode = provisional.node;
+    entry.detachedUserNode = provisional.node;
+    return;
+  }
+  if (entry.detachedUserNode || !entry.inputText || typeof addUserMessage !== 'function') return;
+  const userNode = addUserMessage(entry.inputText, null);
+  userNode.classList.add('is-reception-handled');
+  if (entry.node?.isConnected) entry.node.before(userNode);
+  entry.userNode = userNode;
+  entry.detachedUserNode = userNode;
+}
+
+async function forwardHandledSteerReception(entry, button) {
+  if (entry.forwarding || entry.forwarded || !entry.inputText || !state.runActive) return;
+  entry.forwarding = true;
+  if (button) button.disabled = true;
+  const clientMessageId = newOpaqueClientId('input');
+  const params = {
+    ...composerSubmissionParams(entry.inputText, [], clientMessageId),
+    operationId: newOpaqueClientId('input-op'),
+    expected_selection_generation: state.selectionGeneration,
+    placement: 'next-step',
+    expectedTurn: state.turnTarget || 'unavailable',
+    skipReception: true,
+  };
+  try {
+    await rpc('input.submit', params);
+    entry.forwarded = true;
+    entry.forwardedId = clientMessageId;
+    entry.withdrawn = false;
+    entry.verdict = 'pass';
+    entry.node.dataset.verdict = 'pass';
+    entry.node.classList.remove('is-handled');
+    CLATI18n.bind(entry.statusEl, 'textContent', () => receptionText(steerReceptionStatusKey(entry)));
+    if (typeof showAcceptedInputFeedback === 'function') showAcceptedInputFeedback(inputText('interject_queued'));
+    if (typeof refreshPendingInputs === 'function') await refreshPendingInputs();
+    renderSteerReceptionActions(entry);
+  } catch (error) {
+    if (button) button.disabled = false;
+    if (typeof updateRunState === 'function' && error?.message) updateRunState(error.message);
+  } finally {
+    entry.forwarding = false;
+  }
+}
+
+function renderSteerReceptionActions(entry, items) {
+  if (!entry.actionsEl) return;
+  const buttons = [];
+  const activeItems = items || (typeof pendingInputStore !== 'undefined' ? pendingInputStore.items : []);
+  if (entry.phase === 'completed' && entry.withdrawn && !entry.forwarded && !entry.settled && state.runActive && entry.inputText) {
+    const forward = el('button', 'text-action steer-reception-action', () => receptionText('action_forward'));
+    forward.type = 'button';
+    forward.dataset.action = 'forward';
+    forward.disabled = entry.forwarding;
+    forward.addEventListener('click', () => { void forwardHandledSteerReception(entry, forward); });
+    buttons.push(forward);
+  } else if (entry.phase === 'completed' && !entry.withdrawn && !entry.interrupted && !entry.settled && state.runActive) {
+    const targetId = entry.forwardedId || entry.id;
+    const item = activeItems.find(candidate => candidate.id === targetId && candidate.phase === 'queued');
+    if (item && typeof performInputAction === 'function') {
+      const withdraw = el('button', 'text-action steer-reception-action', () => receptionText('action_withdraw'));
+      withdraw.type = 'button';
+      withdraw.dataset.action = 'withdraw';
+      withdraw.disabled = typeof inputOperations !== 'undefined' && inputOperations.has(item.id);
+      withdraw.addEventListener('click', () => { void performInputAction('delete', item); });
+      buttons.push(withdraw);
+      const canInterrupt = state.workbench?.methods?.includes('input.interrupt')
+        && (typeof pendingInputStore === 'undefined' || !pendingInputStore.interrupting);
+      if (canInterrupt) {
+        const interrupt = el('button', 'text-action steer-reception-action is-emphasis', () => receptionText('action_interrupt'));
+        interrupt.type = 'button';
+        interrupt.dataset.action = 'interrupt';
+        interrupt.disabled = typeof inputOperations !== 'undefined' && inputOperations.has(item.id);
+        interrupt.addEventListener('click', () => { void performInputAction('interrupt', item); });
+        buttons.push(interrupt);
+      }
+    }
+  }
+  entry.actionsEl.replaceChildren(...buttons);
+  entry.actionsEl.hidden = buttons.length === 0;
+}
+
+function removeSteerReceptionCard(id) {
+  const entry = steerReceptionCards.get(id);
+  if (!entry || entry.withdrawn) return;
+  steerReceptionCards.delete(id);
+  entry.node?.remove();
+}
+
+function handleSteerReceptionEvent(payload) {
+  if (!payload || !payload.input_id) return;
+  if (payload.session_id && state.sessionId && payload.session_id !== state.sessionId) return;
+  if (payload.phase === 'failed' || payload.phase === 'cancelled') {
+    removeSteerReceptionCard(payload.input_id);
+    return;
+  }
+  const entry = ensureSteerReceptionCard(payload);
+  if (payload.input_text && !entry.inputText) entry.inputText = payload.input_text;
+  entry.phase = payload.phase || entry.phase;
+  if (payload.verdict) entry.verdict = payload.verdict;
+  entry.withdrawn = Boolean(payload.withdrawn);
+  entry.interrupted = Boolean(payload.interrupted || payload.verdict === 'interrupt' || entry.interrupted);
+  if (payload.phase === 'completed' && typeof payload.text === 'string' && payload.text) {
+    entry.text = payload.text;
+  } else if (typeof payload.delta === 'string' && payload.delta) {
+    entry.text += payload.delta;
+  } else if (typeof payload.text === 'string' && payload.text) {
+    entry.text = payload.text;
+  }
+  entry.node.dataset.phase = entry.phase;
+  entry.node.dataset.verdict = entry.verdict;
+  entry.node.classList.toggle('is-handled', entry.withdrawn);
+  entry.node.classList.toggle('is-interrupt', entry.interrupted);
+  entry.node.classList.toggle('is-streaming', entry.phase === 'started' || entry.phase === 'delta');
+  CLATI18n.bind(entry.statusEl, 'textContent', () => receptionText(steerReceptionStatusKey(entry)));
+  renderSteerReceptionBody(entry);
+  if (entry.phase === 'completed' && entry.withdrawn) preserveHandledUserBubble(entry);
+  renderSteerReceptionActions(entry);
+  if (typeof scrollIfFollowing === 'function') scrollIfFollowing();
+}
+
+function markSteerReceptionSettled(clientMessageId) {
+  const entry = findSteerReceptionEntry(clientMessageId);
+  if (!entry || entry.settled) return;
+  entry.settled = true;
+  entry.node.classList.add('is-settled');
+  entry.node.classList.remove('is-streaming');
+  CLATI18n.bind(entry.statusEl, 'textContent', () => receptionText(steerReceptionStatusKey(entry)));
+  renderSteerReceptionActions(entry, []);
+}
+
+function syncSteerReceptionActions(items) {
+  for (const entry of steerReceptionCards.values()) {
+    renderSteerReceptionActions(entry, items);
+  }
+}
+
+function finishSteerReceptions() {
+  for (const [id, entry] of [...steerReceptionCards]) {
+    if ((entry.phase === 'started' || entry.phase === 'delta') && !entry.interrupted) {
+      steerReceptionCards.delete(id);
+      entry.node?.remove();
+    } else {
+      renderSteerReceptionActions(entry, []);
+    }
+  }
+}
+
+function clearSteerReceptions(keepInterruptId = null) {
+  for (const [id, entry] of [...steerReceptionCards]) {
+    if (keepInterruptId && id === keepInterruptId && entry.interrupted) {
+      markSteerReceptionSettled(id);
+      continue;
+    }
+    entry.node?.remove();
+    entry.detachedUserNode?.remove();
+    steerReceptionCards.delete(id);
+  }
+}
 
 /// INV-OE2：claim 原地升级。命中返回 true（调用方不再 push 正式节点，
 /// 避免同一插话双节点）；未命中（他端发送 / 重放 / 未回显路径）返回
 /// false，调用方维持现状 addUserMessage。
 function settleOptimisticSteering(clientMessageId) {
+  markSteerReceptionSettled(clientMessageId);
   const provisional = optimisticSteering.get(clientMessageId);
   if (!provisional) return false;
   optimisticSteering.delete(clientMessageId);
@@ -166,6 +418,7 @@ function discardOptimisticSteering(clientMessageId) {
 /// Host 队列里，但本轮未投递，转录不再显示，下一 run_started 重新渲染）。
 function finishOptimisticSteering() {
   for (const id of [...optimisticSteering.keys()]) discardOptimisticSteering(id);
+  finishSteerReceptions();
 }
 
 /// 队列权威快照对账（renderPendingInputs 每次刷新调用）：条目已离队
@@ -180,12 +433,15 @@ function reconcileOptimisticSteering(items) {
       userMessageReader.update(provisional.node, item.text);
     }
   }
+  syncSteerReceptionActions(items);
 }
 
 /// INV-OE6：转录重建（replay.begin）/新 run 清注册表（节点已随重建
-/// 消失或已由终态扫尾处置）。
-function resetOptimisticSteering() {
+/// 消失或已由终态扫尾处置）。若新 run 正是自动 [[INTERRUPT]] 接续启动，
+/// 保留该条确认卡片并标记为已接手。
+function resetOptimisticSteering(keepInterruptId = null) {
   optimisticSteering.clear();
+  clearSteerReceptions(keepInterruptId);
 }
 
 /// INV-OE1：接受即回显——转录尾部 dim provisional 用户块（流式
@@ -193,8 +449,14 @@ function resetOptimisticSteering() {
 /// seq 绑定（INV-OE6）。幂等：同一 id 只回显一次。
 function echoOptimisticSteering(clientMessageId, text) {
   if (!clientMessageId || optimisticSteering.has(clientMessageId)) return;
+  const existingCard = steerReceptionCards.get(clientMessageId);
+  if (existingCard?.withdrawn) return;
   const node = addUserMessage(text, null);
   node.classList.add('provisional');
+  if (existingCard?.node?.isConnected) {
+    existingCard.node.before(node);
+    existingCard.userNode = node;
+  }
   optimisticSteering.set(clientMessageId, { node, text });
   liveMessageNodes.push(node);
   scrollIfFollowing();

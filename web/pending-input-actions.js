@@ -23,11 +23,60 @@ async function inputPreview(item, index) {
   }).catch(error => { inputPreviews.delete(key); throw error; }));
   return inputPreviews.get(key);
 }
+let pendingInputsRefresh = null;
 async function refreshPendingInputs() {
   if (!supportsPendingInputs()) return;
   const owner = composerScope;
-  try { const value = await rpc('input.pending', {}); if (composerOwns(owner)) renderPendingInputs(value); }
-  catch (_) {}
+  const request = rpc('input.pending', {}).then(value => {
+    if (composerOwns(owner)) renderPendingInputs(value);
+  }).catch(() => {}).finally(() => {
+    if (pendingInputsRefresh === request) pendingInputsRefresh = null;
+  });
+  pendingInputsRefresh = request;
+  return request;
+}
+
+function eligibleNextTurnPendingInput() {
+  return pendingInputStore.items.find(item =>
+    item.phase === 'queued'
+    && (item.placement || (item.prioritized ? 'next-step' : 'next-turn')) === 'next-turn'
+    && !item.prioritized
+    && !inputOperations.has(item.id)
+  ) || null;
+}
+
+function canPromotePendingQueueHead() {
+  if (!state.runActive || !supportsPendingInputs() || !state.workbench?.methods?.includes('input.interject')) return false;
+  if (state.draft.sending || state.switching || state.compactionActive || state.desktopUpdateLocked || state.composerDraftLoading) return false;
+  if (pendingInputStore.interrupting) return false;
+  if (typeof borrowedConversation !== 'undefined' && borrowedConversation && borrowedConversation.session !== state.sessionId) return false;
+  return true;
+}
+
+function promotePendingQueueHead() {
+  if (!canPromotePendingQueueHead()) return false;
+  const runPromote = item => {
+    const extra = { expectedTurn: state.turnTarget || 'unavailable' };
+    if (typeof CLATI18n !== 'undefined' && CLATI18n.locale) extra.summaryLocale = CLATI18n.locale;
+    void performInputAction('interject', item, extra);
+  };
+  const item = eligibleNextTurnPendingInput();
+  if (item) {
+    runPromote(item);
+    return true;
+  }
+  // 刚入队后立刻再按回车：若刷新请求仍在途，等快照返回后立即补促队首。
+  if (pendingInputsRefresh) {
+    const owner = composerScope, turn = state.turnTarget;
+    void pendingInputsRefresh.then(() => {
+      if (!composerOwns(owner) || !canPromotePendingQueueHead() || state.turnTarget !== turn) return;
+      if (dom.prompt.value !== '' || state.draft.images.length !== 0 || sessionSharesFor(owner).length !== 0) return;
+      const next = eligibleNextTurnPendingInput();
+      if (next) runPromote(next);
+    });
+    return true;
+  }
+  return false;
 }
 async function submitPendingInput({ text, images, owner, draftEpoch, composerGeneration, turnTarget, interjecting, placement }) {
   const params = { ...composerSubmissionParams(text, images, images.length ? state.draft.clientMessageId : newOpaqueClientId('input')) };
@@ -99,11 +148,12 @@ let acceptedFeedbackExpiry = null;
 const ACCEPTED_FEEDBACK_TTL_MS = 5000;
 
 function acceptedPresentationShowing() {
-  return (dom['run-state'].dataset.presentation || '') === 'input.accepted';
+  const key = dom['run-state'].dataset.presentation || '';
+  return key === 'input.accepted' || key === 'input.interject_queued';
 }
 
-function showAcceptedInputFeedback() {
-  updateRunState(inputText('accepted'));
+function showAcceptedInputFeedback(message = inputText('accepted')) {
+  updateRunState(message);
   if (acceptedFeedbackExpiry) clearTimeout(acceptedFeedbackExpiry);
   acceptedFeedbackExpiry = setTimeout(() => {
     acceptedFeedbackExpiry = null;
@@ -135,6 +185,12 @@ async function performInputAction(action, item, extra = {}) {
     if (action === 'interject' && result?.outcome === 'queued' && composerOwns(owner)) {
       const current = pendingInputStore.items.find(entry => entry.id === item.id);
       if (current) { current.prioritized = true; current.placement = 'next-step'; }
+      if (item.text && state.runActive
+        && (!extra.expectedTurn || extra.expectedTurn === state.turnTarget)
+        && !composerReceiptIds.has(item.id)) {
+        echoOptimisticSteering(item.id, item.text);
+      }
+      showAcceptedInputFeedback(inputText('interject_queued'));
     }
     return result;
   } catch (error) {

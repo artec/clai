@@ -435,6 +435,14 @@ impl Model for TestModel {
                 FinishReason::Completed,
             ));
         }
+        // 前台即时接待请求不得干扰既有的主运行测试脚本/门栓；专项单测使用独立 UtilityModel 桩验证。
+        if request.tools.is_empty()
+            && request.instructions.is_some_and(|text| {
+                text.starts_with("You are CLAT's instant front-desk receptionist")
+            })
+        {
+            return Ok(response("", FinishReason::Cancelled));
+        }
         let summary_request = is_summary_request(&request);
         let mut outcome = match &self.behavior {
             TestBehavior::SessionSummary => session_summary_response(&request, events),

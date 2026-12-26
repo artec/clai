@@ -974,11 +974,19 @@ impl ServeShared {
                             if let ApplicationEvent::BackgroundJobChanged { job } = &event {
                                 shared.publish_job_notification(job);
                             }
+                            let queue_changed = matches!(
+                                &event,
+                                ApplicationEvent::SteerReception(reception)
+                                    if reception.withdrawn || reception.interrupted
+                            );
                             let ctl = super::shapes::notice_ctl(&event);
                             shared.broadcast(SseFrame {
                                 event: "notice",
                                 data: super::shapes::ctl_data(&ctl),
                             });
+                            if queue_changed {
+                                shared.notify_queue_changed();
+                            }
                         }
                         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                             if shutdown.load(Ordering::SeqCst) {

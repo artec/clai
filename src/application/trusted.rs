@@ -199,6 +199,8 @@ impl TrustedProjectApplication {
             utility: ports.utility,
             deepseek: ports.deepseek,
             followups: Arc::new(Mutex::new(Default::default())),
+            run_activity: Arc::new(Mutex::new(Default::default())),
+            steer_receptions: Arc::new(Default::default()),
             title_worker: None,
             subscribers,
             language_startup_notice,
@@ -1763,6 +1765,8 @@ impl TrustedProjectApplication {
 
     fn close_inner(&mut self) -> Result<(), ApplicationError> {
         self.close_acp();
+        self.steer_receptions.close();
+        self.transient_inputs.queue.release_all_reception_holds();
         if let Some(utility) = &self.utility {
             utility.revoke();
         }

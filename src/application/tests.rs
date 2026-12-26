@@ -672,6 +672,7 @@ fn utility_settings_are_host_owned_persistent_and_clear_deleted_profile_refs() {
             summary_enabled: Some(false),
             suggestions_enabled: true,
             automatic_followups: false,
+            steer_reception_enabled: Some(false),
             profile: Some("small".into()),
         })
         .unwrap();
@@ -708,6 +709,7 @@ fn utility_settings_are_host_owned_persistent_and_clear_deleted_profile_refs() {
             summary_enabled: false,
             suggestions_enabled: true,
             automatic_followups: false,
+            steer_reception_enabled: false,
             profile: Some("small".into()),
         }
     );
@@ -722,6 +724,7 @@ fn utility_settings_are_host_owned_persistent_and_clear_deleted_profile_refs() {
                 summary_enabled: None,
                 suggestions_enabled: false,
                 automatic_followups: false,
+                steer_reception_enabled: None,
                 profile: Some("missing".into()),
             })
             .is_err(),
@@ -755,6 +758,7 @@ fn manual_prompt_suggestion_uses_shared_utility_without_journal_writes() {
             summary_enabled: None,
             suggestions_enabled: true,
             automatic_followups: true,
+            steer_reception_enabled: None,
             profile: None,
         })
         .unwrap();
@@ -2153,7 +2157,8 @@ fn rename_facade_gates_journals_and_broadcasts() {
                     | ApplicationEvent::McpStartupNotice { .. }
                     | ApplicationEvent::LanguageIntelligenceNotice { .. }
                     | ApplicationEvent::ProcessFinished { .. }
-                    | ApplicationEvent::VisionProbeNotice { .. },
+                    | ApplicationEvent::VisionProbeNotice { .. }
+                    | ApplicationEvent::SteerReception(_),
                 ) => {}
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => {

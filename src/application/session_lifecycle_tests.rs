@@ -31,6 +31,7 @@ fn quiet_utilities(application: &TrustedProjectApplication) {
             summary_enabled: Some(false),
             suggestions_enabled: false,
             automatic_followups: false,
+            steer_reception_enabled: None,
             profile: None,
         })
         .unwrap();

@@ -545,6 +545,7 @@ fn utility_settings_notify_every_attached_project() {
             summary_enabled: None,
             suggestions_enabled: true,
             automatic_followups: true,
+            steer_reception_enabled: None,
             profile: None,
         })
         .unwrap();

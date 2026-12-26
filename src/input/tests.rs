@@ -433,3 +433,77 @@ fn a_cancelled_turn_recovers_an_unclaimed_interjection_as_next_turn() {
     assert_eq!(snapshot.items[0].placement, InputPlacement::NextTurn);
     assert!(snapshot.paused);
 }
+
+#[test]
+fn reception_hold_gates_claim_atomically_and_rejects_non_plain_text_entries() {
+    use std::time::{Duration, Instant};
+
+    let queue = InputQueue::default();
+    queue.begin_run();
+    queue.agent_started();
+    queue
+        .enqueue_at(
+            "plain".into(),
+            PendingMessage::from_front_end("what step?", Some("plain".into()), Vec::new()),
+            InputDraft::default(),
+            Some(1),
+            InputPlacement::NextStep,
+        )
+        .unwrap();
+    assert!(queue.hold_for_reception("plain", 1, Instant::now() + Duration::from_secs(2),));
+
+    // 另一线程调用 claim(false) 会等待放行，一旦 release_reception_hold 被调用立即唤醒。
+    let claim_queue = queue.clone();
+    let releaser = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(30));
+        claim_queue.release_reception_hold("plain");
+    });
+    let started = Instant::now();
+    let claimed = queue.claim(false).expect("must claim after hold release");
+    releaser.join().unwrap();
+    assert_eq!(claimed.client_message_id.as_deref(), Some("plain"));
+    assert!(started.elapsed() < Duration::from_secs(1));
+    queue.committed("plain", &claimed.request_digest()).unwrap();
+
+    // withdraw_handled 原子检查版本与暂挂状态，成功后条目直接离队。
+    queue
+        .enqueue_at(
+            "handled".into(),
+            PendingMessage::from_front_end("progress?", Some("handled".into()), Vec::new()),
+            InputDraft::default(),
+            Some(1),
+            InputPlacement::NextStep,
+        )
+        .unwrap();
+    assert!(queue.hold_for_reception("handled", 1, Instant::now() + Duration::from_secs(2),));
+    assert!(
+        queue.withdraw_handled("handled", 99).is_none(),
+        "version mismatch must refuse withdrawal"
+    );
+    assert!(queue.withdraw_handled("handled", 1).is_some());
+    assert!(queue.claim(false).is_none());
+
+    // INV-SR1：含文件引用（或附件/分享）的插话拒绝暂挂，直接放行给主模型。
+    let draft_with_ref = InputDraft {
+        references: vec![serde_json::json!({
+            "path": "src/lib.rs",
+            "version": "v1",
+            "quote": "fn main",
+        })],
+        ..Default::default()
+    };
+    queue
+        .enqueue_at(
+            "with-ref".into(),
+            PendingMessage::from_front_end("check this", Some("with-ref".into()), Vec::new()),
+            draft_with_ref,
+            Some(1),
+            InputPlacement::NextStep,
+        )
+        .unwrap();
+    assert!(!queue.hold_for_reception("with-ref", 1, Instant::now() + Duration::from_secs(2),));
+    assert_eq!(
+        queue.claim(false).unwrap().client_message_id.as_deref(),
+        Some("with-ref")
+    );
+}

@@ -72,9 +72,10 @@ pub use application::{
     InteractionCatalog, InteractionCommand, McpServerInfoDto, McpStatusDto, MessageOutlineDto,
     ProjectAuthorization, ProjectSnapshot, RecalledSteering, RenameOutcome, RunHandle,
     RunModelSnapshot, SessionSnapshot, SkillEntryDto, SkillsOverviewDto, SteerOutcome,
-    TrustedProjectApplication, VisionProbeHandle, VisionProbeOutcome, VisionProbeReport,
-    WORKBENCH_RECENT_INPUTS_LIMIT, WorkbenchModelSnapshot, WorkbenchProjectSnapshot,
-    WorkbenchSessionSnapshot, WorkbenchSnapshot, WorkspaceChanges, WorkspaceDiff, WorkspaceReview,
+    SteerReceptionEvent, SteerReceptionPhase, SteerReceptionVerdict, TrustedProjectApplication,
+    VisionProbeHandle, VisionProbeOutcome, VisionProbeReport, WORKBENCH_RECENT_INPUTS_LIMIT,
+    WorkbenchModelSnapshot, WorkbenchProjectSnapshot, WorkbenchSessionSnapshot, WorkbenchSnapshot,
+    WorkspaceChanges, WorkspaceDiff, WorkspaceReview,
 };
 pub use command::{CommandError, CommandGroup, CommandInfo, CommandOutcome};
 pub use control_storage::ModelProfileSummary;

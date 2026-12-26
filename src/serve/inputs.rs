@@ -89,6 +89,10 @@ fn submit(params: &Map<String, Value>, shared: &Arc<ServeShared>) -> Result<Valu
         .map_err(|_| failed("invalid input placement"))?
         .unwrap_or_default();
     let text = params.get("text").and_then(Value::as_str).unwrap_or("");
+    let skip_reception = params
+        .get("skipReception")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let draft = media::draft(params)?;
     let mut message = crate::message::PendingMessage::from_front_end(
         text,
@@ -96,6 +100,7 @@ fn submit(params: &Map<String, Value>, shared: &Arc<ServeShared>) -> Result<Valu
         draft.uploads.iter().map(std::path::PathBuf::from).collect(),
     );
     message.summary_locale = super::protocol::message_input::summary_locale(params)?;
+    let reception_locale = message.summary_locale;
     message.bind_session_share_identity(&draft.session_shares);
     if text.trim().is_empty() && draft.uploads.is_empty() && draft.session_shares.is_empty() {
         return Err(failed("empty input"));
@@ -128,6 +133,9 @@ fn submit(params: &Map<String, Value>, shared: &Arc<ServeShared>) -> Result<Valu
         draft,
         (expected_round, placement),
     )?;
+    if placement == crate::input::InputPlacement::NextStep && !skip_reception {
+        app.trigger_steer_reception(id, reception_locale);
+    }
     Ok(json!({"outcome":"queued"}))
 }
 
@@ -190,6 +198,7 @@ fn interject(
     id: &str,
     version: u64,
     round: Option<u64>,
+    locale: Option<crate::i18n::Locale>,
 ) -> Result<Value, RpcError> {
     let outcome = match app.input_queue().interject_at(id, version, round) {
         Err(error) if error == "input turn changed" => return Err(turn_changed()),
@@ -201,6 +210,9 @@ fn interject(
         }
         Err(error) => return Err(failed(&error)),
     };
+    if outcome == "queued" {
+        app.trigger_steer_reception(id, locale);
+    }
     Ok(json!({"outcome":outcome}))
 }
 
@@ -229,7 +241,8 @@ fn mutate(
                         .ok_or_else(turn_changed)
                 })
                 .transpose()?;
-            return interject(&app, id, version, round);
+            let locale = super::protocol::message_input::summary_locale(params)?;
+            return interject(&app, id, version, round, locale);
         }
         "input.update" => app
             .update_pending_input(

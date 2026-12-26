@@ -609,6 +609,7 @@ fn prompt_suggestions_enable_persist_and_generate() {
             summary_enabled: None,
             suggestions_enabled: true,
             automatic_followups: true,
+            steer_reception_enabled: None,
             profile: None,
         })
         .expect("enable suggestions");
@@ -675,6 +676,7 @@ fn suggestion_failure_leaves_bounded_sanitized_evidence() {
             summary_enabled: None,
             suggestions_enabled: true,
             automatic_followups: true,
+            steer_reception_enabled: None,
             profile: None,
         })
         .expect("enable suggestions");
@@ -758,6 +760,7 @@ fn utility_journey_title_suggestion_adoption_and_restart() {
             summary_enabled: None,
             suggestions_enabled: true,
             automatic_followups: true,
+            steer_reception_enabled: None,
             profile: None,
         })
         .expect("enable suggestions");
@@ -835,6 +838,7 @@ fn utility_failures_never_leak_provider_text() {
             summary_enabled: None,
             suggestions_enabled: true,
             automatic_followups: true,
+            steer_reception_enabled: None,
             profile: None,
         })
         .expect("enable suggestions");
@@ -871,6 +875,7 @@ fn utility_failures_never_leak_provider_text() {
             summary_enabled: None,
             suggestions_enabled: true,
             automatic_followups: true,
+            steer_reception_enabled: None,
             profile: None,
         })
         .expect("enable suggestions");
@@ -904,6 +909,7 @@ fn cancelled_utility_request_reports_cancelled_category() {
             summary_enabled: None,
             suggestions_enabled: true,
             automatic_followups: true,
+            steer_reception_enabled: None,
             profile: None,
         })
         .expect("enable suggestions");

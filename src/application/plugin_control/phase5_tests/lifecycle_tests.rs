@@ -353,6 +353,7 @@ fn phase5_compaction_and_git_models_run_independently_of_auxiliary_execution() {
             summary_enabled: None,
             suggestions_enabled: true,
             automatic_followups: true,
+            steer_reception_enabled: None,
             profile: settings.profile,
         })
         .unwrap();

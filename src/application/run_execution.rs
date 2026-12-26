@@ -237,6 +237,8 @@ struct RunWorkerDeps {
     summary_locale: Option<crate::i18n::Locale>,
     title_sender: Option<mpsc::SyncSender<AutotitleJob>>,
     subscribers: Arc<Mutex<Vec<mpsc::Sender<ApplicationEvent>>>>,
+    run_activity: Option<Arc<Mutex<steer_reception::LiveRunActivity>>>,
+    steer_receptions: Option<Arc<steer_reception::SteerReceptionCoordinator>>,
     slots: RunSlots,
     sampling_usage: Arc<Mutex<Usage>>,
     cancel: CancelToken,
@@ -485,19 +487,29 @@ fn check_round_bindings(
 struct CapturingEventSink {
     inner: Box<dyn EventSink + Send>,
     text: Arc<Mutex<String>>,
+    activity: Option<Arc<Mutex<steer_reception::LiveRunActivity>>>,
 }
 
 impl CapturingEventSink {
-    fn new(inner: Box<dyn EventSink + Send>) -> Self {
+    fn new(
+        inner: Box<dyn EventSink + Send>,
+        activity: Option<Arc<Mutex<steer_reception::LiveRunActivity>>>,
+    ) -> Self {
         Self {
             inner,
             text: Arc::new(Mutex::new(String::new())),
+            activity,
         }
     }
 }
 
 impl EventSink for CapturingEventSink {
     fn emit(&mut self, event: RunEvent) {
+        if let Some(activity) = &self.activity
+            && let Ok(mut guard) = activity.lock()
+        {
+            guard.observe(&event);
+        }
         if let RunEvent::ModelStream {
             event: crate::model::ModelEvent::TextDelta { delta },
             ..
@@ -614,6 +626,8 @@ impl RunWorkerDeps {
         // Automatic execution must not spend an unapproved auxiliary title call.
         self.title_sender = None;
         self.subscribers = Arc::new(Mutex::new(Vec::new()));
+        self.run_activity = None;
+        self.steer_receptions = None;
     }
 }
 
@@ -674,6 +688,8 @@ impl RunWorkerDeps {
                 .as_ref()
                 .map(|worker| worker.sender.clone()),
             subscribers: Arc::clone(&app.subscribers),
+            run_activity: Some(Arc::clone(&app.run_activity)),
+            steer_receptions: Some(Arc::clone(&app.steer_receptions)),
             slots: resources.slots,
             sampling_usage: resources.sampling_usage,
             cancel: resources.cancel,

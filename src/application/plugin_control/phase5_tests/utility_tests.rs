@@ -53,6 +53,7 @@ fn setup() -> (
             summary_enabled: None,
             suggestions_enabled: true,
             automatic_followups: false,
+            steer_reception_enabled: None,
             profile: None,
         })
         .unwrap();

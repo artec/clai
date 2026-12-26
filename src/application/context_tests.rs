@@ -87,6 +87,7 @@ fn context_calibration_survives_reopening_the_same_session() {
         summary_enabled: Some(false),
         suggestions_enabled: false,
         automatic_followups: false,
+        steer_reception_enabled: None,
         profile: None,
     })
     .unwrap();

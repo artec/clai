@@ -50,6 +50,9 @@ impl TrustedProjectApplication {
             );
         }
         let result = self.replace_input_content(&old, &keep, &edit, paths, (selection, token));
+        if result.is_ok() {
+            self.cancel_steer_reception(id);
+        }
         if result.is_err()
             && let Some(scope) = &edit.draft_scope_id
         {
